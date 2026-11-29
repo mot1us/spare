@@ -95,22 +95,49 @@ class SportsCalendarPanel(context: Context, button: (String, () -> Unit) -> Butt
         }
     }
     val opened get() = isVisible
+    private val heading = label(13f).apply { tag = "sports-calendar-league"; setTextColor(Color.LTGRAY) }
+    private val close = button("Close", cancel).apply { tag = "calendar-close" }
+    private val controls = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+    private val gameArea = LinearLayout(context)
+    /** Up from the top controls: back to the Sports bar. */
+    var up: () -> Unit = {}
+    /** Names the league the calendar lists, since it lists one league at a time. */
+    private var league = ""
+    fun setLeague(name: String) {
+        heading.text = "${name.uppercase()} CALENDAR"
+        // Each day's game count belongs to the league it was counted for.
+        if (name != league && league.isNotEmpty()) { counts.clear(); days.forEachIndexed { index, button -> button.text = dayText(dates[index]) } }
+        league = name
+    }
+    fun focusDay() = focusDate(activeDate)
+    /**
+     * Keeps the controls and the games list out from under the small video preview in the top-right corner
+     * ([area] in this view's coordinates; null without a preview).
+     */
+    fun keepClearOf(area: android.graphics.Rect?) {
+        controls.setPadding(0, 0, if (area == null) 0 else (width - area.left + dp(8)).coerceAtLeast(0), 0)
+        val games = android.graphics.Rect(0, 0, gameArea.width, gameArea.height)
+        if (gameArea.parent != null) offsetDescendantRectToMyCoords(gameArea, games)
+        val top = if (area == null || area.left >= games.right) 0 else (area.bottom - games.top + dp(6)).coerceIn(0, gameArea.height / 2)
+        gameArea.setPadding(dp(18), top, 0, 0)
+    }
     init {
         tag = "sports-calendar"; visibility = GONE
-        background = GuideTheme.guideBackground()
-        val content = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(28), dp(24), dp(28), dp(20)) }
-        content.addView(label(15f).apply { text = "SPORTS CALENDAR"; setTextColor(Color.LTGRAY) }, LinearLayout.LayoutParams(-1, dp(30)))
-        val controls = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+        // It opens under the Sports bar, on the guide's own background.
+        val content = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(4), dp(6), dp(4), dp(8)) }
+        content.addView(heading, LinearLayout.LayoutParams(-1, dp(26)))
         controls.addView(previous, LinearLayout.LayoutParams(dp(46), dp(38)))
         controls.addView(monthTitle, LinearLayout.LayoutParams(0, dp(44), 1f))
         controls.addView(next, LinearLayout.LayoutParams(dp(46), dp(38)))
         controls.addView(today, LinearLayout.LayoutParams(dp(94), dp(38)).apply { marginStart = dp(12) })
-        controls.addView(button("Close", cancel).apply { tag = "calendar-close" }, LinearLayout.LayoutParams(dp(94), dp(38)).apply { marginStart = dp(8) })
+        controls.addView(close, LinearLayout.LayoutParams(dp(94), dp(38)).apply { marginStart = dp(8) })
+        // Up from Close goes back to the Sports bar (the other top controls get theirs in [render]).
+        close.setOnKeyListener { _, key, event -> if (key == KeyEvent.KEYCODE_DPAD_UP) { if (event.action == KeyEvent.ACTION_DOWN) up(); true } else false }
         content.addView(controls, LinearLayout.LayoutParams(-1, dp(50)))
         val weekdays = LinearLayout(context)
         listOf("SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT").forEach { name -> weekdays.addView(label(10f).apply { text = name; gravity = Gravity.CENTER; setTextColor(Color.LTGRAY) }, LinearLayout.LayoutParams(0, dp(30), 1f)) }
         val monthArea = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; addView(weekdays); addView(grid, LinearLayout.LayoutParams(-1, 0, 1f)) }
-        val gameArea = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), 0, 0, 0) }
+        gameArea.apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), 0, 0, 0) }
         gameArea.addView(agendaTitle, LinearLayout.LayoutParams(-1, dp(30)))
         gameArea.addView(agendaStatus, LinearLayout.LayoutParams(-1, dp(34)))
         gameArea.addView(agendaProgress, LinearLayout.LayoutParams(-1, dp(3)).apply { bottomMargin = dp(7) })
@@ -125,7 +152,7 @@ class SportsCalendarPanel(context: Context, button: (String, () -> Unit) -> Butt
             if (key == KeyEvent.KEYCODE_DPAD_DOWN || key == KeyEvent.KEYCODE_DPAD_LEFT) { if (event.action == KeyEvent.ACTION_DOWN) { if (key == KeyEvent.KEYCODE_DPAD_LEFT) focusDate(activeDate) else focusGame(0) }; true } else false
         } }
         content.addView(detail, LinearLayout.LayoutParams(-1, dp(28)))
-        content.addView(label(10f).apply { text = "OK  Games     ·  Right at edge  Games     ·  Left  Calendar     ·  Back  Close"; setTextColor(Color.LTGRAY) }, LinearLayout.LayoutParams(-1, dp(20)))
+        content.addView(label(10f).apply { text = "OK  Games     ·  Right at edge  Games     ·  Left  Calendar     ·  Up  Sports bar     ·  Back  Close"; setTextColor(Color.LTGRAY) }, LinearLayout.LayoutParams(-1, dp(20)))
         addView(content, LayoutParams(-1, -1))
     }
     fun open(date: LocalDate) {
@@ -168,7 +195,11 @@ class SportsCalendarPanel(context: Context, button: (String, () -> Unit) -> Butt
             grid.addView(row, LinearLayout.LayoutParams(-1, 0, 1f))
         }
         listOf(previous, next, today).forEach { control -> control.setOnKeyListener { _, key, event ->
-            if (key == KeyEvent.KEYCODE_DPAD_DOWN) { if (event.action == KeyEvent.ACTION_DOWN) focusDate(if (YearMonth.from(selected) == month) selected else month.atDay(1)); true } else false
+            when (key) {
+                KeyEvent.KEYCODE_DPAD_DOWN -> { if (event.action == KeyEvent.ACTION_DOWN) focusDate(if (YearMonth.from(selected) == month) selected else month.atDay(1)); true }
+                KeyEvent.KEYCODE_DPAD_UP -> { if (event.action == KeyEvent.ACTION_DOWN) up(); true }
+                else -> false
+            }
         } }
     }
     /** Day number at full size; "Today" and the game count on a smaller second line. */
@@ -200,7 +231,7 @@ class SportsCalendarPanel(context: Context, button: (String, () -> Unit) -> Butt
         if (!loading && !failed) { counts[day] = next.size; while (counts.size > 42) counts.remove(counts.keys.first()); days.forEachIndexed { index, button -> button.text = dayText(dates[index]) } }
         agendaProgress.visibility = if (loading) VISIBLE else INVISIBLE
         val noun = if (next.size == 1) "game" else "games"
-        agendaStatus.text = when { loading && next.isEmpty() -> "Loading games…"; loading -> "${next.size} saved $noun · Updating…"; failed && next.isEmpty() -> "Games unavailable · Refresh to retry"; failed -> "${next.size} saved $noun · Some leagues unavailable"; next.isEmpty() -> "No games in your leagues on this date"; else -> "${next.size} $noun · Your leagues" }
+        agendaStatus.text = when { loading && next.isEmpty() -> "Loading games…"; loading -> "${next.size} saved $noun · Updating…"; failed && next.isEmpty() -> "Games unavailable · Refresh to retry"; failed -> "${next.size} saved $noun · Some leagues unavailable"; next.isEmpty() -> "No ${league.ifEmpty { "games" }} games on this date".replace("games games", "games"); else -> "${next.size} $noun" + league.takeIf { it.isNotEmpty() }?.let { " · $it" }.orEmpty() }
         if (!loading && next.isNotEmpty() && pendingGames == inputEpoch) { pendingGames = null; focusGame(0) }
     }
     private fun focusGame(position: Int) {

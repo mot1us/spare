@@ -4950,13 +4950,39 @@ class SpareDeviceTest {
                     waitFor(scenario) { it.window.decorView.findViewWithTag<RecyclerView>("calendar-games").adapter?.itemCount == 1 && !it.window.decorView.findViewWithTag<View>("calendar-games-loading").isShown }
                     scenario.onActivity { activity ->
                         val calendar = activity.window.decorView.findViewWithTag<View>("sports-calendar")
-                        assertEquals(activity.window.decorView.width, calendar.width); assertEquals(activity.window.decorView.height, calendar.height)
+                        // The calendar opens under the Sports bar, which stays on screen and says what the calendar lists.
+                        val bar = activity.window.decorView.findViewWithTag<View>("sports-filter-bar")
+                        assertTrue("The Sports bar stays on screen", bar.isShown)
+                        val barAt = IntArray(2).also(bar::getLocationOnScreen); val calendarAt = IntArray(2).also(calendar::getLocationOnScreen)
+                        assertTrue("The calendar sits under the bar", calendarAt[1] >= barAt[1] + bar.height)
+                        assertTrue("The bar marks Calendar", activity.window.decorView.findViewWithTag<View>("sports-date").isSelected)
+                        assertFalse(activity.window.decorView.findViewWithTag<View>("sports-today").isSelected)
+                        assertTrue("…and the league it lists", activity.window.decorView.findViewWithTag<View>("sports-league:NFL").isSelected)
+                        assertEquals("NFL CALENDAR", activity.window.decorView.findViewWithTag<TextView>("sports-calendar-league").text.toString())
+                        assertFalse("The cards under it are out of the cursor's way", activity.window.decorView.findViewWithTag<View>("sports-games").isShown)
                         assertSame(playback, find<PlayerView>(activity.window.decorView)!!.player); assertTrue(playback!!.isPlaying)
-                        assertFalse(activity.window.decorView.findViewWithTag<View>("sports-panel").isShown)
                         val image = Bitmap.createBitmap(calendar.width, calendar.height, Bitmap.Config.ARGB_8888)
                         calendar.draw(Canvas(image))
                         File(context.getExternalFilesDir(null), "sports-calendar.png").outputStream().use { image.compress(Bitmap.CompressFormat.PNG, 100, it) }; image.recycle()
                     }
+                    // Up from the calendar's top controls reaches the bar; Down from the bar goes back into the calendar.
+                    scenario.onActivity { it.window.decorView.findViewWithTag<View>("calendar-today").requestFocus() }
+                    device.pressDPadUp()
+                    waitFor(scenario) { it.window.decorView.findViewWithTag<View>("sports-date")?.hasFocus() == true }
+                    // Another league from the bar: the calendar stays open and lists that league.
+                    scenario.onActivity { it.window.decorView.findViewWithTag<View>("sports-league:MLB").apply { requestFocus(); performClick() } }
+                    waitFor(scenario) { it.window.decorView.findViewWithTag<TextView>("sports-calendar-league")?.text?.toString() == "MLB CALENDAR" }
+                    scenario.onActivity { activity ->
+                        assertTrue(activity.window.decorView.findViewWithTag<View>("sports-calendar").isShown)
+                        assertTrue(activity.window.decorView.findViewWithTag<View>("sports-league:MLB").isSelected)
+                        assertFalse(activity.window.decorView.findViewWithTag<View>("sports-league:NFL").isSelected)
+                        activity.window.decorView.findViewWithTag<View>("sports-league:NFL").apply { requestFocus(); performClick() }
+                    }
+                    waitFor(scenario) { it.window.decorView.findViewWithTag<TextView>("sports-calendar-league")?.text?.toString() == "NFL CALENDAR" }
+                    scenario.onActivity { it.window.decorView.findViewWithTag<View>("sports-date").requestFocus() }
+                    device.pressDPadDown()
+                    waitFor(scenario) { it.window.decorView.findViewWithTag<View>("calendar-day:$calendarToday")?.hasFocus() == true }
+                    waitFor(scenario) { it.window.decorView.findViewWithTag<RecyclerView>("calendar-games").adapter?.itemCount == 1 && !it.window.decorView.findViewWithTag<View>("calendar-games-loading").isShown }
                     if (calendarToday.dayOfWeek == java.time.DayOfWeek.SATURDAY) {
                         // Right at the grid edge opens the agenda. Reach Sunday via the next row instead.
                         device.pressDPadDown(); repeat(6) { device.pressDPadLeft() }

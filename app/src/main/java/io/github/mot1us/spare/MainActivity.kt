@@ -1216,6 +1216,7 @@ class MainActivity : Activity() {
         })
         content.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
         sportsPanel = SportsPanel(this, ::button, ::sportsTeams, { team ->
+            if (sportsCalendar?.opened == true) dropSportsCalendar()
             ++sportsMatchEpoch; sportsMatchTask?.cancel(true); clearSportsPlayback()
             val previous = sportsTeam; val previousDate = SportsSchedule.selectedDate(previous); sportsTeam = team; store.sportsTeam = team.orEmpty()
             // Live now and My teams span every chosen league; Today and dates return to the last league.
@@ -2457,6 +2458,7 @@ class MainActivity : Activity() {
         // With the channel in the small preview nothing shows behind the guide, so it is painted solid: same look, less work per frame.
         if (guideSolid != preview) { guideSolid = preview; guidePanel.background = GuideTheme.guideBackground(store.guideOpacity, preview) }
         if (preview) root.bringChildToFront(video) else root.bringChildToFront(guidePanel)
+        keepCalendarClear()
         listOf(previewCaption, nowPlaying, loadingPanel, playbackLoading, retryPanel, favoriteFeedback).forEach(root::bringChildToFront)
         onboarding?.takeIf { it.opened }?.let(root::bringChildToFront)
         previewCaption.visibility = if (preview) View.VISIBLE else View.GONE
@@ -2970,6 +2972,9 @@ class MainActivity : Activity() {
         sportsBrowseLeague = league; store.sportsLastLeague = league
         sportsPanel.setLeagueFilter(league); scheduleSports()
         if (fromLive || league !in liveSports.leagues) checkLiveSports(force = true)
+        sportsCalendar?.takeIf { it.opened }?.let { calendar ->
+            calendar.setLeague(SportsLeagues.label(league)); sportsPanel.showCalendar(calendar, league); previewCalendarDate(calendar.activeDate, false)
+        }
     }
     private fun openOnboarding() {
         val panel = onboarding ?: OnboardingPanel(this, store, ::button, { sources.isNotEmpty() }, { prefill -> editSource(null, prefill) },
@@ -2982,25 +2987,44 @@ class MainActivity : Activity() {
         }.also { onboarding = it; root.addView(it, FrameLayout.LayoutParams(-1, -1)) }
         root.bringChildToFront(panel); panel.open()
     }
+    /** The calendar opens under the Sports bar (in place of the cards), listing one league: the one the bar marks. */
     private fun openSportsCalendar() {
         suspendSportsOverlay()
-        showGuide(false); nowPlaying.hide(immediate = true)
+        nowPlaying.hide(immediate = true)
+        // From full screen (the Sports overlay), Sports comes back first: the calendar sits in it.
+        if (!guideVisible) showGuide(true)
         val panel = sportsCalendar ?: SportsCalendarPanel(this, ::button, { day ->
             sportsTeam = "date:$day"; store.sportsTeam = sportsTeam.orEmpty(); ensureSportsLeague(); sportsPanel.home()
             closeSportsCalendar(); sportsPanel.loading("Loading games for $day…"); checkLiveSports(force = true); scheduleSports()
-        }, ::previewCalendarDate, ::selectCalendarGame, ::closeSportsCalendar).also { sportsCalendar = it; it.scorePresentation = ::presentScore; root.addView(it, FrameLayout.LayoutParams(-1, -1)) }
+        }, ::previewCalendarDate, ::selectCalendarGame, ::closeSportsCalendar).also {
+            sportsCalendar = it; it.scorePresentation = ::presentScore; it.up = sportsPanel::focusDateButton
+            sportsPanel.calendarFocus = it::focusDay
+        }
         if (calendarSchedule == null) calendarSchedule = SportsCalendarLoader(store, { day, leagues -> calendarSportsLoader(day, leagues) }) { day, snapshot, loading, failed ->
             if (started && sportsCalendar?.opened == true && sportsCalendar?.activeDate == day) {
                 calendarSnapshot = snapshot; rememberScores(snapshot)
                 sportsCalendar?.submit(day, calendarGames(snapshot, day), loading, failed, store.hideCompletedScores)
             }
         }
-        panel.background = GuideTheme.guideBackground(store.guideOpacity)
-        root.bringChildToFront(panel); panel.open(SportsSchedule.selectedDate(sportsTeam) ?: java.time.LocalDate.now()); syncScoreStrip()
+        if (panel.opened) { panel.focusDay(); return }
+        val league = calendarLeague()
+        panel.setLeague(SportsLeagues.label(league)); sportsPanel.showCalendar(panel, league)
+        panel.open(SportsSchedule.selectedDate(sportsTeam) ?: java.time.LocalDate.now()); syncScoreStrip(); keepCalendarClear()
+    }
+    private fun calendarLeague() = ensureSportsLeague() ?: store.sportsLastLeague
+    /** With the playing game in the small preview, the calendar keeps its controls and games out from under it. */
+    private fun keepCalendarClear() {
+        val calendar = sportsCalendar?.takeIf { it.opened } ?: return
+        calendar.post {
+            val preview = video.isShown && video.layoutParams.width > 0
+            calendar.keepClearOf(if (!preview) null else android.graphics.Rect().also { area ->
+                video.getGlobalVisibleRect(area); val at = IntArray(2); calendar.getLocationInWindow(at); area.offset(-at[0], -at[1])
+            })
+        }
     }
     private fun calendarGames(snapshot: LiveSportsSnapshot, day: java.time.LocalDate) = SportsSchedule.games(snapshot, Guide.EMPTY, "date:$day", emptySet(), System.currentTimeMillis(), matchChannels = false)
         .filter { it.leagueId in store.sportsLeagues && (sportsBrowseLeague == null || it.leagueId == sportsBrowseLeague) && (!store.sportsFollowedOnly || it.teams.any { team -> team.id in store.followedTeams }) }
-    private fun previewCalendarDate(day: java.time.LocalDate, force: Boolean) { calendarSchedule?.request(day, setOf(ensureSportsLeague() ?: store.sportsLastLeague), liveSports, force) }
+    private fun previewCalendarDate(day: java.time.LocalDate, force: Boolean) { calendarSchedule?.request(day, setOf(calendarLeague()), liveSports, force) }
     private fun selectCalendarGame(day: java.time.LocalDate, game: SportsGame) {
         sportsTeam = "date:$day"; store.sportsTeam = sportsTeam.orEmpty(); ensureSportsLeague()
         ++sportsEpoch; sportsTask?.cancel(true); sportsComputing = false; sportsDirty = false
@@ -3011,9 +3035,11 @@ class MainActivity : Activity() {
         closeSportsCalendar(); showGameInfo(game); sportsPanel.openGameActions(game)
     }
     private fun closeSportsCalendar() {
-        calendarSchedule?.cancel(); sportsCalendar?.visibility = View.GONE
-        showGuide(true); sportsPanel.focusCalendar()
+        dropSportsCalendar()
+        if (!guideVisible) showGuide(true)
+        sportsPanel.focusCalendar()
     }
+    private fun dropSportsCalendar() { calendarSchedule?.cancel(); sportsCalendar?.visibility = View.GONE; sportsPanel.hideCalendar() }
     private fun sportsTeams() {
         suspendSportsOverlay()
         sportsManagerReturnGuide = guideVisible; sportsManagerReturnSettings = settingsPanel?.opened == true
@@ -4329,7 +4355,6 @@ class MainActivity : Activity() {
         sportsPanel.nostalgiaLoading(nostalgia)
         settingsPanel?.background = GuideTheme.guideBackground(store.guideOpacity)
         sportsManager?.background = GuideTheme.guideBackground(store.guideOpacity)
-        sportsCalendar?.background = GuideTheme.guideBackground(store.guideOpacity)
         if (::scoreStrip.isInitialized) scoreStrip.appearance()
         if (::searchPanel.isInitialized) searchPanel.appearance(store.guideOpacity)
         if (::vodStartPanel.isInitialized) vodStartPanel.appearance()
@@ -4449,7 +4474,8 @@ class MainActivity : Activity() {
             if (event.keyCode == KeyEvent.KEYCODE_SEARCH) { if (event.action == KeyEvent.ACTION_UP) voiceSearch(); return true }
             return super.dispatchKeyEvent(event)
         }
-        if (sportsCalendar?.opened == true) return sportsCalendar!!.dispatchKeyEvent(event)
+        // The calendar takes the remote while it has the cursor; in the Sports bar above it, the bar does.
+        sportsCalendar?.takeIf { it.opened && it.hasFocus() }?.let { return it.dispatchKeyEvent(event) }
         sportsManager?.takeIf { it.opened }?.let { panel ->
             if (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_MENU) { if (event.action == KeyEvent.ACTION_UP) { if (event.keyCode == KeyEvent.KEYCODE_MENU) closeSportsManager() else panel.back() }; return true }
             return super.dispatchKeyEvent(event)

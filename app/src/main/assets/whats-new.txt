@@ -3,6 +3,9 @@
 # "New: …" for something added, "Fixed: …" for a bug fix. Plain words, no technical detail.
 # scripts/version.py fails if the current version has no entry here.
 
+## 0.60.3
+Fixed: The Sports calendar opens under the Sports bar and names its league, so you can see and change what it shows.
+
 ## 0.60.2
 New: After an update, Spare shows a short list of what's new. Settings › Updates shows it again any time.
 Fixed: Long text in Settings, like the performance report, stays readable when selected.

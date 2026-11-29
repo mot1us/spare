@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.60.3 — 2026-11-29
+
+- The Sports calendar opens under the Sports bar instead of over the whole screen (issue #7). The bar marks Calendar and the league the calendar lists, and the calendar's heading names it ("NFL CALENDAR"); it lists one league at a time, which nothing said before. Up from the calendar's top controls goes to the bar and Down from the bar back into the calendar. Picking another league in the bar keeps the calendar open on that league; Live now, Today or My teams closes it. With a game in the small preview, the calendar keeps its controls and games out from under the preview. A day's game count and the games line are for the league shown.
+
 ## 0.60.2 — 2026-11-29
 
 - After an update, Spare shows a short list of what's new in that version, split into New and Fixed, once, a moment after the channel starts; Back or OK closes it and the channel keeps playing. Versions skipped since the last list are included (up to three). A fresh install goes to first-run setup instead. Settings › Updates lists recent versions' changes any time. The list ships inside the app (`assets/whats-new.txt`), and the version check fails a release without an entry for its version.

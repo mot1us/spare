@@ -189,6 +189,27 @@ class SportsPanel(context: Context, private val button: (String, () -> Unit) -> 
     /** Calm stand-in rows while channels are searched, instead of an empty list under a jumping counter. */
     private val streamsSkeleton = SportsLoadingView(context).apply { streamRows = true; tag = "sports-streams-skeleton"; visibility = GONE }
     private val streamsArea = FrameLayout(context).apply { visibility = GONE }
+    private val sections = LinearLayout(context).apply { orientation = VERTICAL; clipChildren = false }
+    private val body = FrameLayout(context).apply { clipChildren = false }
+    private var calendar: View? = null
+    private var calendarLeague: String? = null
+    /** Down from the bar while the calendar is open goes into it. */
+    var calendarFocus: () -> Unit = {}
+    val calendarOpen get() = calendar?.isVisible == true
+    /**
+     * The calendar opens under the bar, over the cards, so the bar stays on screen: it shows Calendar and the league the
+     * calendar lists, and switching league or view works from there as on the other views.
+     */
+    fun showCalendar(view: View, league: String?) {
+        if (calendar !== view) { calendar?.let(body::removeView); (view.parent as? ViewGroup)?.removeView(view); body.addView(view, FrameLayout.LayoutParams(-1, -1)); calendar = view }
+        view.visibility = VISIBLE
+        sections.visibility = INVISIBLE; calendarLeague = league; markSchedule(); markLeagues()
+    }
+    fun hideCalendar() {
+        calendar?.visibility = GONE; calendarLeague = null
+        sections.visibility = VISIBLE; markSchedule(); markLeagues()
+    }
+    fun focusDateButton() { gridFocus.cancel(); ++focusEpoch; dateButton.requestFocus() }
     private var searchProgress = 0
     private fun setSearching(on: Boolean) { streamsSkeleton.isVisible = on; if (!on) searchProgress = 0 }
     private val artworkFiles = ArtworkFiles(context)
@@ -266,7 +287,7 @@ class SportsPanel(context: Context, private val button: (String, () -> Unit) -> 
         availableLeagues = leagues.toSet(); leagueChoices.removeAllViews(); leagueControls.clear()
         SportsLeagues.all.filter { it.id in leagues }.forEach { league ->
             val control = button(league.name) { leagueSelected(league.id) }.apply {
-                tag = "sports-league:${league.id}"; textSize = 11f; isSelected = league.id == selectedLeague
+                tag = "sports-league:${league.id}"; textSize = 11f; isSelected = league.id == (if (calendarOpen) calendarLeague else selectedLeague)
                 text = (if (isSelected) "✓  " else "") + league.name
                 contentDescription = league.name + if (isSelected) ", selected" else ""
                 leagueChoices.addView(this, LayoutParams(-2, dp(34)).apply { marginEnd = dp(6) })
@@ -286,11 +307,16 @@ class SportsPanel(context: Context, private val button: (String, () -> Unit) -> 
         games = emptyList(); gameKeys = emptyList(); gameIds = LongArray(0); gamePositions = emptyMap(); displayedRedZone = false; displayedCoverage = emptyList(); cards.notifyDataSetChanged()
         featured = null; initialReveal = true; loadingGames = true; pendingEnter = false
         showGames(); loading(league?.let { "Loading ${SportsLeagues.label(it)}…" } ?: "Finding live games…")
+        markLeagues()
+        if (hadFocus) focusLeagueFilter()
+    }
+    /** The selected league's button has a tick; with the calendar open, the league it lists. */
+    private fun markLeagues() {
+        val marked = if (calendarOpen) calendarLeague else selectedLeague
         leagueControls.forEach { (id, control) ->
-            control.isSelected = id == league; control.text = (if (control.isSelected) "✓  " else "") + SportsLeagues.label(id)
+            control.isSelected = id == marked; control.text = (if (control.isSelected) "✓  " else "") + SportsLeagues.label(id)
             control.contentDescription = SportsLeagues.label(id) + if (control.isSelected) ", selected" else ""
         }
-        if (hadFocus) focusLeagueFilter()
     }
     private fun focusSelectedLeague() {
         // Live now and My teams have no league selected: the cursor rests on that button itself.
@@ -306,7 +332,7 @@ class SportsPanel(context: Context, private val button: (String, () -> Unit) -> 
             when (key) {
                 KeyEvent.KEYCODE_DPAD_LEFT -> if (index <= 0) leave() else row[index - 1].requestFocus()
                 KeyEvent.KEYCODE_DPAD_RIGHT -> row.getOrNull(index + 1)?.requestFocus()
-                KeyEvent.KEYCODE_DPAD_DOWN -> if (watchMode && filtersButton.isShown) filtersButton.requestFocus() else focusGames()
+                KeyEvent.KEYCODE_DPAD_DOWN -> if (calendarOpen) calendarFocus() else if (watchMode && filtersButton.isShown) filtersButton.requestFocus() else focusGames()
             }
         }
         true
@@ -471,17 +497,19 @@ class SportsPanel(context: Context, private val button: (String, () -> Unit) -> 
         filterBar.addView(teamsButton, LayoutParams(-2, dp(34)).apply { marginStart = dp(8) })
         scheduleOptions.forEach(::barKeys); barKeys(teamsButton)
         addView(filterBar, LayoutParams(-1, dp(40)))
+        // Below the bar: the cards, streams and their headers, or the calendar over them (see [showCalendar]).
+        body.addView(sections, FrameLayout.LayoutParams(-1, -1)); addView(body, LayoutParams(-1, 0, 1f))
         val header = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
         header.addView(headerTitle, LayoutParams(-2, -2).apply { marginEnd = dp(10) })
         header.addView(contextLine, LayoutParams(0, -2, 1f))
-        addView(header, LayoutParams(-1, dp(20)))
+        sections.addView(header, LayoutParams(-1, dp(20)))
         hero.background = GuideTheme.glass(resources.displayMetrics.density); hero.addView(backdrop, FrameLayout.LayoutParams(-1, -1))
         hero.addView(crests, FrameLayout.LayoutParams(dp(205), -1, Gravity.END))
         hero.addView(View(context).apply { background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(0xF5091019.toInt(), 0xB0091019.toInt(), 0x00091019)) }, FrameLayout.LayoutParams(-1, -1))
         heroContent.addView(heroBadge); heroContent.addView(heroTitle); heroContent.addView(heroRecords); heroContent.addView(heroScore); heroContent.addView(heroDetail)
         hero.addView(heroContent, FrameLayout.LayoutParams(-1, -1)); hero.addView(credit, FrameLayout.LayoutParams(-1, dp(16), Gravity.BOTTOM).apply { marginEnd = dp(8) })
         hero.addView(heroSkeleton, FrameLayout.LayoutParams(-1, -1))
-        addView(hero, LayoutParams(-1, dp(104)).apply { bottomMargin = dp(5) })
+        sections.addView(hero, LayoutParams(-1, dp(104)).apply { bottomMargin = dp(5) })
         listOf(findStreams, chooseStreams, reminder).forEach { actionRow.addView(it, LayoutParams(-2, dp(30)).apply { marginEnd = dp(8) }) }
         hero.addView(actionRow, FrameLayout.LayoutParams(-1, dp(30), Gravity.BOTTOM).apply {
             marginStart = dp(12); bottomMargin = dp(3)
@@ -503,7 +531,7 @@ class SportsPanel(context: Context, private val button: (String, () -> Unit) -> 
             addView(progress, LayoutParams(-1, dp(3)))
         }, LayoutParams(0, -1, 1f))
         streamsHeader.addView(filtersButton, LayoutParams(dp(132), dp(32)).apply { marginStart = dp(8) })
-        addView(streamsHeader, LayoutParams(-1, dp(36)))
+        sections.addView(streamsHeader, LayoutParams(-1, dp(36)))
         filtersButton.setOnKeyListener { _, key, event ->
             if (key in KeyEvent.KEYCODE_DPAD_UP..KeyEvent.KEYCODE_DPAD_RIGHT) {
                 if (event.action == KeyEvent.ACTION_DOWN) when (key) {
@@ -514,14 +542,14 @@ class SportsPanel(context: Context, private val button: (String, () -> Unit) -> 
                 true
             } else false
         }
-        addView(matchNotice, LayoutParams(-1, -2))
-        addView(empty, LayoutParams(-1, dp(32))); empty.visibility = GONE
+        sections.addView(matchNotice, LayoutParams(-1, -2))
+        sections.addView(empty, LayoutParams(-1, dp(32))); empty.visibility = GONE
         rows.adapter = cards; streams.adapter = streamAdapter
         // A league switch clears every card; keep enough spare cards that the next league
         // rebinds existing views instead of building ~15 new view trees in one frame.
         rows.recycledViewPool.setMaxRecycledViews(0, 24)
-        gridArea.addView(rows, FrameLayout.LayoutParams(-1, -1)); gridArea.addView(skeleton, FrameLayout.LayoutParams(-1, -1)); addView(gridArea, LayoutParams(-1, 0, 1f)); streamsArea.addView(streams, FrameLayout.LayoutParams(-1, -1)); streamsArea.addView(streamsSkeleton, FrameLayout.LayoutParams(-1, -1)); addView(streamsArea, LayoutParams(-1, 0, 1f))
-        addView(scrollHint, LayoutParams(-1, dp(16)))
+        gridArea.addView(rows, FrameLayout.LayoutParams(-1, -1)); gridArea.addView(skeleton, FrameLayout.LayoutParams(-1, -1)); sections.addView(gridArea, LayoutParams(-1, 0, 1f)); streamsArea.addView(streams, FrameLayout.LayoutParams(-1, -1)); streamsArea.addView(streamsSkeleton, FrameLayout.LayoutParams(-1, -1)); sections.addView(streamsArea, LayoutParams(-1, 0, 1f))
+        sections.addView(scrollHint, LayoutParams(-1, dp(16)))
         rows.addOnScrollListener(object : RecyclerView.OnScrollListener() { override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) { updateScrollHint() } })
         rows.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateScrollHint() }
         rows.setOnKeyListener { _, key, event ->
@@ -763,6 +791,26 @@ class SportsPanel(context: Context, private val button: (String, () -> Unit) -> 
     fun loading(message: String) { contextLine.text = message; loadingGames = games.isEmpty(); progress.isVisible = true; status.text = message; if (games.isEmpty()) { empty.text = "Loading scores and schedules…"; empty.isVisible = true; if (initialReveal) showSkeleton() } }
     /** [hidden] counts games left out by "Show only my teams", so an empty-looking screen says why. */
     /** [latest] has games that ended and left Live now, so a card held in place before the cursor shows its final score. */
+    private var scheduleValue: String? = null
+    /** Marks the selected view in the bar (Calendar while the calendar is open) and returns the view's name. */
+    private fun markSchedule(): String {
+        val selected = scheduleValue
+        todayButton.isSelected = !calendarOpen && selected == "today"
+        liveButton.isSelected = !calendarOpen && selected == "live"
+        myTeamsButton.isSelected = !calendarOpen && selected == "followed"
+        dateButton.isSelected = calendarOpen || selected?.startsWith("date:") == true
+        // A fight promotion's Today lists its recent and next fight nights, which are rarely today.
+        val fightLeague = selectedLeague?.let(SportsLeagues::fights) == true
+        val schedule = when (selected) {
+            "live" -> "Live now"
+            "followed" -> "My teams"
+            "today" -> if (fightLeague) "Upcoming and recent" else "Today"
+            else -> SportsSchedule.selectedDate(selected)?.format(java.time.format.DateTimeFormatter.ofPattern("MMM d")) ?: "Today"
+        }
+        dateButton.text = if (calendarOpen) "Calendar" else if (dateButton.isSelected) "$schedule ▾" else "Calendar"
+        scheduleOptions.forEach { it.contentDescription = it.text.toString() + if (it.isSelected) ", selected" else "" }
+        return schedule
+    }
     fun submit(next: List<SportsGame>, followed: Set<String>, selected: String?, message: String, scanning: Boolean, hidden: Int = 0, coverage: List<SportsCoverage> = emptyList(),
         latest: Map<String, SportsGame> = emptyMap()) {
         val shownCoverage = if (selected == "live" && selectedLeague == null) coverage else emptyList()
@@ -780,21 +828,10 @@ class SportsPanel(context: Context, private val button: (String, () -> Unit) -> 
             }
         }
         restoringLeague = false
-        todayButton.isSelected = selected == "today"
-        liveButton.isSelected = selected == "live"
-        myTeamsButton.isSelected = selected == "followed"
-        dateButton.isSelected = selected?.startsWith("date:") == true
-        // A fight promotion's Today lists its recent and next fight nights, which are rarely today.
+        scheduleValue = selected
+        val schedule = markSchedule()
         val fightLeague = selectedLeague?.let(SportsLeagues::fights) == true
         val noun = if (fightLeague) "fight night" else "game"
-        val schedule = when (selected) {
-            "live" -> "Live now"
-            "followed" -> "My teams"
-            "today" -> if (fightLeague) "Upcoming and recent" else "Today"
-            else -> SportsSchedule.selectedDate(selected)?.format(java.time.format.DateTimeFormatter.ofPattern("MMM d")) ?: "Today"
-        }
-        dateButton.text = if (dateButton.isSelected) "$schedule ▾" else "Calendar"
-        scheduleOptions.forEach { it.contentDescription = it.text.toString() + if (it.isSelected) ", selected" else "" }
         setTextChanged(headerTitle, selectedLeague?.let(SportsLeagues::label) ?: "Sports")
         val now = System.currentTimeMillis()
         setTextChanged(contextLine, if (scanning && next.isEmpty()) "$schedule · Checking games…"
