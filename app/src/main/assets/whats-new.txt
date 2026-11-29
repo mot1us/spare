@@ -1,0 +1,26 @@
+# What's new, as Spare shows it after an update and under Settings › Updates.
+# Newest version first. Start each version with "## <version>", then one short line per change:
+# "New: …" for something added, "Fixed: …" for a bug fix. Plain words, no technical detail.
+# scripts/version.py fails if the current version has no entry here.
+
+## 0.60.2
+New: After an update, Spare shows a short list of what's new. Settings › Updates shows it again any time.
+Fixed: Long text in Settings, like the performance report, stays readable when selected.
+
+## 0.60.1
+New: Hold Left's programme list tags each show Live, Catch-up, Aired or Upcoming, in colour.
+
+## 0.60.0
+New: Sports adds UFC and PFL fight nights, with the main event's fighters and where it airs.
+
+## 0.59.0
+New: Hold Left while watching to see the channel's programmes. OK plays the ones marked Catch-up.
+
+## 0.58.2
+Fixed: Library opens a very large movie list a category at a time instead of waiting for all of it.
+
+## 0.58.1
+Fixed: A first Movies or Series list now loads while a 4K channel plays.
+
+## 0.58.0
+New: Sports has a My teams tab: your teams' games on now, recent results and what's next.

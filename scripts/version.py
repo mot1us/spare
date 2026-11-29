@@ -12,6 +12,8 @@ def read_version():
     assert re.fullmatch(r'\d+\.\d+\.\d+', name), 'Use a stable semantic version'
     assert 0 < code <= 2_100_000_000, 'Use a positive, increasing Android version code'
     assert f'## {name} ' in (ROOT / 'CHANGELOG.md').read_text(), 'Add a changelog entry for this version'
+    whats_new = (ROOT / 'app/src/main/assets/whats-new.txt').read_text().splitlines()
+    assert f'## {name}' in (line.strip() for line in whats_new), "Add a short What's new entry for this version to app/src/main/assets/whats-new.txt"
     return name, code
 
 if __name__ == '__main__':

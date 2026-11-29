@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.60.2 — 2026-11-29
+
+- After an update, Spare shows a short list of what's new in that version, split into New and Fixed, once, a moment after the channel starts; Back or OK closes it and the channel keeps playing. Versions skipped since the last list are included (up to three). A fresh install goes to first-run setup instead. Settings › Updates lists recent versions' changes any time. The list ships inside the app (`assets/whats-new.txt`), and the version check fails a release without an entry for its version.
+- Long text in Settings that the remote scrolls (the performance report, What's new) is readable while selected. Its highlight takes the theme's focus colour, white in Monochrome, and the light grey text on it could barely be seen; the text now takes the focus ink.
+
 ## 0.60.1 — 2026-11-27
 
 - Hold Left's programme list marks each programme with a coloured tag at the start of its row: red Live for the programme on now, with a bar for how far it has run and the minutes left; green Catch-up, with the guide's catch-up clock, for programmes OK plays; grey Aired for programmes that have ended and are not on catch-up, whose row is dimmed; and blue for what is next, saying how soon it starts ("In 49 min"), or Upcoming further ahead. The tags keep their colours under every theme, and their words say the same as the colours.

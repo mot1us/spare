@@ -1056,6 +1056,7 @@ class MainActivity : Activity() {
         val selected = sources.firstOrNull { it.enabled && it.id == store.active } ?: sources.firstOrNull { it.enabled }
         if (selected == null) { status.text = if (sources.isEmpty()) "Add a playlist in Settings to start watching" else "Enable a playlist in Settings to start watching"; if (sources.isEmpty()) handler.post { if (store.onboarded) editSource(null) else openOnboarding() } }
         else load(selected)
+        scheduleWhatsNew(existingUser = store.onboarded || sources.isNotEmpty(), show = selected != null)
         PlaylistRefresh.listen(this) { selectedSource, result ->
             if (!closed && selectedSource.enabled && sources.any { it == selectedSource } && selectedSource !in ownRefreshes) {
                 if (started) result.guide?.let { receivePlaylist(selectedSource, it) } else if (source == selectedSource) deferredRefresh = result
@@ -4169,7 +4170,8 @@ class MainActivity : Activity() {
                 SPORTS_SECTIONS.forEach { section -> panel.action(section.first, section.second) { openSportsSettings(section.first) } }
                 panel.action("Open live sports") { closeSettings(); openSection(true) }
             }
-            "Updates" -> { panel.page(page, "Spare ${BuildConfig.VERSION_NAME}. Updates are downloaded from verified GitHub releases. Android may request installation permission or confirmation."); panel.action(availableUpdate?.let { "Update $it" } ?: "Check for updates") { updater.offer() } }
+            "Updates" -> { panel.page(page, "Spare ${BuildConfig.VERSION_NAME}. Updates are downloaded from verified GitHub releases. Android may request installation permission or confirmation."); panel.action(availableUpdate?.let { "Update $it" } ?: "Check for updates") { updater.offer() }
+                whatsNewReleases().takeIf { it.isNotEmpty() }?.let { notes -> panel.note("What's new"); panel.scrollingNote(WhatsNew.text(notes), "whats-new") } }
             "Stream format" -> {
                 panel.page(page, "Auto tries the provider’s alternate transport format when a channel cannot open.")
                 val selected = playbackSource()
@@ -4682,6 +4684,35 @@ class MainActivity : Activity() {
             player.release()
         }
         super.onDestroy()
+    }
+    private fun whatsNewReleases() = runCatching { assets.open(WhatsNew.FILE).bufferedReader().use { WhatsNew.parse(it.readText()) } }.getOrDefault(emptyList())
+    /**
+     * After an update, shows what changed once, a moment after the channel starts. A fresh install goes to first-run
+     * setup instead, and a TV with no playlist to play goes to Add playlist; both only remember this version.
+     */
+    private fun scheduleWhatsNew(existingUser: Boolean, show: Boolean) {
+        val current = BuildConfig.VERSION_NAME
+        val due = WhatsNew.due(whatsNewReleases(), store.whatsNewSeen, current, existingUser)
+        if (due.isEmpty() || !show) { store.whatsNewSeen = current; return }
+        handler.postDelayed({ if (!closed && !isFinishing && onboarding == null) { store.whatsNewSeen = current; showWhatsNew(due) } }, 1500)
+    }
+    private fun showWhatsNew(releases: List<WhatsNew.Release>) {
+        val text = android.text.SpannableStringBuilder()
+        fun line(value: String, span: Any) {
+            if (text.isNotEmpty()) text.append('\n')
+            val start = text.length; text.append(value)
+            text.setSpan(span, start, text.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        fun heading(value: String) = line(value, android.text.style.StyleSpan(android.graphics.Typeface.BOLD))
+        // A bullet with every wrapped line indented under it.
+        fun item(value: String) = line(value, android.text.style.BulletSpan(dp(10)))
+        releases.forEachIndexed { index, release ->
+            if (releases.size > 1) { if (index > 0) text.append('\n'); heading("Spare ${release.version}") }
+            if (release.added.isNotEmpty()) { heading("New"); release.added.forEach(::item) }
+            if (release.fixed.isNotEmpty()) { heading("Fixed"); release.fixed.forEach(::item) }
+        }
+        val title = if (releases.size == 1) "What's new in Spare ${releases.first().version}" else "What's new since your last update"
+        AlertDialog.Builder(this).setTitle(title).setMessage(text).setPositiveButton("OK", null).create().also(::themed).show()
     }
     private fun notice(title: String, message: String) { if (!isFinishing) AlertDialog.Builder(this).setTitle(title).setMessage(message).setPositiveButton("OK", null).create().also(::themed).show() }
     private fun themed(dialog: AlertDialog) { dialog.window?.setBackgroundDrawable(android.graphics.drawable.InsetDrawable(GuideTheme.glass(resources.displayMetrics.density), dp(24))) }

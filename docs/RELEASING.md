@@ -1,6 +1,6 @@
 # Releasing Spare
 
-`version.properties` is the native version source. Gradle generates `versionName`, `versionCode`, and BuildConfig from it. Change both values for a completed update, update CHANGELOG, run required checks, and include the version in the delivery commit. Preserve existing releases and tags.
+`version.properties` is the native version source. Gradle generates `versionName`, `versionCode`, and BuildConfig from it. Change both values for a completed update, update CHANGELOG, add the version's short `New:`/`Fixed:` lines to `app/src/main/assets/whats-new.txt` (Spare shows them once after the update and under Settings › Updates; `scripts/version.py` fails without them), run required checks, and include the version in the delivery commit. Preserve existing releases and tags.
 
 ## One-time signing setup
 

@@ -427,6 +427,10 @@ class SecureStore(private val context: Context) {
     var onboarded: Boolean
         get() = preferences.getBoolean("onboarded", false)
         set(value) { preferences.edit { putBoolean("onboarded", value) } }
+    /** The version whose What's new list was last shown (see [WhatsNew]); null before Spare had the list. */
+    var whatsNewSeen: String?
+        get() = preferences.getString("whats-new-seen", null)
+        set(value) { preferences.edit { putString("whats-new-seen", value) } }
     var guideOpenFullscreen: Boolean
         get() = preferences.getBoolean("guide-open-fullscreen", true)
         set(value) { preferences.edit { putBoolean("guide-open-fullscreen", value) } }

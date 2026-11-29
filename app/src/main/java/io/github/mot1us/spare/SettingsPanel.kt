@@ -93,7 +93,9 @@ class SettingsPanel(context: Context, private val render: (String) -> Unit, priv
      */
     fun scrollingNote(message: String, identifier: String? = null) {
         val text = label(message, 12f).apply {
-            tag = identifier; setTextColor(Color.LTGRAY); setPadding(dp(8), dp(6), dp(8), dp(14)); isFocusableInTouchMode = true; isFocusable = true
+            // Focused, the note takes the theme's focus colour (white in some themes), so its text takes the focus ink.
+            tag = identifier; setPadding(dp(8), dp(6), dp(8), dp(14)); isFocusableInTouchMode = true; isFocusable = true
+            setTextColor(android.content.res.ColorStateList(arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()), intArrayOf(GuideTheme.focusText, Color.LTGRAY)))
             setOnFocusChangeListener { view, focused -> view.background = if (focused) GuideTheme.background(resources.displayMetrics.density, 0x33323D4B) else null }
             setOnKeyListener { _, key, event ->
                 if (event.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener key == KeyEvent.KEYCODE_DPAD_DOWN || key == KeyEvent.KEYCODE_DPAD_UP && contentScroll.scrollY > 0

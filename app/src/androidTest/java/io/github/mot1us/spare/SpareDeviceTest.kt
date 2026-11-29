@@ -50,7 +50,7 @@ class SpareDeviceTest {
     private val device = UiDevice.getInstance(instrumentation)
     private val store = SecureStore(context)
 
-    @Before fun resetGuideStyle() { store.onboarded = true; store.navigationAnimation = "Instant"; store.navigationSpeed = "Normal"; Motion.use("Instant", "Normal"); store.resetScoreDelays(); store.guideAutoCategories = true; store.guideOpenFullscreen = true; store.guideLoopChannels = true; store.scoreOverlayPinned = false; store.scoreOverlayPosition = "Bottom"; store.sportsAutoFailover = false; store.sportsFailoverSeconds = 15; store.localLocation = ""; store.guideOpacity = -1; store.hideCompletedScores = false; store.sportsFollowedOnly = false; store.sportsAutoPlay = false; store.sportsLeagues = SportsLeagues.byId.keys; store.sportsLastLeague = "NFL"; store.frameRateMatching = true; store.smallPreview = false; store.hiddenDock = false; store.theme = "Monochrome"; store.themeStyle = "Glass"; store.customAccent = 0; store.customBackground = -1; store.cornerRadius = -1; store.borderWidth = -1; store.guideTextScale = 100; store.guideRowHeight = 32; store.guideRowGap = 3; store.subtitleSize = "Small"; store.subtitleStyle = "Outline"; store.captions = false; store.followedTeams = emptySet(); store.sportsTeam = ""; store.clock24 = false; store.font = "Default"; store.librarySort = LibraryCatalog.SORT_PROVIDER; SportsDestinations.redZoneDay = { true } }
+    @Before fun resetGuideStyle() { store.onboarded = true; store.whatsNewSeen = BuildConfig.VERSION_NAME; store.navigationAnimation = "Instant"; store.navigationSpeed = "Normal"; Motion.use("Instant", "Normal"); store.resetScoreDelays(); store.guideAutoCategories = true; store.guideOpenFullscreen = true; store.guideLoopChannels = true; store.scoreOverlayPinned = false; store.scoreOverlayPosition = "Bottom"; store.sportsAutoFailover = false; store.sportsFailoverSeconds = 15; store.localLocation = ""; store.guideOpacity = -1; store.hideCompletedScores = false; store.sportsFollowedOnly = false; store.sportsAutoPlay = false; store.sportsLeagues = SportsLeagues.byId.keys; store.sportsLastLeague = "NFL"; store.frameRateMatching = true; store.smallPreview = false; store.hiddenDock = false; store.theme = "Monochrome"; store.themeStyle = "Glass"; store.customAccent = 0; store.customBackground = -1; store.cornerRadius = -1; store.borderWidth = -1; store.guideTextScale = 100; store.guideRowHeight = 32; store.guideRowGap = 3; store.subtitleSize = "Small"; store.subtitleStyle = "Outline"; store.captions = false; store.followedTeams = emptySet(); store.sportsTeam = ""; store.clock24 = false; store.font = "Default"; store.librarySort = LibraryCatalog.SORT_PROVIDER; SportsDestinations.redZoneDay = { true } }
     // RedZone is offered only on Sundays; these tests treat every day as one unless they say otherwise.
     @org.junit.After fun restoreRedZoneDay() { SportsDestinations.redZoneDay = SportsDestinations::sunday }
 
@@ -412,6 +412,53 @@ class SpareDeviceTest {
                 }
             }
         } finally { StreamerQuirks.override = null }
+    }
+
+    @Test fun afterAnUpdateWhatsNewShowsOnceAndBackKeepsTheChannelPlaying() {
+        val version = BuildConfig.VERSION_NAME.substringBefore('-')
+        val notes = WhatsNew.parse(context.assets.open(WhatsNew.FILE).bufferedReader().use { it.readText() })
+        val current = notes.first { WhatsNew.compare(it.version, version) == 0 }
+        val title = "What's new in Spare $version"
+        FixtureServer(longVideo = true).use { server ->
+            val source = Source(name = "What's new fixture", kind = "m3u", url = "${server.base}/playlist.m3u", allowHttp = true)
+            store.saveSources(listOf(source)); store.active = source.id
+            // The last list this TV saw was the version before this one: this start is the first after an update.
+            store.whatsNewSeen = notes.getOrNull(1)?.version ?: "0.1.0"
+            try {
+                ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                    waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.isPlaying == true }
+                    assertNotNull("The list opens after an update", device.wait(Until.findObject(By.text(title)), 8000))
+                    val line = (current.added + current.fixed).first()
+                    assertTrue("It lists this version's changes: $line", device.hasObject(By.textContains(line.take(40))))
+                    assertEquals("It is remembered as shown", BuildConfig.VERSION_NAME, store.whatsNewSeen)
+                    val guideField = MainActivity::class.java.getDeclaredField("guideVisible").apply { isAccessible = true }
+                    var guideBefore = false
+                    scenario.onActivity { guideBefore = guideField.getBoolean(it) }
+                    device.pressBack()
+                    assertTrue("Back closes it", device.wait(Until.gone(By.text(title)), 3000))
+                    scenario.onActivity { activity ->
+                        assertTrue("The channel kept playing behind it", find<PlayerView>(activity.window.decorView)!!.player!!.isPlaying)
+                        assertEquals("Back went to the list, not to the screen behind it", guideBefore, guideField.getBoolean(activity))
+                    }
+                    // Settings › Updates keeps the list for later.
+                    scenario.onActivity { activity ->
+                        activity.window.decorView.findViewWithTag<View>("settings").performClick()
+                        activity.window.decorView.findViewWithTag<SettingsPanel>("settings-panel").selectSetting("Updates")
+                    }
+                    waitFor(scenario) { it.window.decorView.findViewWithTag<TextView>("whats-new")?.text?.contains("Spare $version") == true }
+                    scenario.onActivity { activity ->
+                        val text = activity.window.decorView.findViewWithTag<TextView>("whats-new").text.toString()
+                        assertTrue("Settings lists older versions too: $text", notes.drop(1).firstOrNull()?.let { text.contains("Spare ${it.version}") } ?: true)
+                        val note = activity.window.decorView.findViewWithTag<TextView>("whats-new")
+                        assertTrue(note.requestFocus())
+                        assertEquals("Selected, the list's text takes the theme's focus ink", GuideTheme.focusText, note.currentTextColor)
+                    }
+                    scenario.recreate()
+                    waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.isPlaying == true }
+                    assertFalse("It shows once per version", device.wait(Until.hasObject(By.text(title)), 3000))
+                }
+            } finally { store.whatsNewSeen = BuildConfig.VERSION_NAME; store.saveSources(emptyList()); store.removeCache(source) }
+        }
     }
 
     @Test fun networkImportPreviewRemoteFavoritesAndResume() {
