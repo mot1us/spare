@@ -25,7 +25,7 @@ class SportsScoreStrip(context: Context, button: (String, () -> Unit) -> Button,
     private val leave: () -> Unit, close: () -> Unit) : LinearLayout(context) {
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
     private val logos = LogoLoader(72, 1024 * 1024, ArtworkFiles(context))
-    private val navigationHint = TextView(context).apply { text = "↑ Browse"; textSize = 10f; gravity = Gravity.CENTER; setTextColor(Color.WHITE) }
+    private val navigationHint = TextView(context).apply { text = "↑↓ Browse"; textSize = 10f; gravity = Gravity.CENTER; setTextColor(Color.WHITE) }
     private val hide = button("×", close).apply { tag = "score-strip-close"; contentDescription = "Close sports overlay"; textSize = 18f; minWidth = 0; setPadding(0, 0, 0, 0) }
     private val rows = RecyclerView(context).apply { tag = "score-strip-games"; layoutManager = LinearLayoutManager(context, RecyclerView.HORIZONTAL, false); itemAnimator = null; overScrollMode = OVER_SCROLL_NEVER; preserveFocusAfterLayout = true }
     private val empty = TextView(context).apply { textSize = 12f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; tag = "score-strip-status" }

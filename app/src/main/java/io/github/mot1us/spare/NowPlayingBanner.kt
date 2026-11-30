@@ -23,9 +23,10 @@ class NowPlayingBanner(context: Context) : LinearLayout(context) {
         addView(progress, LayoutParams(-1, dp(2)).apply { topMargin = dp(10); bottomMargin = dp(8) })
         addView(label(10f, 0xFFB8C0CC.toInt()).apply { text = "OK Details    ← Previous    Back Guide" })
     }
-    fun update(current: Channel, show: Programme?, quality: VideoInfo?, now: Long = System.currentTimeMillis()) {
+    /** [action]: what the remote just did ("▼ Next channel"), so a guest can see what a key does (issue #11). */
+    fun update(current: Channel, show: Programme?, quality: VideoInfo?, now: Long = System.currentTimeMillis(), action: String? = null) {
         background = GuideTheme.glass(resources.displayMetrics.density)
-        channel.text = current.name
+        channel.text = listOfNotNull(action, current.name).joinToString("  ·  ")
         programme.text = show?.title ?: "Live TV"
         timing.text = listOfNotNull(show?.let { "${GuideClock.time(it.start)} – ${GuideClock.time(it.end)}" }, quality?.label()).joinToString("  ·  ")
         timing.visibility = if (timing.text.isEmpty()) GONE else VISIBLE

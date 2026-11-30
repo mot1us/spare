@@ -17,7 +17,7 @@ object EventChannelNames {
      * order left a college category's names days old, so categories that sound like the chosen leagues come first, then
      * any that sound like sports.
      */
-    private val sportsCategory = Regex("\\b(ncaa\\w*|college|cbb|cfb|espn|nba|wnba|nfl|nhl|mlb|mls|epl|premier|soccer|football|basketball|hockey|baseball|sports?|game pass|league pass|center ice|extra innings|season pass|peacock|paramount|dazn|fubo|flo\\w*|b1g|big ten|sec|acc|big 12|events?|ppv|live)\\b")
+    private val sportsCategory = Regex("\\b(ncaa\\w*|college|cbb|cfb|espn|nba|wnba|nfl|nhl|mlb|mls|epl|premier|soccer|laliga|la liga|serie a|bundesliga|ligue 1|liga mx|europa|efl|nwsl|pwhl|cfl|ufl|afl|football|basketball|hockey|baseball|sports?|game pass|league pass|center ice|extra innings|season pass|peacock|paramount|dazn|fubo|flo\\w*|b1g|big ten|sec|acc|big 12|events?|ppv|live)\\b")
     private fun categoryKey(value: String) = " ${SportsCatalog.normalize(value.replace("+", " plus "))} "
     /** Words a provider's event category for a league tends to use ("NCAAB", "College Basketball", "NHL Center Ice"). */
     fun leagueWords(league: String): List<String> = when (league) {
@@ -26,6 +26,10 @@ object EventChannelNames {
         "EPL" -> listOf("epl", "premier league"); "MLS" -> listOf("mls", "season pass"); "UCL" -> listOf("ucl", "champions league", "uefa")
         "NCAAF" -> listOf("ncaaf", "ncaa", "college", "cfb"); "NCAAM", "NCAAW" -> listOf("ncaab", "ncaa", "college", "cbb", "basketball")
         "NCAABSB" -> listOf("ncaa", "college", "baseball")
+        "LALIGA" -> listOf("laliga", "la liga", "spain"); "SERIEA" -> listOf("serie a", "italy"); "BUND" -> listOf("bundesliga", "germany")
+        "LIGUE1" -> listOf("ligue 1", "france"); "LIGAMX" -> listOf("liga mx", "mexico"); "UEL" -> listOf("uel", "europa league", "uefa")
+        "EFL" -> listOf("efl", "championship"); "NWSL" -> listOf("nwsl")
+        "WNBA" -> listOf("wnba"); "PWHL" -> listOf("pwhl"); "CFL" -> listOf("cfl"); "UFL" -> listOf("ufl"); "AFL" -> listOf("afl", "aussie rules")
         else -> emptyList()
     }
 

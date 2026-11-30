@@ -104,3 +104,8 @@ microphone and display behavior still require [the onn checklist](../TESTING.md)
 
 - 2026-11-10: Captured current guide/navigation contracts and distinguished them
   from superseded quality-filter and Local auto-save test instructions.
+- 2026-11-29 (0.61.0): A held Up/Down in the channel list moves 1, then 3 (after
+  1 s), then 8 (after 2.5 s) rows per repeat (`HeldScroll`), with a still
+  position label while held; a single press moves one row. The channel banner
+  names the key's action (next, previous, last channel). Settings › Guide no
+  longer links to the theme editor.

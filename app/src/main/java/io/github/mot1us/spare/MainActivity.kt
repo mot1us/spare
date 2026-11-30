@@ -263,6 +263,10 @@ class MainActivity : Activity() {
     private var sportsVisible = false
     private var sportsTeam: String? = null
     private var sportsBrowseLeague: String? = null
+    /** Leagues Hold OK added to [sportsBrowseLeague] (issue #8); Live now and My teams keep spanning every league. */
+    private var sportsMixLeagues: Set<String> = emptySet()
+    /** The leagues Today and the calendar list: the selected league plus the mix; null spans every league. */
+    private fun sportsLeagueFilter(): Set<String>? = sportsBrowseLeague?.let { league -> setOf(league) + sportsMixLeagues.filter { it in store.sportsLeagues } }
     private var onboarding: OnboardingPanel? = null
     private var onboardingTune: Channel? = null
     private var guideSolid = false
@@ -1204,10 +1208,17 @@ class MainActivity : Activity() {
             } }, { channel ->
                 toggleFavorite(channel)
             }, ::focusGuideRow, { channel, direction -> moveTime(channel, direction) }, { focusSidebar() }, { id, direction, repeating ->
-                lastGuideRepeat = if (repeating) android.os.SystemClock.uptimeMillis() else -1L
+                val now = android.os.SystemClock.uptimeMillis()
+                if (!repeating) guideHoldStart = now
+                lastGuideRepeat = if (repeating) now else -1L
                 val index = adapter.positionOf(id)
+                val step = direction * HeldScroll.rows(if (repeating) now - guideHoldStart else 0L)
                 if (index == 0 && direction < 0 && guideTimeline.ahead(id)) { ++focusEpoch; nowButton.requestFocus() }
-                else if (index >= 0 && adapter.channels.isNotEmpty()) focusChannelAt(if (store.guideLoopChannels) Math.floorMod(index + direction, adapter.channels.size) else (index + direction).coerceIn(adapter.channels.indices))
+                else if (index >= 0 && adapter.channels.isNotEmpty()) {
+                    val target = if (store.guideLoopChannels) Math.floorMod(index + step, adapter.channels.size) else (index + step).coerceIn(adapter.channels.indices)
+                    focusChannelAt(target)
+                    if (repeating) showFastScroll(target)
+                }
             })
         list.adapter = adapter
         list.addOnScrollListener(object : RecyclerView.OnScrollListener() {
@@ -1233,6 +1244,7 @@ class MainActivity : Activity() {
             if (!closed) sportsDestinationWorker.execute { runCatching { SportsDestinations.redZoneDay } }
         }, 8000)
         sportsPanel.leagueSelected = ::selectSportsLeague
+        sportsPanel.leagueHeld = ::toggleSportsLeague
         sportsPanel.cardsReady = { queueSportsPrefetch(); syncReplayDiscovery() }
         sportsPanel.scorePresentation = ::presentScore
         sportsPanel.streamSource = ::owner; sportsPanel.streamFavorites = { favorites }
@@ -1257,7 +1269,12 @@ class MainActivity : Activity() {
         sportsPanel.playOnSelection = { store.sportsAutoPlay && !(::multiview.isInitialized && multiview.browsing) }
         sportsPanel.playingStream = { playbackGame()?.let { context -> current?.let { context.game.teams.mapTo(hashSetOf()) { team -> team.id } to channelLabel(it) } } }
         // A card that says "Playing now" found no stream of its own: OK returns to the game already playing, full screen.
-        sportsPanel.returnToPlaying = { Diagnostics.action("Sports card: already playing · full screen"); showGuide(false) }
+        sportsPanel.returnToPlaying = {
+            Diagnostics.action("Sports card: already playing · full screen")
+            // Watching it from Sports now: Channel +/- steps through games and the arrows open the games bar.
+            if (watchingSports == null) watchingSports = playbackGame(immediate = true)
+            showGuide(false)
+        }
         sportsPanel.findRedZone = { findRedZone(false) }
         sportsPanel.watchCoverage = ::playCoverage
         sportsPanel.chooseCoverage = { item -> sportsPanel.showCoverageStreams(item, coverageChoices(item)) { channelLabel(it) + " · " + it.qualityLabel(videoInfo[it.id]) } }
@@ -1542,6 +1559,25 @@ class MainActivity : Activity() {
         guideTimeline.reset((focused ?: current)?.id); updateTimes(); adapter.refreshRows(); (focused ?: current)?.let(::showInfo); scheduleEpg()
     }
     private var lastGuideRepeat = -1L
+    private var guideHoldStart = 0L
+    private var fastScrollLabel: TextView? = null
+    private val hideFastScroll = Runnable { fastScrollLabel?.visibility = View.GONE }
+    /**
+     * While Up or Down is held in the guide, a large label that stays still says where the cursor is (issue #14): the
+     * rows race past faster than a TV can draw text sharply.
+     */
+    private fun showFastScroll(position: Int) {
+        val channel = adapter.channels.getOrNull(position) ?: return
+        val label = fastScrollLabel ?: TextView(this).apply {
+            tag = "guide-fast-scroll"; textSize = 26f; typeface = AppFont.face(true); setTextColor(Color.WHITE); gravity = Gravity.CENTER
+            maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(dp(22), dp(14), dp(22), dp(14))
+            background = GuideTheme.glass(resources.displayMetrics.density); elevation = dp(16).toFloat()
+            root.addView(this, FrameLayout.LayoutParams(dp(360), -2, Gravity.CENTER_VERTICAL or Gravity.END).apply { marginEnd = dp(48) })
+        }.also { fastScrollLabel = it }
+        label.text = HeldScroll.position(position, adapter.channels.size) + "\n" + channel.name
+        if (label.visibility != View.VISIBLE) { label.visibility = View.VISIBLE; root.bringChildToFront(label) }
+        handler.removeCallbacks(hideFastScroll); handler.postDelayed(hideFastScroll, 700)
+    }
     private val settledGuideHeader = Runnable {
         if (started && guideVisible && !sportsVisible && list.hasFocus()) focused?.let(::showInfo)
     }
@@ -2345,7 +2381,7 @@ class MainActivity : Activity() {
         times.isVisible = !sportsVisible
         list.isVisible = !sportsVisible
         guideTabs.isVisible = !sportsVisible
-        remoteHint.text = if (sportsVisible) "OK Watch    Hold OK More options    ↑ Filters    Hold Back Full screen"
+        remoteHint.text = if (sportsVisible) "OK Watch    Hold OK More options (on a league: add it)    ↑ Filters    Hold Back Full screen"
             else "OK Watch    Hold OK Favorite    ← Categories    → Later    Hold Back Full screen"
         if (sportsVisible) {
             emptyInfo.visibility = View.GONE
@@ -2471,7 +2507,7 @@ class MainActivity : Activity() {
         if (onDemand != null) return
         val channel = current ?: return
         handler.removeCallbacks(hideNowPlaying)
-        nowPlaying.update(channel, guide.at(channel, System.currentTimeMillis()), videoInfo[channel.id]); nowPlaying.reveal()
+        nowPlaying.update(channel, guide.at(channel, System.currentTimeMillis()), videoInfo[channel.id], action = channelAction); nowPlaying.reveal()
         handler.postDelayed(hideNowPlaying, 2800)
     }
     private fun search() = searchWithQuery(query)
@@ -2736,8 +2772,8 @@ class MainActivity : Activity() {
      */
     private fun retrySportsSoonIfMissing() {
         handler.removeCallbacks(retryLiveSports)
-        val league = sportsBrowseLeague
-        val missing = sportsVisible && guideVisible && (liveSports.leagues.isEmpty() || league != null && league !in liveSports.leagues)
+        val leagues = sportsLeagueFilter()
+        val missing = sportsVisible && guideVisible && (liveSports.leagues.isEmpty() || leagues != null && leagues.any { it !in liveSports.leagues })
         if (!missing) { liveSportsQuickRetries = SPORTS_QUICK_RETRIES; return }
         if (liveSportsQuickRetries <= 0) return
         liveSportsQuickRetries--
@@ -2790,7 +2826,7 @@ class MainActivity : Activity() {
         sportsComputing = true
         val liveSnapshot = liveSports; val checkingSnapshot = liveSportsChecking
         val epoch = ++sportsEpoch; val sourceEpoch = generation; val snapshot = guide
-        val followed = store.followedTeams; val selectedTeam = sportsTeam; val selectedLeague = sportsBrowseLeague; val leagues = store.sportsLeagues; val favoriteSnapshot = favorites; val qualitySnapshot = videoInfo.toMap()
+        val followed = store.followedTeams; val selectedTeam = sportsTeam; val selectedLeague = sportsBrowseLeague; val selectedLeagues = sportsLeagueFilter(); val leagues = store.sportsLeagues; val favoriteSnapshot = favorites; val qualitySnapshot = videoInfo.toMap()
         val replaySnapshot = replayCache.toMap(); val selectedSourceId = source?.id
         val redZoneProfile = sportsStreamFilters(); val hidden = unavailable.snapshot()
         val now = System.currentTimeMillis()
@@ -2804,16 +2840,16 @@ class MainActivity : Activity() {
             val rawGames = if (selectedTeam == "followed") SportsSchedule.followedGames(liveSnapshot, followed, now) else {
                 // A fight promotion's Today lists its fight nights (yesterday's, today's and the next), not only today's:
                 // weeks often pass between them.
-                val scope = if (selectedTeam == "today" && selectedLeague != null && SportsLeagues.fights(selectedLeague)) "league:$selectedLeague" else selectedTeam
+                val scope = if (selectedTeam == "today" && selectedLeague != null && selectedLeagues?.size == 1 && SportsLeagues.fights(selectedLeague)) "league:$selectedLeague" else selectedTeam
                 val scheduled = SportsSchedule.games(liveSnapshot, snapshot, scope, favoriteSnapshot, now, matchChannels = false)
                 // A league on Today leads with each followed team's game, even on a day the team does not play.
-                val mine = if (selectedTeam == "today" && selectedLeague != null) SportsSchedule.followedNext(liveSnapshot, followed, selectedLeague, now)
+                val mine = if (selectedTeam == "today" && selectedLeagues != null) selectedLeagues.flatMap { SportsSchedule.followedNext(liveSnapshot, followed, it, now) }
                     else if (selectedTeam == null || selectedTeam.startsWith("league:")) followed.flatMap { team -> SportsSchedule.games(liveSnapshot, snapshot, team, favoriteSnapshot, now, matchChannels = false) }
                         .filter { selectedTeam == null || selectedTeam == "league:${it.leagueId}" }
                     else emptyList()
                 (scheduled + mine).distinctBy { it.key }
             }
-            val inLeague = rawGames.filter { it.leagueId in leagues && (selectedLeague == null || it.leagueId == selectedLeague) }
+            val inLeague = rawGames.filter { it.leagueId in leagues && (selectedLeagues == null || it.leagueId in selectedLeagues) }
             // Live now also lists golf, tennis, racing and fights the guide marks as live (no scoreboard for those).
             // A fight the guide marks live is left out when a fight night's card already names both of its fighters.
             val fightNights = rawGames.filter { SportsLeagues.fights(it.leagueId) && it.state == "in" }
@@ -2827,7 +2863,7 @@ class MainActivity : Activity() {
             handler.post {
                 if (epoch == sportsEpoch) sportsComputing = false
                 if (closed || sourceEpoch != generation || epoch != sportsEpoch || !sportsVisible) return@post
-                if (selectedTeam != sportsTeam || selectedLeague != sportsBrowseLeague) { sportsDirty = false; scheduleSports(); return@post }
+                if (selectedTeam != sportsTeam || selectedLeague != sportsBrowseLeague || selectedLeagues != sportsLeagueFilter()) { sportsDirty = false; scheduleSports(); return@post }
                 // More scores arrived while these cards were prepared. Show these anyway and prepare again: waiting for a result
                 // nothing has overtaken shows nothing at all until the last league answers, then everything at once.
                 val newer = liveSnapshot !== liveSports
@@ -2861,7 +2897,7 @@ class MainActivity : Activity() {
     }
     private fun refreshSportsDestinations(snapshot: Guide, games: List<SportsGame>, profile: GuideFilters, quality: Map<String, VideoInfo>, favorites: Set<String>, hidden: Map<String, Long>, replays: Map<String, Pair<Long, List<SportsReplay>>>, selectedId: String?, sourceEpoch: Int, epoch: Int, now: Long) {
         sportsDestinationTask?.cancel(true)
-        val nfl = "NFL" in store.sportsLeagues && sportsBrowseLeague in setOf(null, "NFL") && SportsDestinations.redZoneDay(now)
+        val nfl = "NFL" in store.sportsLeagues && sportsLeagueFilter().let { it == null || "NFL" in it } && SportsDestinations.redZoneDay(now)
         sportsDestinationTask = sportsDestinationWorker.submit {
             val archiveChannels = Catchup.channels(snapshot).associateBy { it.id }
             val archiveDays = archiveChannels.values.maxOfOrNull { it.catchupDays } ?: 0
@@ -2961,7 +2997,9 @@ class MainActivity : Activity() {
         return sportsBrowseLeague
     }
     private fun selectSportsLeague(league: String) {
-        if (league !in store.sportsLeagues || league == sportsBrowseLeague && !spansLeagues(sportsTeam)) return
+        if (league !in store.sportsLeagues || league == sportsBrowseLeague && sportsMixLeagues.isEmpty() && !spansLeagues(sportsTeam)) return
+        // OK picks just this league; Hold OK builds a mix (see [toggleSportsLeague]).
+        sportsMixLeagues = emptySet(); sportsPanel.setLeagueMix(emptySet())
         // Choosing a league from Live now or My teams shows that league's whole day: live, upcoming and results.
         val fromLive = sportsTeam == "live"
         if (spansLeagues(sportsTeam)) { sportsTeam = "today"; store.sportsTeam = "today" }
@@ -2972,8 +3010,33 @@ class MainActivity : Activity() {
         sportsBrowseLeague = league; store.sportsLastLeague = league
         sportsPanel.setLeagueFilter(league); scheduleSports()
         if (fromLive || league !in liveSports.leagues) checkLiveSports(force = true)
+        refreshCalendarLeagues()
+    }
+    /**
+     * Hold OK on a league button adds it to the league on screen, so Today and the calendar list them together, or takes
+     * it out again. From Live now or My teams, which already span every league, it picks the league as OK does.
+     */
+    private fun toggleSportsLeague(league: String) {
+        val primary = sportsBrowseLeague
+        if (league !in store.sportsLeagues || primary == null || spansLeagues(sportsTeam)) { selectSportsLeague(league); return }
+        val shown = sportsLeagueFilter().orEmpty()
+        val next = if (league in shown) shown - league else shown + league
+        if (next.isEmpty()) return
+        Diagnostics.action("Sports leagues: ${SportsLeagues.names(next)}")
+        stopSportsPrefetch(); ++sportsMatchEpoch; sportsMatchTask?.cancel(true)
+        ++sportsEpoch; sportsTask?.cancel(true); sportsComputing = false; sportsDirty = false
+        // The first league of the mix stays the selected one (it keeps its place and Today's followed-team lead).
+        val lead = if (primary in next) primary else SportsLeagues.all.first { it.id in next }.id
+        sportsMixLeagues = next - lead
+        if (lead != primary) { sportsBrowseLeague = lead; store.sportsLastLeague = lead; sportsPanel.setLeagueFilter(lead) }
+        sportsPanel.setLeagueMix(sportsMixLeagues); scheduleSports()
+        if (next.any { it !in liveSports.leagues }) checkLiveSports(force = true)
+        refreshCalendarLeagues()
+    }
+    private fun refreshCalendarLeagues() {
         sportsCalendar?.takeIf { it.opened }?.let { calendar ->
-            calendar.setLeague(SportsLeagues.label(league)); sportsPanel.showCalendar(calendar, league); previewCalendarDate(calendar.activeDate, false)
+            val leagues = calendarLeagues()
+            calendar.setLeague(SportsLeagues.names(leagues)); sportsPanel.showCalendar(calendar, leagues); previewCalendarDate(calendar.activeDate, false)
         }
     }
     private fun openOnboarding() {
@@ -3007,11 +3070,11 @@ class MainActivity : Activity() {
             }
         }
         if (panel.opened) { panel.focusDay(); return }
-        val league = calendarLeague()
-        panel.setLeague(SportsLeagues.label(league)); sportsPanel.showCalendar(panel, league)
+        val leagues = calendarLeagues()
+        panel.setLeague(SportsLeagues.names(leagues)); sportsPanel.showCalendar(panel, leagues)
         panel.open(SportsSchedule.selectedDate(sportsTeam) ?: java.time.LocalDate.now()); syncScoreStrip(); keepCalendarClear()
     }
-    private fun calendarLeague() = ensureSportsLeague() ?: store.sportsLastLeague
+    private fun calendarLeagues(): Set<String> { ensureSportsLeague(); return sportsLeagueFilter() ?: setOf(store.sportsLastLeague) }
     /** With the playing game in the small preview, the calendar keeps its controls and games out from under it. */
     private fun keepCalendarClear() {
         val calendar = sportsCalendar?.takeIf { it.opened } ?: return
@@ -3022,15 +3085,18 @@ class MainActivity : Activity() {
             })
         }
     }
-    private fun calendarGames(snapshot: LiveSportsSnapshot, day: java.time.LocalDate) = SportsSchedule.games(snapshot, Guide.EMPTY, "date:$day", emptySet(), System.currentTimeMillis(), matchChannels = false)
-        .filter { it.leagueId in store.sportsLeagues && (sportsBrowseLeague == null || it.leagueId == sportsBrowseLeague) && (!store.sportsFollowedOnly || it.teams.any { team -> team.id in store.followedTeams }) }
-    private fun previewCalendarDate(day: java.time.LocalDate, force: Boolean) { calendarSchedule?.request(day, setOf(calendarLeague()), liveSports, force) }
+    private fun calendarGames(snapshot: LiveSportsSnapshot, day: java.time.LocalDate): List<SportsGame> {
+        val shownLeagues = sportsLeagueFilter() ?: setOf(store.sportsLastLeague)
+        return SportsSchedule.games(snapshot, Guide.EMPTY, "date:$day", emptySet(), System.currentTimeMillis(), matchChannels = false)
+        .filter { it.leagueId in store.sportsLeagues && it.leagueId in shownLeagues && (!store.sportsFollowedOnly || it.teams.any { team -> team.id in store.followedTeams }) }
+    }
+    private fun previewCalendarDate(day: java.time.LocalDate, force: Boolean) { calendarSchedule?.request(day, calendarLeagues(), liveSports, force) }
     private fun selectCalendarGame(day: java.time.LocalDate, game: SportsGame) {
         sportsTeam = "date:$day"; store.sportsTeam = sportsTeam.orEmpty(); ensureSportsLeague()
         ++sportsEpoch; sportsTask?.cancel(true); sportsComputing = false; sportsDirty = false
         handler.removeCallbacks(renderSports); sportsRenderPending = false
         liveSports = calendarSnapshot; liveSportsDay = day
-        sportsPanel.setLeagues(sportsBrowseLeague?.let { setOf(it) } ?: store.sportsLeagues)
+        sportsPanel.setLeagues(sportsLeagueFilter() ?: store.sportsLeagues)
         sportsPanel.submit(calendarGames(calendarSnapshot, day), store.followedTeams, sportsTeam, "Games · ${day}", false)
         closeSportsCalendar(); showGameInfo(game); sportsPanel.openGameActions(game)
     }
@@ -3111,7 +3177,8 @@ class MainActivity : Activity() {
             }
         } else if (page == "Leagues") {
             panel.page("Your leagues", "Choose the leagues shown in Sports. Changes save automatically.")
-            panel.action("All leagues", selected = store.sportsLeagues == SportsLeagues.byId.keys) { store.sportsLeagues = SportsLeagues.byId.keys; sportsPreferencesChanged = true; panel.refresh("All leagues") }
+            // The main leagues; the 0.61.0 additions are each turned on below, so a slow box never loads every scoreboard at once.
+            panel.action("Main leagues", "NFL, MLB, NBA, NHL, soccer's big three, UFC, PFL and college", selected = store.sportsLeagues == SportsLeagues.standard) { store.sportsLeagues = SportsLeagues.standard; sportsPreferencesChanged = true; panel.refresh("Main leagues") }
             SportsLeagues.all.forEach { league -> panel.action(league.name, selected = league.id in store.sportsLeagues) {
                 val chosen = store.sportsLeagues.toMutableSet(); if (!chosen.add(league.id)) chosen.remove(league.id)
                 if (chosen.isEmpty()) toast("Keep at least one league selected") else {
@@ -3137,7 +3204,7 @@ class MainActivity : Activity() {
         panel.action("Cancel") { panel.refresh("Reset Sports settings") }
         panel.action("Reset Sports") {
             store.scoreOverlayPinned = false; store.scoreOverlayPosition = "Bottom"; scoreStripOpen = false; cancelScoreTune(); scoreStrip.suspend()
-            store.followedTeams = emptySet(); store.sportsLeagues = SportsLeagues.byId.keys; store.sportsFollowedOnly = false; store.sportsAutoPlay = true; store.hideCompletedScores = true; store.sportsTeam = "today"; store.resetScoreDelays(); scoreDelayChanged()
+            store.followedTeams = emptySet(); store.sportsLeagues = SportsLeagues.standard; store.sportsFollowedOnly = false; store.sportsAutoPlay = true; store.hideCompletedScores = true; store.sportsTeam = "today"; store.resetScoreDelays(); scoreDelayChanged()
             saveSportsFilters(GuideFilters())
             store.resetSportsLeagues(); sportsBrowseLeague = null
             sportsTeam = "today"; reminders = GameReminders(); saveGameReminders(); reminderPending = null; dismissGameReminder()
@@ -3879,7 +3946,9 @@ class MainActivity : Activity() {
     private fun recallPrevious() {
         val prior = previousChannel()
         if (prior == null) { toast("No previous available channel yet"); return }
-        tune(prior); showGuide(false)
+        channelAction = "↩ Last channel"
+        try { tune(prior) } finally { channelAction = null }
+        showGuide(false)
     }
     private fun refreshDetails() {
         val channel = current ?: return
@@ -4133,7 +4202,6 @@ class MainActivity : Activity() {
                     store.guideLoopChannels = !store.guideLoopChannels; refresh("Loop guide channels")
                 }
                 listOf("Navigation dock", "Time format").forEach { label -> panel.action(label) { renderSettingsPage(label); panel.focusContent() } }
-                panel.action("Theme editor") { panel.selectSetting("Theme") }
             }
             "Navigation dock" -> {
                 panel.page(page, "Left or Back from categories opens the main menu. Right returns to your current screen; OK opens an item.")
@@ -4499,7 +4567,7 @@ class MainActivity : Activity() {
             if (event.keyCode == KeyEvent.KEYCODE_MENU) { if (event.action == KeyEvent.ACTION_UP) playbackMenu(); return true }
             return super.dispatchKeyEvent(event)
         }
-        if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP && scoreStripEntryPressed) {
+        if ((event.keyCode == KeyEvent.KEYCODE_DPAD_UP || event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) && scoreStripEntryPressed) {
             if (event.action == KeyEvent.ACTION_UP) scoreStripEntryPressed = false
             return true
         }
@@ -4560,6 +4628,15 @@ class MainActivity : Activity() {
                 return true
             }
             if (event.keyCode == KeyEvent.KEYCODE_INFO) { if (event.action == KeyEvent.ACTION_UP) showDetails(); return true }
+            // A game picked in Sports (issues #12, #15): Up or Down opens the games bar, and Channel +/- goes to the next or
+            // previous live game, instead of stepping through the guide's channels.
+            if (watchingSportsGame()) {
+                if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP || event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) { scoreStripEntryPressed = true; openGamesBar() }
+                    return true
+                }
+                RemoteKeys.zap(event.keyCode)?.let { step -> if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) stepSportsGame(step); return true }
+            }
             if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP || event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
                 if (event.action == KeyEvent.ACTION_DOWN) zapBy(if (event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) 1 else -1)
                 return true
@@ -4780,11 +4857,45 @@ class MainActivity : Activity() {
         }.also { digitsOverlay = it }
         overlay.text = text; overlay.visibility = View.VISIBLE; root.bringChildToFront(overlay)
     }
+    private val hideNotice = Runnable { digitsOverlay?.visibility = View.GONE }
+    /** A short note in the top corner saying what a remote key just did (issue #11). */
+    private fun briefNotice(text: String) { cornerNotice(text); handler.removeCallbacks(hideNotice); handler.postDelayed(hideNotice, 2500) }
+    /** What the last remote key did to the channel, for the channel banner ("▼ Next channel · ESPN"); see [showNowPlaying]. */
+    private var channelAction: String? = null
     private fun zapBy(step: Int) {
         val channels = adapter.channels
         if (channels.isEmpty()) return
         val index = channels.indexOfFirst { it.id == current?.id }.coerceAtLeast(0)
-        tune(channels[Math.floorMod(index + step, channels.size)])
+        channelAction = if (step > 0) "▼ Next channel" else "▲ Previous channel"
+        try { tune(channels[Math.floorMod(index + step, channels.size)]) } finally { channelAction = null }
+    }
+    /** A game picked in Sports plays full screen on one of its own streams. */
+    private fun watchingSportsGame(): Boolean {
+        val game = watchingSports ?: return false
+        val channel = current ?: return false
+        return onDemand == null && !multiview.active && game.channels.any { it.id == channel.id && it.url == channel.url }
+    }
+    /** Opens the Sports games bar with the cursor on the game playing, wherever the bar sits. */
+    private fun openGamesBar() {
+        if (!::scoreStrip.isInitialized || current == null) return
+        closeDetails(); scoreStripOpen = true; syncScoreStrip()
+        if (scoreStrip.isVisible) scoreStrip.enter()
+    }
+    /** Channel +/- while a game plays: the next or previous live game, in the games bar's order. */
+    private fun stepSportsGame(step: Int) {
+        val playing = watchingSports?.game ?: return
+        val live = SportsScoreStrip.todayGames(liveSports, store.sportsLeagues, store.followedTeams, System.currentTimeMillis()).filter { it.state == "in" }
+        // A game found from its channel's listing has its own key: the same two teams are the same game.
+        fun same(game: SportsGame) = game.key == playing.key || game.teams.mapTo(hashSetOf()) { it.id } == playing.teams.mapTo(hashSetOf()) { it.id }
+        val at = live.indexOfFirst(::same)
+        val others = live.filterNot(::same)
+        if (others.isEmpty()) { briefNotice("No other live games"); return }
+        val next = if (at < 0) others.first() else live[Math.floorMod(at + step, live.size)]
+        Diagnostics.action("Sports: ${if (step > 0) "next" else "previous"} game")
+        briefNotice((if (step > 0) "Next game" else "Previous game") + "  ·  " + next.title)
+        // The games bar shows the switch ("Finding stream…"), and the switch belongs to it: it stops if the bar closes.
+        if (!scoreStrip.isVisible) { scoreStripOpen = true; syncScoreStrip() }
+        selectOverlayGame(next)
     }
     private var channelDigits = ""
     private var digitsOverlay: TextView? = null
@@ -4796,6 +4907,7 @@ class MainActivity : Activity() {
     }
     /** Number entry picks the Nth channel of the list being browsed, after a short pause for more digits. */
     private fun typeChannelDigit(digit: Int) {
+        handler.removeCallbacks(hideNotice)
         channelDigits = (channelDigits + digit).takeLast(4).trimStart('0')
         if (channelDigits.isEmpty()) return
         val target = RemoteKeys.channelAt(adapter.channels, channelDigits)

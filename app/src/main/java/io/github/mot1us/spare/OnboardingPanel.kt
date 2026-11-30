@@ -118,8 +118,8 @@ class OnboardingPanel(context: Context, private val store: SecureStore, private 
 
     private fun sportsStep(): View {
         title.text = "Which sports do you watch?"
-        hint.text = "Sports shows live games from these. OK turns one on or off."
-        val all = SportsLeagues.all
+        hint.text = "Sports shows live games from these. OK turns one on or off. More leagues, like La Liga and the WNBA, are in Settings › Sports."
+        val all = SportsLeagues.all.filterNot { it.more }
         lateinit var next: Button
         lateinit var controls: List<Button>
         fun paint() {

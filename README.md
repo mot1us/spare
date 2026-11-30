@@ -38,7 +38,8 @@ After that, Spare updates itself. New versions appear under **Settings → Updat
 **Sports**
 - **Live now:** every live game in your leagues on one screen, plus golf, tennis, racing and fights found in your guide.
 - **My teams:** your teams' games on now, recent results and what's next.
-- **Leagues:** NFL (with RedZone), MLB, NBA, NHL, Premier League, MLS, Champions League, UFC, PFL, and college football, basketball and baseball.
+- **Leagues:** NFL (with RedZone), MLB, NBA, NHL, Premier League, MLS, Champions League, UFC, PFL, and college football, basketball and baseball. More can be turned on in Settings: La Liga, Serie A, Bundesliga, Ligue 1, Liga MX, Europa League, EFL Championship, NWSL, WNBA, PWHL, CFL, UFL and AFL.
+- **Mix leagues:** hold OK on a league to add it, so Today and the calendar show several together.
 - Reminders, spoiler-free scores, a score delay to match your stream, and replays when your provider keeps them.
 
 **Live TV**
@@ -63,8 +64,11 @@ After that, Spare updates itself. New versions appear under **Settings → Updat
 | Watching | Hold Left | This channel's programmes and catch-up |
 | Watching | Back | Open the guide |
 | Sports | OK on a game | Play it |
-| Sports | Hold OK | Choose a stream, set a reminder |
+| Sports | Hold OK | Choose a stream, set a reminder (on a league: add it to the list) |
+| Watching a game from Sports | Channel + / − | Next or previous game |
+| Watching a game from Sports | Up / Down | Open the games bar |
 | Guide | Hold OK | Add or remove a favorite |
+| Guide | Hold Up / Down | Scroll faster |
 | Guide, Sports, Library | Left at the edge | Main menu (Search, Guide, Sports, Library, Settings) |
 | Watching, Guide | Menu | Settings |
 

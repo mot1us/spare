@@ -192,7 +192,14 @@ class SportsPanel(context: Context, private val button: (String, () -> Unit) -> 
     private val sections = LinearLayout(context).apply { orientation = VERTICAL; clipChildren = false }
     private val body = FrameLayout(context).apply { clipChildren = false }
     private var calendar: View? = null
-    private var calendarLeague: String? = null
+    private var calendarLeagues: Set<String> = emptySet()
+    /** Leagues added to the selected one with Hold OK (issue #8): Today and the calendar list them together. */
+    private var mixLeagues: Set<String> = emptySet()
+    /** Hold OK on a league button: add it to the selected league, or take it out again. */
+    var leagueHeld: (String) -> Unit = {}
+    fun setLeagueMix(extra: Set<String>) { mixLeagues = extra; markLeagues(); setTextChanged(headerTitle, leagueTitle()) }
+    private fun shownLeagues(): Set<String> = selectedLeague?.let { setOf(it) + mixLeagues }.orEmpty()
+    private fun leagueTitle() = shownLeagues().takeIf { it.isNotEmpty() }?.let(SportsLeagues::names) ?: "Sports"
     /** Down from the bar while the calendar is open goes into it. */
     var calendarFocus: () -> Unit = {}
     val calendarOpen get() = calendar?.isVisible == true
@@ -200,13 +207,13 @@ class SportsPanel(context: Context, private val button: (String, () -> Unit) -> 
      * The calendar opens under the bar, over the cards, so the bar stays on screen: it shows Calendar and the league the
      * calendar lists, and switching league or view works from there as on the other views.
      */
-    fun showCalendar(view: View, league: String?) {
+    fun showCalendar(view: View, leagues: Set<String>) {
         if (calendar !== view) { calendar?.let(body::removeView); (view.parent as? ViewGroup)?.removeView(view); body.addView(view, FrameLayout.LayoutParams(-1, -1)); calendar = view }
         view.visibility = VISIBLE
-        sections.visibility = INVISIBLE; calendarLeague = league; markSchedule(); markLeagues()
+        sections.visibility = INVISIBLE; calendarLeagues = leagues; markSchedule(); markLeagues()
     }
     fun hideCalendar() {
-        calendar?.visibility = GONE; calendarLeague = null
+        calendar?.visibility = GONE; calendarLeagues = emptySet()
         sections.visibility = VISIBLE; markSchedule(); markLeagues()
     }
     fun focusDateButton() { gridFocus.cancel(); ++focusEpoch; dateButton.requestFocus() }
@@ -287,7 +294,8 @@ class SportsPanel(context: Context, private val button: (String, () -> Unit) -> 
         availableLeagues = leagues.toSet(); leagueChoices.removeAllViews(); leagueControls.clear()
         SportsLeagues.all.filter { it.id in leagues }.forEach { league ->
             val control = button(league.name) { leagueSelected(league.id) }.apply {
-                tag = "sports-league:${league.id}"; textSize = 11f; isSelected = league.id == (if (calendarOpen) calendarLeague else selectedLeague)
+                setOnLongClickListener { leagueHeld(league.id); true }
+                tag = "sports-league:${league.id}"; textSize = 11f; isSelected = league.id in (if (calendarOpen) calendarLeagues else shownLeagues())
                 text = (if (isSelected) "✓  " else "") + league.name
                 contentDescription = league.name + if (isSelected) ", selected" else ""
                 leagueChoices.addView(this, LayoutParams(-2, dp(34)).apply { marginEnd = dp(6) })
@@ -312,9 +320,9 @@ class SportsPanel(context: Context, private val button: (String, () -> Unit) -> 
     }
     /** The selected league's button has a tick; with the calendar open, the league it lists. */
     private fun markLeagues() {
-        val marked = if (calendarOpen) calendarLeague else selectedLeague
+        val marked = if (calendarOpen) calendarLeagues else shownLeagues()
         leagueControls.forEach { (id, control) ->
-            control.isSelected = id == marked; control.text = (if (control.isSelected) "✓  " else "") + SportsLeagues.label(id)
+            control.isSelected = id in marked; control.text = (if (control.isSelected) "✓  " else "") + SportsLeagues.label(id)
             control.contentDescription = SportsLeagues.label(id) + if (control.isSelected) ", selected" else ""
         }
     }
@@ -832,7 +840,7 @@ class SportsPanel(context: Context, private val button: (String, () -> Unit) -> 
         val schedule = markSchedule()
         val fightLeague = selectedLeague?.let(SportsLeagues::fights) == true
         val noun = if (fightLeague) "fight night" else "game"
-        setTextChanged(headerTitle, selectedLeague?.let(SportsLeagues::label) ?: "Sports")
+        setTextChanged(headerTitle, leagueTitle())
         val now = System.currentTimeMillis()
         setTextChanged(contextLine, if (scanning && next.isEmpty()) "$schedule · Checking games…"
             else if (hidden > 0) "$schedule · Showing only your teams · ${counted(hidden, "other game")} hidden"

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.61.0 — 2026-11-29
+
+One update for a tester's GitHub issues #8 to #15 (#7 shipped in 0.60.3).
+
+- Sports can show several leagues together (issue #8). Hold OK on a league button adds it to the league on screen, or takes it out again; Today, the cards and the calendar ("NFL + NBA CALENDAR") then list both. OK on a league still shows just that league, and Live now and My teams still span every league. The Sports hint says "Hold OK More options (on a league: add it)".
+- Thirteen more leagues from the same public scoreboards (issue #9): La Liga, Serie A, Bundesliga, Ligue 1, Liga MX, Europa League, EFL Championship, NWSL, WNBA, PWHL, CFL, UFL and AFL, with their 204 teams (a club already listed for the Champions League or Premier League gains the new competitions instead of a second entry). They stay off until turned on in Settings › Sports › Leagues: a TV's chosen leagues are unchanged by the update, first-run setup still offers the main leagues (and says where the rest are), and the quick option there is now "Main leagues". Each league has its period names (halves, quarters, periods) and its words for a provider's event categories. scripts/sports_world_teams.py regenerates the team list. Golf, tennis, racing and cricket still need their own kind of card and are not in this update.
+- Settings › Guide no longer has a "Theme editor" link to Settings › Theme (issue #10).
+- While a game picked in Sports plays full screen (issues #12 and #15), Up or Down opens the games bar wherever it sits, instead of Up opening it and Down changing channel, and Channel +/- (and Page +/-) go to the next or previous live game in the bar's order instead of the guide's next channel. A corner note says "Next game · …" and the bar shows the game tuning. OK on a "Playing now" card now also counts as watching the game from Sports.
+- Changing channel says what the key did (issue #11): the channel banner leads with "▼ Next channel", "▲ Previous channel" or "↩ Last channel". Volume and mute are left to the TV's own on-screen bar.
+- Holding Up or Down in the guide's channel list speeds up (issue #13): one row a step for the first second, then 3, then 8. While a key is held, a large label that stays still shows the position and channel ("245 / 3,180 · ESPN 2"), since rows racing past are too fast for a TV to draw sharply (issue #14). A single press still moves one row.
+
 ## 0.60.3 — 2026-11-29
 
 - The Sports calendar opens under the Sports bar instead of over the whole screen (issue #7). The bar marks Calendar and the league the calendar lists, and the calendar's heading names it ("NFL CALENDAR"); it lists one league at a time, which nothing said before. Up from the calendar's top controls goes to the bar and Down from the bar back into the calendar. Picking another league in the bar keeps the calendar open on that league; Live now, Today or My teams closes it. With a game in the small preview, the calendar keeps its controls and games out from under the preview. A day's game count and the games line are for the league shown.

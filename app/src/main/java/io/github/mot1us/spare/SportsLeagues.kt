@@ -1,7 +1,12 @@
 package io.github.mot1us.spare
 
-/** [fights]: a fight promotion. Its cards are fight nights, with the main event's two fighters in place of teams and no score. */
-data class SportsLeague(val id: String, val name: String, val path: String, val groups: List<Int> = emptyList(), val fights: Boolean = false) {
+/**
+ * [fights]: a fight promotion. Its cards are fight nights, with the main event's two fighters in place of teams and no score.
+ * [more]: added in 0.61.0 (issue #9); off until turned on in Settings › Sports › Leagues, and not offered in first-run setup.
+ */
+data class SportsLeague(val id: String, val name: String, val path: String, val groups: List<Int> = emptyList(), val fights: Boolean = false,
+    val more: Boolean = false) {
+    val soccer get() = path.startsWith("soccer/")
     val college get() = "college-" in path
     fun scoreboards(day: java.time.LocalDate? = null): List<String> {
         val query = day?.let { "dates=${it.format(java.time.format.DateTimeFormatter.BASIC_ISO_DATE)}&" }.orEmpty() + "limit=${if (college) 500 else 100}"
@@ -18,9 +23,21 @@ object SportsLeagues {
         SportsLeague("NCAAM", "NCAA Men's Basketball", "basketball/mens-college-basketball", listOf(50)),
         SportsLeague("NCAAW", "NCAA Women's Basketball", "basketball/womens-college-basketball", listOf(50)),
         SportsLeague("NCAABSB", "NCAA Baseball", "baseball/college-baseball"),
-        SportsLeague("UFC", "UFC", "mma/ufc", fights = true), SportsLeague("PFL", "PFL", "mma/pfl", fights = true))
+        SportsLeague("UFC", "UFC", "mma/ufc", fights = true), SportsLeague("PFL", "PFL", "mma/pfl", fights = true),
+        // More leagues from the same public scoreboards (issue #9); scripts/sports_world_teams.py lists their teams.
+        SportsLeague("LALIGA", "La Liga", "soccer/esp.1", more = true), SportsLeague("SERIEA", "Serie A", "soccer/ita.1", more = true),
+        SportsLeague("BUND", "Bundesliga", "soccer/ger.1", more = true), SportsLeague("LIGUE1", "Ligue 1", "soccer/fra.1", more = true),
+        SportsLeague("LIGAMX", "Liga MX", "soccer/mex.1", more = true), SportsLeague("UEL", "Europa League", "soccer/uefa.europa", more = true),
+        SportsLeague("EFL", "EFL Championship", "soccer/eng.2", more = true), SportsLeague("NWSL", "NWSL", "soccer/usa.nwsl", more = true),
+        SportsLeague("WNBA", "WNBA", "basketball/wnba", more = true), SportsLeague("PWHL", "PWHL", "hockey/pwhl", more = true),
+        SportsLeague("CFL", "CFL", "football/cfl", more = true), SportsLeague("UFL", "UFL", "football/ufl", more = true),
+        SportsLeague("AFL", "AFL", "australian-football/afl", more = true))
     val byId = all.associateBy { it.id }
+    /** Every league but the 0.61.0 additions: what a TV shows before anyone picks leagues. */
+    val standard: Set<String> = all.filterNot { it.more }.mapTo(linkedSetOf()) { it.id }
     fun label(id: String) = byId[id]?.name ?: id
+    /** Several leagues in the bar's order: "NFL + NBA". */
+    fun names(ids: Set<String>) = all.filter { it.id in ids }.joinToString(" + ") { it.name }.ifEmpty { ids.joinToString(" + ") }
     fun fights(id: String) = byId[id]?.fights == true
     /** A card's league line: a fight night says its event ("UFC 324", "UFC Fight Night"), other games their league. */
     fun label(game: SportsGame) = game.event.takeIf { fights(game.leagueId) }?.substringBefore(':')?.trim()?.takeIf { it.isNotEmpty() }?.take(40) ?: label(game.leagueId)

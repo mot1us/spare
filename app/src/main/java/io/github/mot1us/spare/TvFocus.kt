@@ -10,6 +10,16 @@ import java.util.WeakHashMap
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+/**
+ * Holding Up or Down in a long list speeds up (issue #13): one row a step at first, then 3 after a second, then 8.
+ * Android repeats a held key about 20 times a second.
+ */
+object HeldScroll {
+    fun rows(heldMs: Long) = when { heldMs >= 2500 -> 8; heldMs >= 1000 -> 3; else -> 1 }
+    /** "245 / 3,180" for the fast-scroll label. */
+    fun position(index: Int, count: Int) = "%,d / %,d".format(index + 1, count)
+}
+
 /** One frame-paced scroll owner, retargeted rather than restarted for each remote repeat. */
 object TvFocus {
     class Layout(context: Context) : LinearLayoutManager(context) {

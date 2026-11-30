@@ -50,7 +50,7 @@ class SpareDeviceTest {
     private val device = UiDevice.getInstance(instrumentation)
     private val store = SecureStore(context)
 
-    @Before fun resetGuideStyle() { store.onboarded = true; store.whatsNewSeen = BuildConfig.VERSION_NAME; store.navigationAnimation = "Instant"; store.navigationSpeed = "Normal"; Motion.use("Instant", "Normal"); store.resetScoreDelays(); store.guideAutoCategories = true; store.guideOpenFullscreen = true; store.guideLoopChannels = true; store.scoreOverlayPinned = false; store.scoreOverlayPosition = "Bottom"; store.sportsAutoFailover = false; store.sportsFailoverSeconds = 15; store.localLocation = ""; store.guideOpacity = -1; store.hideCompletedScores = false; store.sportsFollowedOnly = false; store.sportsAutoPlay = false; store.sportsLeagues = SportsLeagues.byId.keys; store.sportsLastLeague = "NFL"; store.frameRateMatching = true; store.smallPreview = false; store.hiddenDock = false; store.theme = "Monochrome"; store.themeStyle = "Glass"; store.customAccent = 0; store.customBackground = -1; store.cornerRadius = -1; store.borderWidth = -1; store.guideTextScale = 100; store.guideRowHeight = 32; store.guideRowGap = 3; store.subtitleSize = "Small"; store.subtitleStyle = "Outline"; store.captions = false; store.followedTeams = emptySet(); store.sportsTeam = ""; store.clock24 = false; store.font = "Default"; store.librarySort = LibraryCatalog.SORT_PROVIDER; SportsDestinations.redZoneDay = { true } }
+    @Before fun resetGuideStyle() { store.onboarded = true; store.whatsNewSeen = BuildConfig.VERSION_NAME; store.navigationAnimation = "Instant"; store.navigationSpeed = "Normal"; Motion.use("Instant", "Normal"); store.resetScoreDelays(); store.guideAutoCategories = true; store.guideOpenFullscreen = true; store.guideLoopChannels = true; store.scoreOverlayPinned = false; store.scoreOverlayPosition = "Bottom"; store.sportsAutoFailover = false; store.sportsFailoverSeconds = 15; store.localLocation = ""; store.guideOpacity = -1; store.hideCompletedScores = false; store.sportsFollowedOnly = false; store.sportsAutoPlay = false; store.sportsLeagues = SportsLeagues.standard; store.sportsLastLeague = "NFL"; store.frameRateMatching = true; store.smallPreview = false; store.hiddenDock = false; store.theme = "Monochrome"; store.themeStyle = "Glass"; store.customAccent = 0; store.customBackground = -1; store.cornerRadius = -1; store.borderWidth = -1; store.guideTextScale = 100; store.guideRowHeight = 32; store.guideRowGap = 3; store.subtitleSize = "Small"; store.subtitleStyle = "Outline"; store.captions = false; store.followedTeams = emptySet(); store.sportsTeam = ""; store.clock24 = false; store.font = "Default"; store.librarySort = LibraryCatalog.SORT_PROVIDER; SportsDestinations.redZoneDay = { true } }
     // RedZone is offered only on Sundays; these tests treat every day as one unless they say otherwise.
     @org.junit.After fun restoreRedZoneDay() { SportsDestinations.redZoneDay = SportsDestinations::sunday }
 
@@ -2886,7 +2886,7 @@ class SpareDeviceTest {
                     assertTrue("Fixed body fits within the smaller card", (0 until card.childCount).all { index -> card.getChildAt(index).bottom <= card.height - card.paddingBottom })
                 }
                 instrumentation.waitForIdleSync(); device.takeScreenshot(File(context.getExternalFilesDir(null), "sports-compact-card.png"))
-            } } finally { lifecycle.removeLifecycleCallback(fixture); store.sportsLeagues = SportsLeagues.byId.keys }
+            } } finally { lifecycle.removeLifecycleCallback(fixture); store.sportsLeagues = SportsLeagues.standard }
         }
     }
 
@@ -2961,7 +2961,7 @@ class SpareDeviceTest {
                 }
                 instrumentation.waitForIdleSync()
                 device.takeScreenshot(File(context.getExternalFilesDir(null), "sports-large-slate.png"))
-            } } finally { release.countDown(); lifecycle.removeLifecycleCallback(fixture); store.sportsLeagues = SportsLeagues.byId.keys }
+            } } finally { release.countDown(); lifecycle.removeLifecycleCallback(fixture); store.sportsLeagues = SportsLeagues.standard }
         }
     }
 
@@ -3132,7 +3132,7 @@ class SpareDeviceTest {
             } } finally {
                 lifecycle.removeLifecycleCallback(callback)
                 store.performanceOverlay = false; store.sportsAutoPlay = false; store.recentFeeds = emptyList()
-                store.saveSources(emptyList()); store.removeCache(source); store.sportsLeagues = SportsLeagues.byId.keys
+                store.saveSources(emptyList()); store.removeCache(source); store.sportsLeagues = SportsLeagues.standard
             }
         }
     }
@@ -3400,6 +3400,10 @@ class SpareDeviceTest {
         store.sportsLeagues = setOf("NFL"); preferences.edit().remove("sports-leagues-known").commit()
         store.addNewSportsLeagues(); assertEquals(setOf("NFL", "UFC", "PFL"), store.sportsLeagues)
         store.sportsLeagues = setOf("NFL", "PFL"); store.addNewSportsLeagues(); assertEquals(setOf("NFL", "PFL"), store.sportsLeagues)
+        // A TV updating from 0.60 knows the main leagues; the 0.61.0 leagues wait to be turned on in Settings.
+        preferences.edit().putStringSet("sports-leagues-known", SportsLeagues.standard).commit()
+        store.addNewSportsLeagues(); assertEquals(setOf("NFL", "PFL"), store.sportsLeagues)
+        assertTrue("La Liga is offered but off", "LALIGA" in SportsLeagues.byId && "LALIGA" !in SportsLeagues.standard)
         FixtureServer().use { server ->
             val source = Source(name = "Fight fixture", kind = "m3u", url = "${server.base}/playlist.m3u", allowHttp = true)
             store.saveSources(listOf(source)); store.active = source.id
@@ -4183,7 +4187,9 @@ class SpareDeviceTest {
             val snapshot = LiveSportsSnapshot(listOf(LiveEvent("overflow-nfl", setOf("nfl:SEA", "nfl:SF"), now - 60000, league = "NFL")), now, setOf("NFL"))
             store.saveSources(listOf(source)); store.active = source.id
             store.cache(source, Guide(listOf(channel), emptyMap())); store.markPlaylistRefreshed(source)
-            store.sportsLeagues = SportsLeagues.byId.keys; store.sportsLastLeague = "NFL"
+            store.sportsLeagues = SportsLeagues.standard; store.sportsLastLeague = "NFL"
+            // The bar shows the enabled leagues, in the app's order (the 0.61.0 leagues start off).
+            val shown = SportsLeagues.all.filter { it.id in SportsLeagues.standard }
             val lifecycle = androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance()
             val fixture = androidx.test.runner.lifecycle.ActivityLifecycleCallback { activity, stage ->
                 if (activity is MainActivity && stage == androidx.test.runner.lifecycle.Stage.PRE_ON_CREATE) {
@@ -4209,18 +4215,18 @@ class SpareDeviceTest {
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("sports-league:NFL").apply { requestFocus(); performClick() } }
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("sports-league:NFL").hasFocus() && it.window.decorView.findViewWithTag<View>("sports-today").isSelected }
                 // Walk right with the remote to the last league; the row scrolls and the cues swap sides.
-                repeat(SportsLeagues.all.size - 1) { device.pressDPadRight() }
-                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("sports-league:${SportsLeagues.all.last().id}")?.hasFocus() == true }
+                repeat(shown.size - 1) { device.pressDPadRight() }
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("sports-league:${shown.last().id}")?.hasFocus() == true }
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("sports-league-more-left")?.isShown == true }
                 scenario.onActivity { activity ->
                     assertFalse("Nothing is hidden after the last league", activity.window.decorView.findViewWithTag<View>("sports-league-more-right").isShown)
-                    val focused = activity.window.decorView.findViewWithTag<View>("sports-league:${SportsLeagues.all.last().id}")
+                    val focused = activity.window.decorView.findViewWithTag<View>("sports-league:${shown.last().id}")
                     val cue = activity.window.decorView.findViewWithTag<View>("sports-league-more-right")
                     val at = IntArray(2); focused.getLocationOnScreen(at); val edge = IntArray(2); cue.getLocationOnScreen(edge)
                     assertTrue("The focused league is fully visible", at[0] + focused.width <= edge[0] + cue.width)
                 }
                 device.takeScreenshot(File(context.getExternalFilesDir(null), "sports-league-overflow.png"))
-            } } finally { lifecycle.removeLifecycleCallback(fixture); store.sportsLeagues = SportsLeagues.byId.keys; store.sportsLastLeague = "NFL" }
+            } } finally { lifecycle.removeLifecycleCallback(fixture); store.sportsLeagues = SportsLeagues.standard; store.sportsLastLeague = "NFL" }
         }
     }
 
@@ -4404,6 +4410,7 @@ class SpareDeviceTest {
                     activity.window.decorView.findViewWithTag<View>("settings").performClick()
                     val panel = activity.window.decorView.findViewWithTag<SettingsPanel>("settings-panel")
                     panel.selectSetting("Guide")
+                    assertNull("The theme editor lives in Settings › Theme only (issue #10)", panel.findViewWithTag<View>("settings-option:Theme editor"))
                     panel.findViewWithTag<View>("settings-option:Guide video").performClick()
                     assertTrue(store.smallPreview)
                 }
@@ -4470,6 +4477,24 @@ class SpareDeviceTest {
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("NFL:rail-nfl-2")?.hasFocus() == true }
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("sports-league:NBA").performClick() }
                 waitFor(scenario) { store.sportsLastLeague == "NBA" && it.window.decorView.findViewWithTag<RecyclerView>("sports-games").adapter?.itemCount == 1 }
+                // Hold OK on another league adds it (issue #8): both are marked and both leagues' games show together.
+                scenario.onActivity { it.window.decorView.findViewWithTag<View>("sports-league:NFL").apply { requestFocus(); performLongClick() } }
+                waitFor(scenario) { (it.window.decorView.findViewWithTag<RecyclerView>("sports-games").adapter?.itemCount ?: 0) >= 3 && it.window.decorView.findViewWithTag<View>("NBA:rail-nba") != null }
+                scenario.onActivity { activity ->
+                    assertTrue(activity.window.decorView.findViewWithTag<View>("sports-league:NFL").isSelected)
+                    assertTrue(activity.window.decorView.findViewWithTag<View>("sports-league:NBA").isSelected)
+                    selectSportsSchedule(activity, "sports-date")
+                }
+                waitFor(scenario) { it.window.decorView.findViewWithTag<TextView>("sports-calendar-league")?.text?.toString() == "NFL + NBA CALENDAR" && it.window.decorView.findViewWithTag<RecyclerView>("calendar-games")?.adapter?.itemCount == 3 }
+                device.pressBack()
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("sports-calendar")?.isShown != true }
+                // Hold OK again takes it out; OK alone always means just that league.
+                scenario.onActivity { it.window.decorView.findViewWithTag<View>("sports-league:NFL").apply { requestFocus(); performLongClick() } }
+                waitFor(scenario) { it.window.decorView.findViewWithTag<RecyclerView>("sports-games").adapter?.itemCount == 1 && it.window.decorView.findViewWithTag<View>("sports-league:NFL")?.isSelected == false }
+                scenario.onActivity { it.window.decorView.findViewWithTag<View>("sports-league:NFL").apply { requestFocus(); performLongClick() } }
+                waitFor(scenario) { (it.window.decorView.findViewWithTag<RecyclerView>("sports-games").adapter?.itemCount ?: 0) >= 3 }
+                scenario.onActivity { it.window.decorView.findViewWithTag<View>("sports-league:NBA").apply { requestFocus(); performClick() } }
+                waitFor(scenario) { it.window.decorView.findViewWithTag<RecyclerView>("sports-games").adapter?.itemCount == 1 && it.window.decorView.findViewWithTag<View>("sports-league:NFL")?.isSelected == false }
                 scenario.recreate()
                 waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.let { p -> p.repeatMode = Player.REPEAT_MODE_ONE; p.isPlaying } == true }
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("sports-mode").performClick() }
@@ -4478,7 +4503,7 @@ class SpareDeviceTest {
                     assertEquals(setOf("NFL", "NBA"), store.sportsLeagues)
                 }
                 device.takeScreenshot(File(context.getExternalFilesDir(null), "sports-league-filter.png"))
-            } } finally { lifecycle.removeLifecycleCallback(fixture); store.sportsLeagues = SportsLeagues.byId.keys; store.sportsLastLeague = "NFL" }
+            } } finally { lifecycle.removeLifecycleCallback(fixture); store.sportsLeagues = SportsLeagues.standard; store.sportsLastLeague = "NFL" }
         }
     }
 
@@ -5052,7 +5077,7 @@ class SpareDeviceTest {
                         assertTrue(manager.findViewWithTag<View>("settings-option:Cancel").hasFocus())
                         manager.findViewWithTag<View>("settings-option:Cancel").performClick(); assertTrue("nfl:ARI" in store.followedTeams)
                         manager.findViewWithTag<View>("settings-option:Reset Sports settings").performClick(); manager.findViewWithTag<View>("settings-option:Reset Sports").performClick()
-                        assertTrue(store.followedTeams.isEmpty()); assertEquals(SportsLeagues.byId.keys, store.sportsLeagues)
+                        assertTrue(store.followedTeams.isEmpty()); assertEquals(SportsLeagues.standard, store.sportsLeagues)
                         assertFalse("Reset returns to the default leagues", store.sportsLeaguesChosen)
                         assertFalse(store.sportsFollowedOnly); assertTrue("OK plays live games by default", SecureStore(context).sportsAutoPlay); assertEquals(GuideFilters(), store.sportsFilters(source)); assertTrue(store.hideCompletedScores); assertEquals("today", store.sportsTeam)
                         assertEquals(source.id, store.active)
@@ -5104,7 +5129,7 @@ class SpareDeviceTest {
                     scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
                     instrumentation.runOnMainSync { assertEquals(Player.STATE_IDLE, playback!!.playbackState) }
                 }
-            } finally { store.sportsLeagues = SportsLeagues.byId.keys; store.sportsFollowedOnly = false; store.hiddenDock = false; store.followedTeams = emptySet(); store.saveSources(emptyList()); store.removeCache(source) }
+            } finally { store.sportsLeagues = SportsLeagues.standard; store.sportsFollowedOnly = false; store.hiddenDock = false; store.followedTeams = emptySet(); store.saveSources(emptyList()); store.removeCache(source) }
         }
     }
 
@@ -6736,6 +6761,92 @@ class SpareDeviceTest {
                 scenario.onActivity { assertSame("Recovery reuses one player", samePlayer, find<PlayerView>(it.window.decorView)!!.player) }
             } } finally { store.sportsAutoPlay = false; store.sportsAutoFailover = false; first.resumeStream.countDown(); store.saveSources(emptyList()); listOf(a, b).forEach(store::removeCache); store.catalogRoot = ""; store.recentFeeds = emptyList() }
         } }
+    }
+
+    @Test fun holdingDownInTheGuideSpeedsUpAndShowsWhereTheCursorIs() {
+        FixtureServer().use { server ->
+            val source = Source(name = "Held scroll fixture", kind = "m3u", url = "${server.base}/playlist.m3u", allowHttp = true)
+            val channels = (1..120).map { Channel("held$it", "Held channel $it", "News", "${server.base}/channel1.mp4") }
+            store.saveSources(listOf(source)); store.active = source.id; store.cache(source, Guide(channels, emptyMap())); store.markPlaylistRefreshed(source)
+            store.setLast(source, channels[0])
+            fun focused(activity: MainActivity) = channelList(activity)?.let { list -> list.findFocus()?.let { list.findContainingViewHolder(it)?.bindingAdapterPosition } } ?: -1
+            try { ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.let { p -> p.repeatMode = Player.REPEAT_MODE_ONE; p.isPlaying } == true }
+                device.pressBack(); waitFor(scenario) { channelList(it)?.hasFocus() == true && focused(it) == 0 }
+                // Hold Down for about 1.7 seconds: Android repeats the key about 20 times a second.
+                val down = android.os.SystemClock.uptimeMillis()
+                instrumentation.sendKeySync(KeyEvent(down, down, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN, 0))
+                var labelSeen = false
+                repeat(34) { index ->
+                    Thread.sleep(50)
+                    instrumentation.sendKeySync(KeyEvent(down, android.os.SystemClock.uptimeMillis(), KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN, index + 1))
+                    scenario.onActivity { activity -> activity.window.decorView.findViewWithTag<TextView>("guide-fast-scroll")?.takeIf { it.isShown }?.let { label ->
+                        if (label.text.contains(" / 120\nHeld channel ")) labelSeen = true
+                    } }
+                }
+                instrumentation.sendKeySync(KeyEvent(down, android.os.SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_DOWN, 0))
+                var moved = 0
+                waitFor(scenario) { activity -> focused(activity).also { moved = it } > 0 }
+                assertTrue("A held key speeds up past one row a step (moved $moved rows in 35 steps)", moved > 40)
+                assertTrue("A still label says where the cursor is while the rows race past", labelSeen)
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("guide-fast-scroll")?.isShown != true }
+                // A single press still moves one row.
+                scenario.onActivity { moved = focused(it) }
+                device.pressDPadDown()
+                waitFor(scenario) { focused(it) == moved + 1 }
+            } } finally { store.saveSources(emptyList()); store.removeCache(source) }
+        }
+    }
+
+    @Test fun duringAGameChannelKeysStepThroughGamesAndArrowsOpenTheGamesBar() {
+        FixtureServer().use { server ->
+            val source = Source(name = "Game keys fixture", kind = "m3u", url = "${server.base}/playlist.m3u", allowHttp = true)
+            val now = System.currentTimeMillis()
+            val channels = (1..3).map { Channel("keys$it", "Sports feed $it", "Sports", "${server.base}/channel$it.mp4") }
+            val one = LiveEvent("one", setOf("nfl:SEA", "nfl:SF"), now - 1000, scores = mapOf("nfl:SEA" to "7", "nfl:SF" to "3"), league = "NFL")
+            val two = LiveEvent("two", setOf("nfl:BUF", "nfl:KC"), now - 1000, scores = mapOf("nfl:BUF" to "10", "nfl:KC" to "7"), league = "NFL")
+            val snapshot = LiveSportsSnapshot(listOf(one, two), now, setOf("NFL"))
+            val programmes = mapOf(channels[0].id to listOf(Programme(channels[0].id, "NFL: Seahawks vs 49ers", now - 1000, now + 3600000)),
+                channels[1].id to listOf(Programme(channels[1].id, "NFL: Bills vs Chiefs", now - 1000, now + 3600000)))
+            store.saveSources(listOf(source)); store.active = source.id; store.cache(source, Guide(channels, programmes)); store.markPlaylistRefreshed(source)
+            store.setLast(source, channels[2]); store.sportsAutoPlay = true
+            fun path(activity: MainActivity) = find<PlayerView>(activity.window.decorView)?.player?.takeIf { it.isPlaying }?.currentMediaItem?.localConfiguration?.uri?.path
+            try { ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.let { p -> p.repeatMode = Player.REPEAT_MODE_ONE; p.isPlaying } == true }
+                scenario.onActivity { activity ->
+                    activity.liveSportsLoader = { snapshot.copy(checked = System.currentTimeMillis()) }
+                    MainActivity::class.java.getDeclaredField("liveSports").apply { isAccessible = true }.set(activity, snapshot)
+                    MainActivity::class.java.getDeclaredMethod("showGuide", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(activity, false)
+                }
+                // Live TV: the channel banner says what the key did (issue #11).
+                device.pressDPadDown()
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("channel-banner")?.isShown == true && device.hasObject(By.textContains("▼ Next channel")) }
+                // A game picked in Sports.
+                scenario.onActivity { MainActivity::class.java.getDeclaredMethod("switchMode", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(it, true) }
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("NFL:one")?.isShown == true }
+                scenario.onActivity { it.window.decorView.findViewWithTag<View>("NFL:one").performClick() }
+                waitFor(scenario) { path(it) == "/channel1.mp4" && !MainActivity::class.java.getDeclaredField("guideVisible").apply { isAccessible = true }.getBoolean(it) }
+                scenario.onActivity { activity ->
+                    val watching = MainActivity::class.java.getDeclaredField("watchingSports").apply { isAccessible = true }.get(activity)
+                    assertNotNull("The game is known as playing", watching)
+                    assertTrue("Sports game mode", MainActivity::class.java.getDeclaredMethod("watchingSportsGame").apply { isAccessible = true }.invoke(activity) as Boolean)
+                }
+                // Channel + goes to the next live game, not the guide's next channel (issue #15), and says so.
+                device.pressKeyCode(KeyEvent.KEYCODE_CHANNEL_UP)
+                waitFor(scenario) { it.window.decorView.findViewWithTag<TextView>("channel-number-entry")?.text?.toString()?.let { it.startsWith("Next game  ·  ") && "Buffalo Bills" in it && "Kansas City Chiefs" in it } == true }
+                waitFor(scenario) { path(it) == "/channel2.mp4" }
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("channel-number-entry")?.isShown == false }
+                // Down opens the games bar at the bottom instead of changing channel (issue #12).
+                device.pressDPadDown()
+                waitFor(scenario) { it.window.decorView.findViewWithTag<SportsScoreStrip>("sports-score-strip")?.interactive == true }
+                scenario.onActivity { assertEquals("The arrows leave the game playing", "/channel2.mp4", path(it)) }
+                device.pressBack()
+                waitFor(scenario) { it.window.decorView.findViewWithTag<SportsScoreStrip>("sports-score-strip")?.interactive != true }
+                // Channel - comes back to the first game.
+                device.pressKeyCode(KeyEvent.KEYCODE_CHANNEL_DOWN)
+                waitFor(scenario) { path(it) == "/channel1.mp4" }
+            } } finally { store.sportsAutoPlay = false; store.scoreOverlayPinned = false; store.saveSources(emptyList()); store.removeCache(source) }
+        }
     }
 
     @Test fun pinnedScoreStripSharesLiveScoresPreservesFocusAndCancelsPendingTunes() {

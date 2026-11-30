@@ -210,3 +210,12 @@ Synthetic tests do not validate real provider availability or hardware capacity.
 
 - 2026-11-10: Recorded the existing Android Sports contracts from source and
   regression tests; no Sports behavior changed.
+- 2026-11-29 (0.60.3, 0.61.0): The calendar opens under the Sports bar and
+  lists the league(s) the bar marks. Hold OK on a league adds it to the shown
+  league (Today, cards and calendar list the mix; Live now and My teams still
+  span every enabled league). Thirteen `more` leagues (soccer, WNBA, PWHL, CFL,
+  UFL, AFL) are offered but stay off until enabled; `SportsLeagues.standard` is
+  the default and the "Main leagues" choice, and `addNewSportsLeagues` never adds
+  a `more` league. While a game picked in Sports plays full screen, Up/Down open
+  the games bar and Channel/Page +/- step through live games in the bar's order;
+  a step opens the bar because a bar tune stops when the bar closes.

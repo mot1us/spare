@@ -364,7 +364,7 @@ class SecureStore(private val context: Context) {
         get() = preferences.getStringSet("sports-teams", emptySet()).orEmpty().filter { it in SportsCatalog.byId }.toSet()
         set(value) { preferences.edit { putStringSet("sports-teams", value.filter { it in SportsCatalog.byId }.toSet()) } }
     var sportsLeagues: Set<String>
-        get() = preferences.getStringSet("sports-leagues", SportsLeagues.byId.keys).orEmpty().filter { it in SportsLeagues.byId }.toSet().ifEmpty { SportsLeagues.byId.keys }
+        get() = preferences.getStringSet("sports-leagues", null)?.filter { it in SportsLeagues.byId }?.toSet()?.takeIf { it.isNotEmpty() } ?: SportsLeagues.standard
         set(value) { val valid = value.filter { it in SportsLeagues.byId }.toSet(); require(valid.isNotEmpty()); preferences.edit { putStringSet("sports-leagues", valid); putStringSet("sports-leagues-known", SportsLeagues.byId.keys) } }
     val sportsLeaguesChosen get() = preferences.contains("sports-leagues")
     /**
@@ -374,7 +374,8 @@ class SecureStore(private val context: Context) {
     fun addNewSportsLeagues() {
         if (!sportsLeaguesChosen) return
         val known = preferences.getStringSet("sports-leagues-known", null) ?: LEAGUES_BEFORE_FIGHTS
-        val added = SportsLeagues.byId.keys - known
+        // The 0.61.0 leagues ([SportsLeague.more]) wait to be turned on in Settings.
+        val added = SportsLeagues.standard - known
         if (added.isEmpty()) return
         preferences.edit { putStringSet("sports-leagues", sportsLeagues + added); putStringSet("sports-leagues-known", SportsLeagues.byId.keys) }
     }

@@ -72,7 +72,7 @@ object SportsCatalog {
         team("NFL", "TB", "Tampa Bay Buccaneers", "Buccaneers", "Bucs", "TBB"),
         team("NFL", "TEN", "Tennessee Titans", "Titans"),
         team("NFL", "WSH", "Washington Commanders", "Commanders", "Washington Football Team", "WAS"),
-    ) + SportsExtraTeams.teams + SportsCollegeTeams.teams }
+    ) + SportsExtraTeams.teams + SportsWorldTeams.teams + SportsCollegeTeams.teams }
     /** Every catalog team by id; a fighter's id (see [SportsFighters]) is read from the id itself. */
     val byId: Map<String, SportsTeam> by lazy { WithFighters(teams.associateBy { it.id }) }
     private class WithFighters(private val fixed: Map<String, SportsTeam>) : AbstractMap<String, SportsTeam>() {

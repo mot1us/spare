@@ -3,6 +3,15 @@
 # "New: …" for something added, "Fixed: …" for a bug fix. Plain words, no technical detail.
 # scripts/version.py fails if the current version has no entry here.
 
+## 0.61.0
+New: More leagues to follow: La Liga, Serie A, Bundesliga, Ligue 1, Liga MX, Europa League and the EFL Championship.
+New: Also the NWSL, WNBA, PWHL, CFL, UFL and AFL. Turn them on in Settings › Sports › Leagues.
+New: Hold OK on a league in Sports to add it, so Today and the calendar show several leagues together.
+New: While a game from Sports plays, Channel +/- goes to the next or previous game, and Up or Down opens the games bar.
+New: Holding Up or Down in the guide speeds up, and a large label shows where you are.
+New: Changing channel says what the key did, like "Next channel" or "Last channel".
+Fixed: The theme editor is only under Settings › Theme, not also under Settings › Guide.
+
 ## 0.60.3
 Fixed: The Sports calendar opens under the Sports bar and names its league, so you can see and change what it shows.
 
