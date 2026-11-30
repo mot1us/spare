@@ -50,7 +50,7 @@ class SpareDeviceTest {
     private val device = UiDevice.getInstance(instrumentation)
     private val store = SecureStore(context)
 
-    @Before fun resetGuideStyle() { store.onboarded = true; store.whatsNewSeen = BuildConfig.VERSION_NAME; store.navigationAnimation = "Instant"; store.navigationSpeed = "Normal"; Motion.use("Instant", "Normal"); store.resetScoreDelays(); store.guideAutoCategories = true; store.guideOpenFullscreen = true; store.guideLoopChannels = true; store.scoreOverlayPinned = false; store.scoreOverlayPosition = "Bottom"; store.sportsAutoFailover = false; store.sportsFailoverSeconds = 15; store.localLocation = ""; store.guideOpacity = -1; store.hideCompletedScores = false; store.sportsFollowedOnly = false; store.sportsAutoPlay = false; store.sportsLeagues = SportsLeagues.standard; store.sportsLastLeague = "NFL"; store.frameRateMatching = true; store.smallPreview = false; store.hiddenDock = false; store.theme = "Monochrome"; store.themeStyle = "Glass"; store.customAccent = 0; store.customBackground = -1; store.cornerRadius = -1; store.borderWidth = -1; store.guideTextScale = 100; store.guideRowHeight = 32; store.guideRowGap = 3; store.subtitleSize = "Small"; store.subtitleStyle = "Outline"; store.captions = false; store.followedTeams = emptySet(); store.sportsTeam = ""; store.clock24 = false; store.font = "Default"; store.librarySort = LibraryCatalog.SORT_PROVIDER; SportsDestinations.redZoneDay = { true } }
+    @Before fun resetGuideStyle() { store.onboarded = true; store.guideFastScroll = true; store.whatsNewSeen = BuildConfig.VERSION_NAME; store.navigationAnimation = "Instant"; store.navigationSpeed = "Normal"; Motion.use("Instant", "Normal"); store.resetScoreDelays(); store.guideAutoCategories = true; store.guideOpenFullscreen = true; store.guideLoopChannels = true; store.scoreOverlayPinned = false; store.scoreOverlayPosition = "Bottom"; store.sportsAutoFailover = false; store.sportsFailoverSeconds = 15; store.localLocation = ""; store.guideOpacity = -1; store.hideCompletedScores = false; store.sportsFollowedOnly = false; store.sportsAutoPlay = false; store.sportsLeagues = SportsLeagues.standard; store.sportsLastLeague = "NFL"; store.frameRateMatching = true; store.smallPreview = false; store.hiddenDock = false; store.theme = "Monochrome"; store.themeStyle = "Glass"; store.customAccent = 0; store.customBackground = -1; store.cornerRadius = -1; store.borderWidth = -1; store.guideTextScale = 100; store.guideRowHeight = 32; store.guideRowGap = 3; store.subtitleSize = "Small"; store.subtitleStyle = "Outline"; store.captions = false; store.followedTeams = emptySet(); store.sportsTeam = ""; store.clock24 = false; store.font = "Default"; store.librarySort = LibraryCatalog.SORT_PROVIDER; SportsDestinations.redZoneDay = { true } }
     // RedZone is offered only on Sundays; these tests treat every day as one unless they say otherwise.
     @org.junit.After fun restoreRedZoneDay() { SportsDestinations.redZoneDay = SportsDestinations::sunday }
 
@@ -6794,7 +6794,63 @@ class SpareDeviceTest {
                 scenario.onActivity { moved = focused(it) }
                 device.pressDPadDown()
                 waitFor(scenario) { focused(it) == moved + 1 }
-            } } finally { store.saveSources(emptyList()); store.removeCache(source) }
+                // Settings › Guide › Fast scrolling off: a held key moves one row a step again.
+                scenario.onActivity { activity ->
+                    activity.window.decorView.findViewWithTag<View>("settings").performClick()
+                    val panel = activity.window.decorView.findViewWithTag<SettingsPanel>("settings-panel")
+                    panel.selectSetting("Guide")
+                    panel.findViewWithTag<View>("settings-option:Fast scrolling").performClick()
+                    assertFalse(store.guideFastScroll)
+                    MainActivity::class.java.getDeclaredMethod("closeSettings").apply { isAccessible = true }.invoke(activity)
+                }
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("settings-panel")?.isShown != true }
+                scenario.onActivity { activity -> channelList(activity)?.let { list -> list.findViewHolderForAdapterPosition(moved)?.itemView?.requestFocus() } }
+                waitFor(scenario) { channelList(it)?.hasFocus() == true }
+                scenario.onActivity { moved = focused(it) }
+                val again = android.os.SystemClock.uptimeMillis()
+                instrumentation.sendKeySync(KeyEvent(again, again, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN, 0))
+                repeat(34) { index -> Thread.sleep(50); instrumentation.sendKeySync(KeyEvent(again, android.os.SystemClock.uptimeMillis(), KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN, index + 1)) }
+                instrumentation.sendKeySync(KeyEvent(again, android.os.SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_DOWN, 0))
+                var slow = 0
+                waitFor(scenario) { activity -> (focused(activity) - moved).also { slow = it } > 0 }
+                Thread.sleep(300); scenario.onActivity { slow = focused(it) - moved }
+                assertTrue("With the setting off a held key moves one row a step (moved $slow in 35 steps)", slow in 1..35)
+            } } finally { store.guideFastScroll = true; store.saveSources(emptyList()); store.removeCache(source) }
+        }
+    }
+
+    @Test fun holdingDownInTheCategoriesSpeedsUpToo() {
+        FixtureServer().use { server ->
+            val source = Source(name = "Held categories fixture", kind = "m3u", url = "${server.base}/playlist.m3u", allowHttp = true)
+            val channels = (1..150).map { Channel("cat$it", "Category channel $it", "Group %03d".format(it), "${server.base}/channel1.mp4") }
+            store.saveSources(listOf(source)); store.active = source.id; store.cache(source, Guide(channels, emptyMap())); store.markPlaylistRefreshed(source)
+            store.setLast(source, channels[0]); store.guideAutoCategories = false
+            fun categories(activity: MainActivity) = activity.window.decorView.findViewWithTag<RecyclerView>("guide-categories")
+            fun focused(activity: MainActivity) = categories(activity)?.let { list -> list.findFocus()?.let { list.findContainingViewHolder(it)?.bindingAdapterPosition } } ?: -1
+            fun hold(scenario: ActivityScenario<MainActivity>): Int {
+                var start = 0; scenario.onActivity { start = focused(it) }
+                val down = android.os.SystemClock.uptimeMillis()
+                instrumentation.sendKeySync(KeyEvent(down, down, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN, 0))
+                repeat(34) { index -> Thread.sleep(50); instrumentation.sendKeySync(KeyEvent(down, android.os.SystemClock.uptimeMillis(), KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN, index + 1)) }
+                instrumentation.sendKeySync(KeyEvent(down, android.os.SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_DOWN, 0))
+                Thread.sleep(400); var end = 0; scenario.onActivity { end = focused(it) }
+                return end - start
+            }
+            try { ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.let { p -> p.repeatMode = Player.REPEAT_MODE_ONE; p.isPlaying } == true }
+                device.pressBack(); waitFor(scenario) { channelList(it)?.hasFocus() == true }
+                scenario.onActivity { MainActivity::class.java.getDeclaredMethod("focusSidebar", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(it, true) }
+                waitFor(scenario) { categories(it)?.hasFocus() == true && (categories(it)?.adapter?.itemCount ?: 0) > 150 }
+                var label = ""
+                val fast = hold(scenario)
+                scenario.onActivity { label = it.window.decorView.findViewWithTag<TextView>("guide-fast-scroll")?.text?.toString().orEmpty() }
+                assertTrue("A held key speeds up through categories (moved $fast in 35 steps)", fast > 40)
+                assertTrue("The still label names the category: $label", label.contains(" / ") && label.contains("Group "))
+                // Fast scrolling off: one category a step.
+                store.guideFastScroll = false
+                val slow = hold(scenario)
+                assertTrue("With Fast scrolling off a held key moves one category a step (moved $slow)", slow in 1..35)
+            } } finally { store.guideFastScroll = true; store.guideAutoCategories = true; store.saveSources(emptyList()); store.removeCache(source) }
         }
     }
 

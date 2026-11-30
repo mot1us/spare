@@ -68,7 +68,7 @@ After that, Spare updates itself. New versions appear under **Settings → Updat
 | Watching a game from Sports | Channel + / − | Next or previous game |
 | Watching a game from Sports | Up / Down | Open the games bar |
 | Guide | Hold OK | Add or remove a favorite |
-| Guide | Hold Up / Down | Scroll faster |
+| Guide | Hold Up / Down | Scroll faster (Settings › Guide › Fast scrolling turns it off) |
 | Guide, Sports, Library | Left at the edge | Main menu (Search, Guide, Sports, Library, Settings) |
 | Watching, Guide | Menu | Settings |
 

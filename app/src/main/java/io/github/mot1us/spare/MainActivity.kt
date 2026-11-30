@@ -1158,6 +1158,8 @@ class MainActivity : Activity() {
             if (store.guideAutoCategories) sidebarAdapter.focusedSection()?.takeUnless { it.header }?.let { selectGuideCategory(it, enter = false) }
             focusChannel()
         }, { openNavigation() }, { if (localOnly) localTab.requestFocus() else allChannelsTab.requestFocus() }, ::focusCategoryAt, ::highlightGuideCategory)
+        sidebarAdapter.fastScroll = { store.guideFastScroll }
+        sidebarAdapter.held = { position, section -> showFastScrollLabel(HeldScroll.position(position, sidebarAdapter.itemCount) + "\n" + section.title) }
         sidebar.adapter = sidebarAdapter
         navigation.addView(sidebar, LinearLayout.LayoutParams(-1, 0, 1f))
         body.addView(navigation, LinearLayout.LayoutParams(dp(160), -1))
@@ -1212,7 +1214,7 @@ class MainActivity : Activity() {
                 if (!repeating) guideHoldStart = now
                 lastGuideRepeat = if (repeating) now else -1L
                 val index = adapter.positionOf(id)
-                val step = direction * HeldScroll.rows(if (repeating) now - guideHoldStart else 0L)
+                val step = direction * (if (store.guideFastScroll) HeldScroll.rows(if (repeating) now - guideHoldStart else 0L) else 1)
                 if (index == 0 && direction < 0 && guideTimeline.ahead(id)) { ++focusEpoch; nowButton.requestFocus() }
                 else if (index >= 0 && adapter.channels.isNotEmpty()) {
                     val target = if (store.guideLoopChannels) Math.floorMod(index + step, adapter.channels.size) else (index + step).coerceIn(adapter.channels.indices)
@@ -1568,13 +1570,16 @@ class MainActivity : Activity() {
      */
     private fun showFastScroll(position: Int) {
         val channel = adapter.channels.getOrNull(position) ?: return
+        showFastScrollLabel(HeldScroll.position(position, adapter.channels.size) + "\n" + channel.name)
+    }
+    private fun showFastScrollLabel(text: String) {
         val label = fastScrollLabel ?: TextView(this).apply {
             tag = "guide-fast-scroll"; textSize = 26f; typeface = AppFont.face(true); setTextColor(Color.WHITE); gravity = Gravity.CENTER
             maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(dp(22), dp(14), dp(22), dp(14))
             background = GuideTheme.glass(resources.displayMetrics.density); elevation = dp(16).toFloat()
             root.addView(this, FrameLayout.LayoutParams(dp(360), -2, Gravity.CENTER_VERTICAL or Gravity.END).apply { marginEnd = dp(48) })
         }.also { fastScrollLabel = it }
-        label.text = HeldScroll.position(position, adapter.channels.size) + "\n" + channel.name
+        label.text = text
         if (label.visibility != View.VISIBLE) { label.visibility = View.VISIBLE; root.bringChildToFront(label) }
         handler.removeCallbacks(hideFastScroll); handler.postDelayed(hideFastScroll, 700)
     }
@@ -4200,6 +4205,9 @@ class MainActivity : Activity() {
                 }
                 panel.action("Loop guide channels", if (store.guideLoopChannels) "On · last channel wraps to first" else "Off · stop at either end", store.guideLoopChannels) {
                     store.guideLoopChannels = !store.guideLoopChannels; refresh("Loop guide channels")
+                }
+                panel.action("Fast scrolling", if (store.guideFastScroll) "On · holding Up or Down speeds up after a second" else "Off · one channel at a time", store.guideFastScroll) {
+                    store.guideFastScroll = !store.guideFastScroll; refresh("Fast scrolling")
                 }
                 listOf("Navigation dock", "Time format").forEach { label -> panel.action(label) { renderSettingsPage(label); panel.focusContent() } }
             }

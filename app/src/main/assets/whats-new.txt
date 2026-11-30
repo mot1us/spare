@@ -3,6 +3,9 @@
 # "New: …" for something added, "Fixed: …" for a bug fix. Plain words, no technical detail.
 # scripts/version.py fails if the current version has no entry here.
 
+## 0.61.1
+New: Fast scrolling can be turned off in Settings › Guide, and now works in the categories list too.
+
 ## 0.61.0
 New: More leagues to follow: La Liga, Serie A, Bundesliga, Ligue 1, Liga MX, Europa League and the EFL Championship.
 New: Also the NWSL, WNBA, PWHL, CFL, UFL and AFL. Turn them on in Settings › Sports › Leagues.

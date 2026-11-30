@@ -109,3 +109,6 @@ microphone and display behavior still require [the onn checklist](../TESTING.md)
   position label while held; a single press moves one row. The channel banner
   names the key's action (next, previous, last channel). Settings › Guide no
   longer links to the theme editor.
+- 2026-11-30 (0.61.1): `SecureStore.guideFastScroll` (Settings › Guide › Fast
+  scrolling, default on) gates the held speed-up in both the channel list and
+  the categories list; the position label shows in both while a key is held.

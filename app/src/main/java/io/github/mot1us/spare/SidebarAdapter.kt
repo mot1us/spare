@@ -19,6 +19,11 @@ class SidebarAdapter(private val context: Context, private val select: (GuideSec
     private var focusedKey: String? = null
     private var activeKey: String? = null
     private var positions = emptyMap<String, Int>()
+    /** Settings › Guide › Fast scrolling: a held Up or Down speeds up here too (see [HeldScroll]). */
+    var fastScroll: () -> Boolean = { false }
+    /** Called with the cursor's row while Up or Down is held, for the still position label. */
+    var held: (Int, GuideSection) -> Unit = { _, _ -> }
+    private var holdStart = 0L
     init { setHasStableIds(true) }
     fun submit(next: List<GuideSection>) {
         if (items == next) return
@@ -49,8 +54,18 @@ class SidebarAdapter(private val context: Context, private val select: (GuideSec
             override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
                 if (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
                     val at = items.indexOfFirst { it.key == tag }
-                    val next = at + if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) 1 else -1
-                    if (next < 0) { if (event.repeatCount == 0) openModes() } else if (next <= items.lastIndex) move(next); return true
+                    val now = android.os.SystemClock.uptimeMillis()
+                    if (event.repeatCount == 0) holdStart = now
+                    val rows = if (fastScroll() && event.repeatCount > 0) HeldScroll.rows(now - holdStart) else 1
+                    val direction = if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) 1 else -1
+                    val next = at + direction * rows
+                    // A fast run stops at either end; only a single Up from the first category leaves the list.
+                    if (next < 0 && at > 0) move(0)
+                    else if (next < 0) { if (event.repeatCount == 0) openModes() }
+                    else if (next > items.lastIndex) { if (at < items.lastIndex) move(items.lastIndex) }
+                    else move(next)
+                    if (event.repeatCount > 0) items.getOrNull(next.coerceIn(0, items.lastIndex))?.let { held(next.coerceIn(0, items.lastIndex), it) }
+                    return true
                 }
                 if (keyCode == KeyEvent.KEYCODE_DPAD_LEFT) { openToolbar(); return true }
                 if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) { enterGuide(); return true }
