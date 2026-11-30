@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.61.1 — unreleased
+## 0.61.1 — 2026-11-30
 
 - Settings › Guide › Fast scrolling turns the held Up/Down speed-up on or off (on by default; off moves one row a step, as before 0.61.0). The categories list speeds up too, with the same still label naming the category; a fast run stops at either end, and only a single Up from the first category leaves the list.
 
