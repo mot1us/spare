@@ -3,6 +3,13 @@
 # "New: …" for something added, "Fixed: …" for a bug fix. Plain words, no technical detail.
 # scripts/version.py fails if the current version has no entry here.
 
+## 0.63.0
+New: 18 more leagues: rugby (Six Nations, Premiership, Top 14, URC, Champions Cup, Super Rugby and more) and the NRL.
+New: More soccer: FA Cup, Eredivisie, Primeira Liga, Süper Lig, Saudi Pro League, Brasileirão, Argentina, A-League.
+New: Also Australia's NBL basketball. Turn new leagues on in Settings › Sports › Leagues.
+Fixed: The Sports calendar moves more smoothly while it fills the month.
+Fixed: A guide link that refuses access no longer marks your playlist as failed.
+
 ## 0.62.6
 New: Sports cards have a full-width banner in the two teams' colors behind their logos.
 

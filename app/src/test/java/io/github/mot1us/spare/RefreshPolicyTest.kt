@@ -23,6 +23,12 @@ class RefreshPolicyTest {
         // A month-old Halloween lineup is due on the next start or scheduled job.
         assertTrue(RefreshPolicy(playlistHours = 24).playlistDue(1000, 1000 + 30 * 86400000L))
     }
+    @Test fun aRefusedGuideLinkAloneIsNotAFailedUpdate() {
+        assertTrue(RefreshPolicy.onlyGuideLink("Guide link refused access · it may need your VPN, or it has expired · your provider's own guide is used"))
+        assertFalse(RefreshPolicy.onlyGuideLink("Playlist: timed out · Guide link: HTTP 500"))
+        assertFalse(RefreshPolicy.onlyGuideLink("EPG: The provider returned an empty guide"))
+        assertFalse(RefreshPolicy.onlyGuideLink(""))
+    }
     @Test fun gameDatesKeepCalendarDateAndRespectMidnightAndClockPreference() {
         val zone = ZoneId.of("America/Los_Angeles"); val now = Instant.parse("2026-10-26T21:00:00Z").toEpochMilli()
         val game = Instant.parse("2026-10-27T00:15:00Z").toEpochMilli()

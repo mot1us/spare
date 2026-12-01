@@ -15,9 +15,9 @@ object SportsSituation {
             "NCAAM" -> if (it > 2) "OT ${it - 2}" else "Half $it"
             "NHL" -> if (it > 3) "OT ${it - 3}" else "Period $it"
             "EPL", "MLS", "UCL" -> if (it > 2) "Extra time" else "Half $it"
-            "WNBA", "CFL", "UFL", "AFL" -> if (it > 4) "OT ${it - 4}" else "Q$it"
+            "WNBA", "CFL", "UFL", "AFL", "NBL" -> if (it > 4) "OT ${it - 4}" else "Q$it"
             "PWHL" -> if (it > 3) "OT ${it - 3}" else "Period $it"
-            else -> if (SportsLeagues.byId[league]?.soccer == true) { if (it > 2) "Extra time" else "Half $it" } else null
+            else -> if (SportsLeagues.byId[league]?.let { l -> l.soccer || l.rugby } == true) { if (it > 2) "Extra time" else "Half $it" } else null
         } }
         return listOfNotNull(part, clock).joinToString(" · ").ifBlank { type.optString("description").take(100) }
     }

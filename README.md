@@ -38,7 +38,7 @@ After that, Spare updates itself. New versions appear under **Settings → Updat
 **Sports**
 - **Live now:** every live game in your leagues on one screen, plus golf, tennis, racing and fights found in your guide.
 - **My teams:** your teams' games on now, recent results and what's next.
-- **Leagues:** NFL (with RedZone), MLB, NBA, NHL, Premier League, MLS, Champions League, UFC, PFL, and college football, basketball and baseball. More can be turned on in Settings: La Liga, Serie A, Bundesliga, Ligue 1, Liga MX, Europa League, EFL Championship, NWSL, WNBA, PWHL, CFL, UFL and AFL, plus races and tournaments: Formula 1, IndyCar, NASCAR Cup, PGA Tour, LPGA, DP World Tour, ATP and WTA tennis, each card showing the leaders or who won.
+- **Leagues:** NFL (with RedZone), MLB, NBA, NHL, Premier League, MLS, Champions League, UFC, PFL, and college football, basketball and baseball. More can be turned on in Settings: La Liga, Serie A, Bundesliga, Ligue 1, Liga MX, Europa League, EFL Championship, NWSL, WNBA, PWHL, CFL, UFL and AFL, rugby (Six Nations, Premiership, Top 14, URC, Champions Cup, Super Rugby, Rugby Championship, Rugby World Cup, NRL), FA Cup, Eredivisie, Primeira Liga, Süper Lig, Saudi Pro League, Brasileirão, Liga Profesional, A-League and the NBL, plus races and tournaments: Formula 1, IndyCar, NASCAR Cup, PGA Tour, LPGA, DP World Tour, ATP and WTA tennis, each card showing the leaders or who won.
 - **Mix leagues:** hold OK on a league to add it, so Today and the calendar show several together.
 - Reminders, spoiler-free scores, a score delay to match your stream, and replays when your provider keeps them.
 

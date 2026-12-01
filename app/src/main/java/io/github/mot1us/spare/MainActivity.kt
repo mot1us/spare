@@ -1951,7 +1951,7 @@ class MainActivity : Activity() {
                                 savedReplays.forEach { (game, choices) -> replayCache["${selected.id}:$epoch:$game"] = System.currentTimeMillis() to choices }
                                 receiveSavedProgrammes(selected, programmes) {
                                     Timings.since("Saved guide", began)
-                                    status.text = store.refreshError(selected).takeIf { it.isNotBlank() }?.let { "Using saved guide · $it" }.orEmpty()
+                                    status.text = store.refreshError(selected).takeIf { it.isNotBlank() && !RefreshPolicy.onlyGuideLink(it) }?.let { "Using saved guide · $it" }.orEmpty()
                                     scheduleEpg(); autoRefresh(selected, true)
                                 }
                             }
@@ -1991,7 +1991,8 @@ class MainActivity : Activity() {
             if (result.guide == null) { playlistLoading.remove(selected.id); updateRefreshIndicator(); loadingPanel.visibility = View.GONE; restoreAdditionalPlaylists() }
             if (!started) { deferredRefresh = result; if (result.error.isBlank()) after?.invoke(); return@request }
             if (result.guide != null) mergeRefresh(result, if (result.error.isBlank()) after else null)
-            status.text = if (result.error.isBlank()) "" else "Using saved guide · ${result.error}"
+            // A refused extra guide link alone is not news on the guide: the channels and the provider's guide updated.
+            status.text = if (result.error.isBlank() || RefreshPolicy.onlyGuideLink(result.error)) "" else "Using saved guide · ${result.error}"
             refreshRetryAt = System.currentTimeMillis() + if (result.error.isBlank()) 30000 else 15 * 60000
             if (result.guide == null && guide.channels.isEmpty()) notice("Could not load playlist", result.error.ifBlank { "Check playlist settings and Retry." })
         }
@@ -3112,8 +3113,10 @@ class MainActivity : Activity() {
     }
     private fun calendarGames(snapshot: LiveSportsSnapshot, day: java.time.LocalDate): List<SportsGame> {
         val shownLeagues = sportsLeagueFilter() ?: setOf(store.sportsLastLeague)
+        // Settings are read once per day, not once per game: the month fill builds every day's list.
+        val leagues = store.sportsLeagues; val followed = if (store.sportsFollowedOnly) store.followedTeams else null
         return SportsSchedule.games(snapshot, Guide.EMPTY, "date:$day", emptySet(), System.currentTimeMillis(), matchChannels = false)
-        .filter { it.leagueId in store.sportsLeagues && it.leagueId in shownLeagues && (!store.sportsFollowedOnly || it.teams.any { team -> team.id in store.followedTeams }) }
+        .filter { it.leagueId in leagues && it.leagueId in shownLeagues && (followed == null || it.teams.any { team -> team.id in followed }) }
     }
     /** Loads every day of the month on screen in the background, so each shows its game count (issue #16). */
     private fun fillCalendarMonth(days: List<java.time.LocalDate>) {
@@ -4310,7 +4313,8 @@ class MainActivity : Activity() {
                 panel.action("Start over") { Diagnostics.reset(); debugVideoOutput?.reset(); renderSettingsPage("Performance report"); panel.focusContent() }
                 val videoOutput = debugVideoOutput?.lines().orEmpty()
                 val videoSummary = if (videoOutput.isEmpty()) "" else videoOutput.joinToString("\n", prefix = "Video output by screen (decoder counters)\n", postfix = "\n\n")
-                panel.scrollingNote(videoSummary + Diagnostics.report() + "\n\nDown scrolls this report.", "performance-report")
+                val loads = loadTimes().takeIf { it.isNotBlank() }?.let { "Loading times\n$it\n\n" }.orEmpty()
+                panel.scrollingNote(videoSummary + loads + Diagnostics.report() + "\n\nDown scrolls this report.", "performance-report")
             }
             "Open-source licenses" -> { panel.page(page, ""); panel.note(listOf("NOTICES.txt", "MIT.txt", "Apache-2.0.txt", "LGPL-2.1.txt").joinToString("\n\n") { assets.open("licenses/$it").bufferedReader().use { reader -> reader.readText() } }) }
             "Exit Spare" -> { panel.page(page, "Close the player."); panel.action("Exit Spare") { finish() } }
@@ -4320,24 +4324,26 @@ class MainActivity : Activity() {
         fun saved(value: Long) = if (value <= 0) "not yet" else GuideClock.sportsDate(value)
         return (if (PlaylistRefresh.running(selected.id)) PlaylistRefresh.stage(selected.id) + "\n" else "") +
             "Channel list updated: ${saved(store.playlistRefreshed(selected))}\nTV guide updated: ${saved(store.epgRefreshed(selected))}" +
-            store.refreshError(selected).takeIf { it.isNotBlank() }?.let { "\nLast update failed · $it · The saved channels and guide are kept." }.orEmpty() +
-            Timings.summary(listOf("Channels", "Saved guide", "Decrypt lineup", "Parse lineup", "Decrypt epg", "Parse guide")).takeIf { it.isNotBlank() }?.let { "\nLast start: $it" }.orEmpty() +
-            Timings.summary(listOf("All movies", "All series", "Category list", "First titles", "Category", "Movie details", "Series info")).takeIf { it.isNotBlank() }?.let { "\nProvider replies: $it" }.orEmpty() +
-            LibraryFrames.summary()?.let { "\nLibrary frames (last visit): $it" }.orEmpty()
+            store.refreshError(selected).takeIf { it.isNotBlank() }?.let { if (RefreshPolicy.onlyGuideLink(it)) "\n$it" else "\nLast update failed · $it · The saved channels and guide are kept." }.orEmpty()
     }
+    /** Load timings for Settings › About Spare › Performance report (they used to crowd each playlist's page). */
+    private fun loadTimes(): String =
+        (Timings.summary(listOf("Channels", "Saved guide", "Decrypt lineup", "Parse lineup", "Decrypt epg", "Parse guide")).takeIf { it.isNotBlank() }?.let { "\nLast start: $it" }.orEmpty() +
+            Timings.summary(listOf("All movies", "All series", "Category list", "First titles", "Category", "Movie details", "Series info")).takeIf { it.isNotBlank() }?.let { "\nProvider replies: $it" }.orEmpty() +
+            LibraryFrames.summary()?.let { "\nLibrary frames (last visit): $it" }.orEmpty()).trimStart()
     /** One line under a playlist's name in Settings › Playlists: whether it's on and how fresh it is. */
     private fun playlistRowDetail(selected: Source): String {
         val state = when { !selected.enabled -> "Off"; selected.id == source?.id -> "Main playlist"; else -> "On" }
         val last = store.playlistRefreshed(selected); val age = System.currentTimeMillis() - last
         val fresh = when {
             PlaylistRefresh.running(selected.id) -> "Updating now…"
-            store.refreshError(selected).isNotBlank() -> "Last update failed · saved channels kept"
+            store.refreshError(selected).let { it.isNotBlank() && !RefreshPolicy.onlyGuideLink(it) } -> "Last update failed · saved channels kept"
             last <= 0 -> "Not updated yet"
             age < 3600000L -> "Updated in the last hour"
             age < 86400000L -> "Updated ${age / 3600000L} h ago"
             else -> "Updated ${age / 86400000L} d ago"
         }
-        return "$state · $fresh"
+        return "$state · $fresh" + if (RefreshPolicy.onlyGuideLink(store.refreshError(selected))) " · Guide link unavailable" else ""
     }
     private fun updateScheduleDetail(hours: Int, onLaunch: Boolean) = RefreshPolicy.label(hours) + if (onLaunch) " · and when Spare starts" else ""
     /** A playlist's own page: everything about one playlist in one place, as TiviMate and other IPTV players lay it out. */

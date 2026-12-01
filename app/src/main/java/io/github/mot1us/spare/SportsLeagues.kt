@@ -11,6 +11,8 @@ data class SportsLeague(val id: String, val name: String, val path: String, val 
     /** Cards for events rather than two teams: fight nights, races and tournaments. No team pages or followed teams. */
     val events get() = fights || field
     val soccer get() = path.startsWith("soccer/")
+    /** Rugby union or league: played in halves and in weekly rounds, like soccer. */
+    val rugby get() = path.startsWith("rugby/") || path.startsWith("rugby-league/")
     val college get() = "college-" in path
     fun scoreboards(day: java.time.LocalDate? = null): List<String> {
         val query = day?.let { "dates=${it.format(java.time.format.DateTimeFormatter.BASIC_ISO_DATE)}&" }.orEmpty() + "limit=${if (college) 500 else 100}"
@@ -36,6 +38,17 @@ object SportsLeagues {
         SportsLeague("WNBA", "WNBA", "basketball/wnba", more = true), SportsLeague("PWHL", "PWHL", "hockey/pwhl", more = true),
         SportsLeague("CFL", "CFL", "football/cfl", more = true), SportsLeague("UFL", "UFL", "football/ufl", more = true),
         SportsLeague("AFL", "AFL", "australian-football/afl", more = true),
+        // 0.63.0, more of issue #9's list: rugby union and league, more soccer, and Australia's NBL (scripts/sports_world_teams.py).
+        SportsLeague("SIXN", "Six Nations", "rugby/180659", more = true), SportsLeague("PREMR", "Premiership Rugby", "rugby/267979", more = true),
+        SportsLeague("TOP14", "Top 14", "rugby/270559", more = true), SportsLeague("URC", "URC", "rugby/270557", more = true),
+        SportsLeague("CHAMPCUP", "Champions Cup", "rugby/271937", more = true), SportsLeague("SUPERR", "Super Rugby", "rugby/242041", more = true),
+        SportsLeague("RCHAMP", "Rugby Championship", "rugby/244293", more = true), SportsLeague("RWC", "Rugby World Cup", "rugby/164205", more = true),
+        SportsLeague("NRL", "NRL", "rugby-league/3", more = true),
+        SportsLeague("FACUP", "FA Cup", "soccer/eng.fa", more = true), SportsLeague("ERED", "Eredivisie", "soccer/ned.1", more = true),
+        SportsLeague("PRIM", "Primeira Liga", "soccer/por.1", more = true), SportsLeague("SUPERLIG", "Süper Lig", "soccer/tur.1", more = true),
+        SportsLeague("SAUDI", "Saudi Pro League", "soccer/ksa.1", more = true), SportsLeague("BRASIL", "Brasileirão", "soccer/bra.1", more = true),
+        SportsLeague("ARGLPF", "Liga Profesional", "soccer/arg.1", more = true), SportsLeague("ALEAGUE", "A-League", "soccer/aus.1", more = true),
+        SportsLeague("NBL", "NBL", "basketball/nbl", more = true),
         // Races and tournaments from the same scoreboards (issue #9, part two).
         SportsLeague("F1", "Formula 1", "racing/f1", more = true, field = true), SportsLeague("INDY", "IndyCar", "racing/irl", more = true, field = true),
         SportsLeague("NASCAR", "NASCAR Cup", "racing/nascar-premier", more = true, field = true),

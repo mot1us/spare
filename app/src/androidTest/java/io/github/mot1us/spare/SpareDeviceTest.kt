@@ -446,7 +446,8 @@ class SpareDeviceTest {
                     // The other playlist's new lineup reaches the guide without restarting Spare, and playback carries on.
                     waitFor(scenario) { activity -> guide(activity).channels.none { it.group == "Halloween" } && guide(activity).channels.count { it.playlistId == other.id } == 8 }
                     assertTrue("Update now downloads the playlist again", (server.requests["/playlist.m3u"] ?: 0) > requests)
-                    scenario.onActivity { assertTrue(find<PlayerView>(it.window.decorView)!!.player!!.isPlaying) }
+                    // Playback carries on (it may buffer for a moment while the new lineup is merged).
+                    waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.isPlaying == true }
                     device.pressBack()
                     waitFor(scenario) { it.window.decorView.findViewWithTag<TextView>("settings-page-title")?.text == "Playlists" && it.window.decorView.findViewWithTag<View>("settings-option:Purple fixture").hasFocus() }
                 }
@@ -4572,8 +4573,11 @@ class SpareDeviceTest {
                 device.takeScreenshot(File(context.getExternalFilesDir(null), "calendar-month.png"))
                 // A day already loaded opens at once.
                 val later = month.atDay(if (month.atDay(1) == java.time.LocalDate.now()) 2 else 1)
+                val loaded = calls.size
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("calendar-day:$later").requestFocus() }
                 waitFor(scenario) { it.window.decorView.findViewWithTag<RecyclerView>("calendar-games")?.adapter?.itemCount == 1 }
+                Thread.sleep(1000)
+                assertEquals("A day the month fill loaded is not downloaded again when the cursor reaches it", loaded, calls.size)
                 // Closing the calendar stops the month loading.
                 scenario.onActivity { MainActivity::class.java.getDeclaredMethod("closeSportsCalendar").apply { isAccessible = true }.invoke(it) }
                 val after = calls.size; Thread.sleep(1500)
@@ -7794,7 +7798,9 @@ class SpareDeviceTest {
                 val counted = LibraryFrames.summary(); Thread.sleep(500)
                 assertEquals("Nothing is counted once Library is off screen", counted, LibraryFrames.summary())
                 scenario.onActivity { activity ->
-                    val summary = MainActivity::class.java.getDeclaredMethod("refreshSummary", Source::class.java).apply { isAccessible = true }.invoke(activity, source) as String
+                    // Load timings live in the performance report now, not on each playlist's page.
+                    val summary = "\n" + MainActivity::class.java.getDeclaredMethod("loadTimes").apply { isAccessible = true }.invoke(activity) as String
+                    assertFalse((MainActivity::class.java.getDeclaredMethod("refreshSummary", Source::class.java).apply { isAccessible = true }.invoke(activity, source) as String).contains("Library frames"))
                     assertTrue(summary, Regex("\\nLibrary frames \\(last visit\\): [0-9]+ drawn · [0-9]+ slow \\([0-9.]+%\\) · about [0-9]+ dropped · worst [0-9]+ ms").containsMatchIn(summary))
                 }
             } } finally { store.saveSources(emptyList()); store.removeCache(source) }

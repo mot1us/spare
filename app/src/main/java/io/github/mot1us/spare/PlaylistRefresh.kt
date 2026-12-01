@@ -21,6 +21,12 @@ object PlaylistRefresh {
     private val progress = mutableMapOf<Source, String>()
     fun running(id: String) = synchronized(pending) { pending.keys.any { it.id == id } }
     fun stage(id: String) = synchronized(pending) { progress.entries.lastOrNull { it.key.id == id }?.value.orEmpty() }
+    /** The optional extra guide link failed, in plain words; a refused link usually needs a VPN or has expired. */
+    internal fun guideLinkProblem(failure: Throwable): String {
+        val message = SourceErrors.message(failure)
+        return if (message.contains("HTTP 401") || message.contains("HTTP 403")) "Guide link refused access · it may need your VPN, or it has expired · your provider's own guide is used"
+        else "Guide link: $message"
+    }
     fun request(context: Context, source: Source, playlist: Boolean, epg: Boolean, done: (Result) -> Unit): Boolean {
         synchronized(pending) { pending[source]?.let { if (it.size < 8) it.add(done); return false }; pending[source] = mutableListOf(done); progress[source] = "Refreshing in background…" }
         val app = context.applicationContext
@@ -76,7 +82,7 @@ object PlaylistRefresh {
                         }
                         val fullFailure = linkFailure ?: ownFailure
                         val full = provided + linked
-                        if (full.isNotEmpty() || source.kind == "xtream") linkFailure?.let { errors.add("Guide link: ${SourceErrors.message(it)}") }
+                        if (full.isNotEmpty() || source.kind == "xtream") linkFailure?.let { errors.add(guideLinkProblem(it)) }
                         if (full.isNotEmpty()) programmes = saved + full
                         else if (source.kind == "xtream") {
                             // Unsupported XMLTV never blocks browsing: the visible guide still uses short EPG.

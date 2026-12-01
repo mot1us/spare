@@ -9,6 +9,8 @@ data class RefreshPolicy(val playlistHours: Int = 0, val epgHours: Int = 0, val 
         /** Defaults for a playlist nobody has changed: the channel list once a day, the TV guide every 6 hours. */
         const val PLAYLIST_HOURS = 24; const val EPG_HOURS = 6
         val intervals = listOf(0, 1, 3, 6, 12, 24, 48)
+        /** Only the extra guide link failed: the channels and the provider's own guide updated. */
+        fun onlyGuideLink(error: String) = error.startsWith("Guide link") && "Playlist:" !in error && "EPG:" !in error
         fun label(hours: Int) = when (hours) { 0 -> "Only when you choose Update now"; 1 -> "Every hour"; 24 -> "Once a day"; 48 -> "Every 2 days"; else -> "Every $hours hours" }
     }
 }

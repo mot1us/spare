@@ -52,7 +52,7 @@ object SportsSchedule {
         }
         enabled.forEach { league ->
             // Weekly leagues, soccer rounds and fight promotions: the undated board lists the next round or fight night.
-            if (league.id in setOf("NFL", "NCAAF") || league.path.startsWith("soccer/") || league.events) urls.addAll(league.scoreboards().map { league.id to it })
+            if (league.id in setOf("NFL", "NCAAF") || league.path.startsWith("soccer/") || league.rugby || league.events) urls.addAll(league.scoreboards().map { league.id to it })
             urls.addAll(league.scoreboards(date.minusDays(1)).map { league.id to it })
         }
         }

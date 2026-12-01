@@ -59,7 +59,11 @@ class SportsCalendarLoader(private val store: SecureStore,
         cancel(); if (closed) return
         val token = epoch; activeKey = key; running = true
         val cached = cache[key]
-        if (!force && cached != null && cached.fresh(System.currentTimeMillis()) && cached.leagues.containsAll(leagues)) { running = false; update(day, cached, false, false); refreshLater(day, leagues, cached, token); return }
+        // A day the month fill loaded in the last half hour opens as it is (not today: today's games change). Measured on
+        // an onn 4K Pro: asking again on every day the cursor crossed kept the main thread busy and the spinner drawing.
+        val now = System.currentTimeMillis()
+        val usable = cached != null && cached.leagues.containsAll(leagues) && (cached.fresh(now) || day != LocalDate.now() && now - cached.checked in 0..PREFETCH_KEEP_MS)
+        if (!force && cached != null && usable) { running = false; update(day, cached, false, false); refreshLater(day, leagues, cached, token); return }
         val initial = cached ?: seed
         update(day, initial, true, false)
         handler.postDelayed({

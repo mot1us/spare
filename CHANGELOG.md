@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.63.0 — 2026-11-30
+
+- 18 more leagues from issue #9's list, off until turned on in Settings › Sports › Leagues: rugby union (Six Nations, Premiership Rugby, Top 14, URC, Champions Cup, Super Rugby, Rugby Championship, Rugby World Cup), rugby league (NRL), soccer (FA Cup, Eredivisie, Primeira Liga, Süper Lig, Saudi Pro League, Brasileirão, Liga Profesional, A-League) and Australia's NBL. A rugby nation or club is one team across its competitions; the newer leagues' teams are keyed by ESPN's number (NRL codes repeat), NRL clubs get their full names, and no new team takes a name, nickname or city another team already uses ("Kings", "Broncos", "United"), so a listing for one sport cannot be read as a game in another. Rugby and NRL count halves, NBL quarters; rugby rounds use the undated board like soccer.
+- The Sports calendar reuses a day the month fill loaded in the last half hour (not today) instead of downloading it again when the cursor reaches it. Measured on an onn 4K Pro right after updating: walking the calendar while it filled kept the main thread busy about half the time; walking a loaded month was smooth (0 dropped, 0 late frames). A day's game list reads settings once per day, not once per game.
+- A playlist's page no longer shows load timings ("Last start", "Provider replies", "Library frames"); they moved to Settings › About Spare › Performance report. A refused extra guide link (HTTP 401/403) reads "Guide link refused access · it may need your VPN, or it has expired · your provider's own guide is used" and no longer marks the update failed or shows "Using saved guide" over the guide, since the channels and the provider's guide did update.
+
 ## 0.62.6 — 2026-11-30
 
 - Sports cards: the banner behind the logos runs to the card's edges, its top corners rounded like the card's (it sat inside the card's padding with square corners). It is colored from the two teams' logos, left team to right team, darkened so the logos stand out; each logo's main color is read once from the logo itself (no color table), and a black, white or grey logo, a race or a tournament keeps the league's color.
