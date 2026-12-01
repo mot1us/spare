@@ -3,6 +3,10 @@
 # "New: …" for something added, "Fixed: …" for a bug fix. Plain words, no technical detail.
 # scripts/version.py fails if the current version has no entry here.
 
+## 0.64.1
+Fixed: A league with no games that day no longer shows its message twice.
+Fixed: Top games shows live NBA, NHL and other pro games before college games.
+
 ## 0.64.0
 New: Sports opens on Top games: live games first, then today's next games and results, so it is never blank.
 New: Today shows every league until you pick one. OK on the picked league again takes it off.

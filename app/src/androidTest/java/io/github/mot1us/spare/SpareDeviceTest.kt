@@ -3608,12 +3608,13 @@ class SpareDeviceTest {
         }
     }
 
-    /** With nothing live, Top games still shows today's next games and results across the leagues, never a blank page. */
-    @Test fun topGamesShowsTheNextGamesAndResultsWhenNothingIsLive() {
+    /** Top games leads with live games (the pro leagues before college), then today's next games and results. */
+    @Test fun topGamesLeadsWithLiveGamesThenTheNextGamesAndResults() {
         FixtureServer().use { server ->
             val source = Source(name = "Top games fixture", kind = "m3u", url = "${server.base}/playlist.m3u", allowHttp = true)
             store.saveSources(listOf(source)); store.active = source.id
-            store.sportsLeagues = setOf("NFL", "NBA"); store.sportsLastLeague = "NFL"
+            store.sportsLeagues = setOf("NFL", "NBA", "NCAAM"); store.sportsLastLeague = "NFL"
+            val college = SportsCatalog.teams.filter { it.league == "NCAAM" }.take(2).map { it.id }.toSet()
             val lifecycle = androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance()
             val fixture = androidx.test.runner.lifecycle.ActivityLifecycleCallback { activity, stage ->
                 if (activity is MainActivity && stage == androidx.test.runner.lifecycle.Stage.PRE_ON_CREATE) {
@@ -3621,7 +3622,10 @@ class SpareDeviceTest {
                         val morning = java.time.LocalDate.now().atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli() + 60000
                         LiveSportsSnapshot(listOf(
                             LiveEvent("next-nba", setOf("nba:LAL", "nba:BOS"), laterToday(now), "pre", league = "NBA"),
-                            LiveEvent("done-nfl", setOf("nfl:BUF", "nfl:KC"), minOf(morning, now - 60000), "post", league = "NFL", scores = mapOf("nfl:BUF" to "21", "nfl:KC" to "24"))), now, setOf("NFL", "NBA")) }
+                            LiveEvent("done-nfl", setOf("nfl:BUF", "nfl:KC"), minOf(morning, now - 60000), "post", league = "NFL", scores = mapOf("nfl:BUF" to "21", "nfl:KC" to "24")),
+                            // A college game that started first and an NBA game that started later, both live.
+                            LiveEvent("live-college", college, now - 3600000, league = "NCAAM"),
+                            LiveEvent("live-nba", setOf("nba:POR", "nba:LAL"), now - 600000, league = "NBA")), now, setOf("NFL", "NBA", "NCAAM")) }
                 }
             }
             lifecycle.addLifecycleCallback(fixture)
@@ -3629,12 +3633,13 @@ class SpareDeviceTest {
                 ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                     waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.isPlaying == true }
                     scenario.onActivity { it.window.decorView.findViewWithTag<View>("sports-mode").performClick() }
-                    waitFor(scenario) { it.window.decorView.findViewWithTag<View>("NBA:next-nba")?.isShown == true && it.window.decorView.findViewWithTag<View>("NFL:done-nfl")?.isShown == true }
+                    waitFor(scenario) { listOf("NBA:next-nba", "NFL:done-nfl", "NBA:live-nba", "NCAAM:live-college").all { key -> it.window.decorView.findViewWithTag<View>(key)?.isShown == true } }
                     scenario.onActivity { activity ->
                         val root = activity.window.decorView; val grid = root.findViewWithTag<RecyclerView>("sports-games")
                         fun at(key: String) = grid.getChildAdapterPosition(grid.findContainingItemView(root.findViewWithTag(key))!!)
                         assertTrue(root.findViewWithTag<View>("sports-live").isSelected)
                         assertTrue("The next game comes before the result", at("NBA:next-nba") < at("NFL:done-nfl"))
+                        assertTrue("Live games lead, the NBA before college", at("NBA:live-nba") < at("NCAAM:live-college") && at("NCAAM:live-college") < at("NBA:next-nba"))
                         assertFalse("No empty-page message over the games", root.findViewWithTag<View>("sports-empty")?.isShown == true)
                     }
                 }
@@ -3997,7 +4002,8 @@ class SpareDeviceTest {
                 // The top game ends and moves down to today's results: the cursor stays on the top card and the grid does not
                 // scroll.
                 update(scenario, Slate((0..11).toSet(), setOf(9), 40))
-                waitFor(scenario) { cards(it).firstOrNull()?.key != "NBA:top-9" && cards(it).any { game -> game.key == "NBA:top-9" && game.state == "post" } }
+                // (It is among the results only when it started today: just after midnight it began yesterday.)
+                waitFor(scenario) { cards(it).firstOrNull()?.key == "NBA:top-10" && cards(it).none { game -> game.key == "NBA:top-9" && game.state != "post" } }
                 Thread.sleep(800)
                 scenario.onActivity { activity ->
                     assertEquals("NBA:top-10", cards(activity).first().key)

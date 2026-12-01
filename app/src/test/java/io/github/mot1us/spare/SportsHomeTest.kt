@@ -26,4 +26,12 @@ class SportsHomeTest {
         assertEquals(SportsHome.UPCOMING + SportsHome.RESULTS, home.size)
         assertEquals("pre-1", home.first().eventId); assertEquals("post-1", home[SportsHome.UPCOMING].eventId)
     }
+
+    @Test fun liveGamesPutYourTeamsThenTheProLeaguesFirstInTheOrderTheyStarted() {
+        // Already in start order, as Sports' own ordering hands them over.
+        val games = listOf(game("college-early", college, now - 7200000, "in"), game("nba-early", nba, now - 3600000, "in"),
+            game("college-late", college, now - 1200000, "in"), game("nfl-mine", nfl, now - 900000, "in"), game("nba-late", nba, now - 600000, "in"))
+        assertEquals(listOf("nfl-mine", "nba-early", "nba-late", "college-early", "college-late"), SportsHome.live(games, setOf("nfl:SEA")).map { it.eventId })
+        assertEquals(listOf("nba-early", "nfl-mine", "nba-late", "college-early", "college-late"), SportsHome.live(games, emptySet()).map { it.eventId })
+    }
 }

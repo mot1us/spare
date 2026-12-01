@@ -20,7 +20,7 @@ same event identities. Each league retains its browsing position. RedZone is a
 playlist destination, not a fabricated scoreboard event.
 
 Sports opens on Top games (`SportsHome`), its home page: live games from every
-chosen league, then up to 12 of today's next games and 8 of today's results,
+chosen league (followed teams, then professional before college), then up to 12 of today's next games and 8 of today's results,
 followed teams first and professional leagues before college; a game that ends
 moves to the results. No league is selected there. Choosing a league shows that
 league's day (live, upcoming and results). Today keeps the league on screen, or

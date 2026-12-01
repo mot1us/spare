@@ -2909,7 +2909,7 @@ class MainActivity : Activity() {
             val hiddenByTeams = inLeague.size - shown.size
             // Live now is Sports' home page, as on a TV service's sports tab: the live games, then today's next games and
             // today's results across every chosen league, so it never stands empty on a quiet afternoon.
-            val games = if (selectedTeam == "live") shown + SportsHome.after(SportsSchedule.games(liveSnapshot, snapshot, "today", favoriteSnapshot, now, matchChannels = false)
+            val games = if (selectedTeam == "live") SportsHome.live(shown, followed) + SportsHome.after(SportsSchedule.games(liveSnapshot, snapshot, "today", favoriteSnapshot, now, matchChannels = false)
                 .filter { it.leagueId in leagues && it.key !in shown.mapTo(hashSetOf()) { game -> game.key } }, followed, now) else shown
             // A game that ends leaves Live now; a card held in place before the cursor shows its final score instead.
             val ended = if (selectedTeam == "live") SportsSchedule.games(liveSnapshot, snapshot, "today", favoriteSnapshot, now, matchChannels = false)

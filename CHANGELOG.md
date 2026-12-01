@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.64.1 — 2026-12-01
+
+- A league with no games on the day says so once: the Sports banner no longer repeats the "No games on this date" line shown right under it.
+- Top games puts the professional leagues' live games before college ones (after your teams), as it already did for the next games and results. Seen on an onn at 4 pm Pacific: 30 live games, about 25 of them college basketball listed by start time, ahead of the NBA and NHL games that had just begun.
+
 ## 0.64.0 — 2026-12-01
 
 - Sports opens on Top games (was Live now), its home page as on a TV service's sports tab: the live games from every chosen league, then today's next games (up to 12) and today's results (up to 8), your teams first and the professional leagues before college. On an afternoon with nothing live the page used to be blank; a game that ends now moves down to the results instead of leaving.

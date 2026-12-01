@@ -11,9 +11,16 @@ object SportsHome {
     /** A game that has not started is still "up next" for a while after its listed start (kickoffs run late). */
     private const val LATE_START_MS = 30 * 60000L
 
+    private fun college(game: SportsGame) = SportsLeagues.byId[game.leagueId]?.college == true
+    /**
+     * The live games in Top games' order: your teams first, then the professional leagues before college (a college
+     * basketball night lists dozens of games before the NBA and NHL tip off), each in the order they started.
+     */
+    fun live(games: List<SportsGame>, followed: Set<String>): List<SportsGame> =
+        games.sortedWith(compareBy<SportsGame>({ game -> game.teams.none { it.id in followed } }, { college(it) }))
+
     fun after(today: List<SportsGame>, followed: Set<String>, now: Long): List<SportsGame> {
         fun mine(game: SportsGame) = game.teams.any { it.id in followed }
-        fun college(game: SportsGame) = SportsLeagues.byId[game.leagueId]?.college == true
         val upcoming = today.filter { it.state == "pre" && it.start >= now - LATE_START_MS }
             .sortedWith(compareBy<SportsGame>({ !mine(it) }, { college(it) }, { it.start })).take(UPCOMING)
         val results = today.filter { it.state == "post" }

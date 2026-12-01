@@ -883,7 +883,8 @@ class SportsPanel(context: Context, private val button: (String, () -> Unit) -> 
     private fun showEmptyHero() {
         featured = null; heroRecords.visibility = GONE; pictures.bind(backdrop, ""); crestViews.forEach { logos.bind(it, "") }
         heroTitle.text = leagueTitle().takeIf { it != "Sports" } ?: "Your sports"; heroScore.text = ""; heroBadge.text = "SCORES & SCHEDULES"
-        heroDetail.text = empty.text.takeIf { it.isNotBlank() && empty.isVisible } ?: "Choose your leagues and teams in Sports settings."
+        // The page's own message ("No games on this date…") sits right under the banner; the banner does not repeat it.
+        heroDetail.text = if (empty.isVisible && empty.text.isNotBlank()) "" else "Choose your leagues and teams in Sports settings."
         findStreams.isEnabled = false
     }
     private fun publishCards(update: CardUpdate, keys: List<String>, ids: LongArray, positions: Map<String, Int>, diff: DiffUtil.DiffResult) {
