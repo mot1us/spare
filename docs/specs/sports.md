@@ -233,3 +233,6 @@ Synthetic tests do not validate real provider availability or hardware capacity.
   time on a background thread, nearest the active day first, 250 ms apart (ESPN rejects date
   ranges for team leagues), into a 48-day cache that day requests reuse. Closing, a new month
   or `refill()` after a league change restarts or stops it.
+- 2026-11-30 (0.62.6): Card banners run edge to edge (`GuideTheme.banner`, top corners like
+  the card's) and take the teams' colors from their logos (`TeamColors.main`: 16×16, strongest
+  hue, darkened by `TeamColors.banner`), cached per logo address; otherwise the league color.

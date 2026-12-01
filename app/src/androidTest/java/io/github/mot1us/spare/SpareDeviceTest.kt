@@ -4632,6 +4632,19 @@ class SpareDeviceTest {
         }
     }
 
+    /** A card's banner takes each team's color from its logo; a black, white or grey logo has none. */
+    @Test fun teamColorsComeFromTheLogosStrongestHue() {
+        val purple = android.graphics.Color.rgb(85, 37, 130); val gold = android.graphics.Color.rgb(253, 185, 39)
+        val logo = IntArray(256) { i -> when { i < 40 -> android.graphics.Color.TRANSPARENT; i < 70 -> android.graphics.Color.WHITE; i < 200 -> purple; else -> gold } }
+        val main = TeamColors.dominant(logo)!!
+        assertTrue("Mostly purple reads as purple: ${Integer.toHexString(main)}", kotlin.math.abs(android.graphics.Color.red(main) - 85) < 12 && kotlin.math.abs(android.graphics.Color.blue(main) - 130) < 12)
+        assertNull("A black-and-white logo has no team color", TeamColors.dominant(IntArray(256) { if (it % 2 == 0) android.graphics.Color.BLACK else android.graphics.Color.WHITE }))
+        val bitmap = android.graphics.Bitmap.createBitmap(logo, 16, 16, android.graphics.Bitmap.Config.ARGB_8888)
+        assertEquals(main, TeamColors.main(bitmap))
+        val banner = TeamColors.banner(gold)
+        assertTrue("A banner color is darker than the team color", android.graphics.Color.red(banner) < 253 && android.graphics.Color.green(banner) < 185)
+    }
+
     @Test fun sportsLeagueRailPreservesEachLeagueAndCalendar() {
         FixtureServer().use { server ->
             val source = Source(name = "League setup fixture", kind = "m3u", url = "${server.base}/playlist.m3u", allowHttp = true)

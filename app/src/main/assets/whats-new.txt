@@ -3,6 +3,9 @@
 # "New: …" for something added, "Fixed: …" for a bug fix. Plain words, no technical detail.
 # scripts/version.py fails if the current version has no entry here.
 
+## 0.62.6
+New: Sports cards have a full-width banner in the two teams' colors behind their logos.
+
 ## 0.62.5
 New: During a game, hold Up or Down to open the games bar at the top or bottom of the screen.
 New: Settings › Sports › Sports overlay can keep the games bar open until you press Back.

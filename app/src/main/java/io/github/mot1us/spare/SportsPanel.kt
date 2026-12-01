@@ -444,7 +444,9 @@ class SportsPanel(context: Context, private val button: (String, () -> Unit) -> 
                 tag = "sports-card-footer"; gravity = Gravity.CENTER_VERTICAL
                 addView(badge, LayoutParams(dp(54), -1)); addView(scoreboard, LayoutParams(-2, -1)); addView(detail, LayoutParams(0, -1, 1f).apply { marginStart = dp(3) })
             }
-            box.addView(poster, LayoutParams(-1, dp(54)).apply { bottomMargin = dp(2) })
+            // The banner runs to the card's edges (inside its 1 dp border), not inside the card's padding.
+            box.clipToPadding = false
+            box.addView(poster, LayoutParams(-1, dp(57)).apply { marginStart = -dp(7); marginEnd = -dp(7); topMargin = -dp(3); bottomMargin = dp(2) })
             box.addView(title, LayoutParams(-1, dp(34)))
             box.addView(date, LayoutParams(-1, dp(11)))
             box.addView(stream, LayoutParams(-1, dp(14)))
@@ -618,7 +620,7 @@ class SportsPanel(context: Context, private val button: (String, () -> Unit) -> 
     }
     private fun bindRedZone(holder: GameCard) {
         holder.palette = 0; holder.posterPalette = 0
-        holder.poster.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(0xFF472936.toInt(), 0xFF241C2B.toInt()))
+        holder.poster.background = GuideTheme.banner(intArrayOf(0xFF472936.toInt(), 0xFF241C2B.toInt()), resources.displayMetrics.density)
         holder.stream.show(redZoneSummary, false); holder.stream.tag = "sports-redzone-coverage"; holder.title.tag = null; holder.badge.tag = null; holder.badge.background = null; holder.badge.setPadding(0, 0, 0, 0)
         holder.poster.tag = "sports-card-banner:$REDZONE"; holder.detail.tag = null; holder.scoreMessage.tag = null; holder.date.tag = null
         holder.special.text = "REDZONE"; holder.special.isVisible = true; holder.box.contentDescription = "NFL RedZone. OK watches the best feed. Hold OK for stream options"; holder.box.tag = REDZONE; holder.badge.text = "NFL"; holder.detail.text = ""
@@ -639,7 +641,7 @@ class SportsPanel(context: Context, private val button: (String, () -> Unit) -> 
     }
     private fun bindCoverage(holder: GameCard, item: SportsCoverage) {
         holder.palette = 0; holder.posterPalette = 0
-        holder.poster.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(0xFF1D3A2E.toInt(), 0xFF1A2430.toInt()))
+        holder.poster.background = GuideTheme.banner(intArrayOf(0xFF1D3A2E.toInt(), 0xFF1A2430.toInt()), resources.displayMetrics.density)
         val count = counted(item.channels.size, "channel")
         holder.stream.show("$count · in your guide", false); holder.stream.tag = "sports-coverage-channels:${item.key}"; holder.title.tag = null; holder.badge.tag = null; holder.badge.background = null; holder.badge.setPadding(0, 0, 0, 0)
         holder.poster.tag = "sports-card-banner:${item.key}"; holder.detail.tag = null; holder.scoreMessage.tag = null; holder.date.tag = null
@@ -1129,16 +1131,24 @@ class SportsPanel(context: Context, private val button: (String, () -> Unit) -> 
             view.animate().alpha(opacity).setDuration(duration).start()
         }
     }
-    private fun bindCrest(loader: LogoLoader, view: ImageView, url: String, opacity: Float = 1f) {
+    private fun bindCrest(loader: LogoLoader, view: ImageView, url: String, opacity: Float = 1f, loaded: (android.graphics.Bitmap) -> Unit = {}) {
         val before = (view.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
         loader.bind(view, url) { bitmap -> if (bitmap != null) {
+            loaded(bitmap)
             (view.drawable as? android.graphics.drawable.BitmapDrawable)?.isFilterBitmap = true
             if (bitmap !== before) fadeArtwork(view, opacity) else { view.animate().cancel(); view.alpha = opacity }
         } }
     }
     private fun drawCard(holder: GameCard, game: SportsGame) {
         if (holder.box.tag != game.key) return
-        holder.logos.forEachIndexed { index, view -> val team = game.teams.getOrNull(index); bindCrest(cardLogos, view, team?.let { game.logos[it.id].orEmpty().ifBlank { it.logo } }.orEmpty()) }
+        holder.logos.forEachIndexed { index, view ->
+            val url = crestUrl(game, index)
+            bindCrest(cardLogos, view, url) { bitmap ->
+                // A logo's color is read once; the card's banner then takes it.
+                if (url.isNotEmpty() && url !in crestColors) { crestColors[url] = TeamColors.main(bitmap); if (crestColors.size > 512) crestColors.remove(crestColors.keys.first()) }
+                if (holder.box.tag == game.key) paintPoster(holder, game)
+            }
+        }
     }
     private fun currentCardGame(holder: GameCard): SportsGame? =
         gamePositions[holder.box.tag as? String]?.let(games::getOrNull)?.also { holder.game = it }
@@ -1202,8 +1212,21 @@ class SportsPanel(context: Context, private val button: (String, () -> Unit) -> 
         styleBadge(holder.badge, game, active, display); describeCard(holder, game, display)
         val palette = when (display.state) { "in" -> 0xD02A403C.toInt(); "pre" -> 0xD02A3548.toInt(); "post" -> 0xD02E3440.toInt(); else -> 0xC0303943.toInt() }
         if (holder.palette != palette) { holder.palette = palette; holder.box.background = GuideTheme.background(resources.displayMetrics.density, palette) }
-        val poster = when (game.leagueId) { "NFL", "NCAAF" -> 0xFF244C68.toInt(); "NBA", "NCAAM", "NCAAW" -> 0xFF4B3F70.toInt(); "MLB", "NCAABSB" -> 0xFF28574E.toInt(); "NHL" -> 0xFF365A70.toInt(); else -> 0xFF365D54.toInt() }
-        if (holder.posterPalette != poster) { holder.posterPalette = poster; holder.poster.background = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(poster, 0xFF172332.toInt())) }
+        paintPoster(holder, game)
+    }
+    /** Each logo's main color, taken once from the logo itself (by its address); null for a logo with no clear color. */
+    private val crestColors = HashMap<String, Int?>()
+    private fun crestUrl(game: SportsGame, index: Int) = game.teams.getOrNull(index)?.let { game.logos[it.id].orEmpty().ifBlank { it.logo } }.orEmpty()
+    /**
+     * The banner behind the logos: the two teams' colors, left team to right team, darkened so the logos stand out. A team
+     * whose color is not known yet (its logo still loading), or a race or tournament, uses the league's color.
+     */
+    private fun paintPoster(holder: GameCard, game: SportsGame) {
+        val league = when (game.leagueId) { "NFL", "NCAAF" -> 0xFF244C68.toInt(); "NBA", "NCAAM", "NCAAW" -> 0xFF4B3F70.toInt(); "MLB", "NCAABSB" -> 0xFF28574E.toInt(); "NHL" -> 0xFF365A70.toInt(); else -> 0xFF365D54.toInt() }
+        val teams = if (game.teams.size == 2) List(2) { crestColors[crestUrl(game, it)] } else emptyList()
+        val colors = if (teams.any { it != null }) intArrayOf(TeamColors.banner(teams[0] ?: league), TeamColors.banner(teams[1] ?: league)) else intArrayOf(league, 0xFF172332.toInt())
+        val key = colors.contentHashCode() or 1
+        if (holder.posterPalette != key) { holder.posterPalette = key; holder.poster.background = GuideTheme.banner(colors, resources.displayMetrics.density) }
     }
     private fun redrawVisiblePosters() {
         for (index in 0 until rows.childCount) {

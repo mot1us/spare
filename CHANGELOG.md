@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.62.6 — 2026-11-30
+
+- Sports cards: the banner behind the logos runs to the card's edges, its top corners rounded like the card's (it sat inside the card's padding with square corners). It is colored from the two teams' logos, left team to right team, darkened so the logos stand out; each logo's main color is read once from the logo itself (no color table), and a black, white or grey logo, a race or a tournament keeps the league's color.
+
 ## 0.62.5 — 2026-11-30
 
 - While a game from Sports plays, holding either arrow opens the games bar at that edge (Hold Up: top, Hold Down: bottom) and remembers it; before, only the arrow toward the bar's saved edge did, so with the bar at the top Hold Down only said "No other live games". A quick Up/Down still changes game. Live TV is unchanged.

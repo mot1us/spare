@@ -135,6 +135,14 @@ object GuideTheme {
     })
     val focusText get() = if (Color.luminance(current.accent) > .42f) Color.BLACK else Color.WHITE
     fun ink() = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()), intArrayOf(focusText, Color.WHITE))
+    /**
+     * A card's banner: across the card's top edge, its top corners rounded like the card's (less the card's border) so
+     * the banner meets the card's outline instead of sitting inside it with square corners (owner, 2026-11-30).
+     */
+    fun banner(colors: IntArray, density: Float) = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, colors).apply {
+        val corner = ((cornerRadiusDp - 1f).coerceAtLeast(0f)) * density
+        cornerRadii = floatArrayOf(corner, corner, corner, corner, 0f, 0f, 0f, 0f)
+    }
     /** A chosen control's mark: a short line along the bottom edge, in place of a tick (owner, 2026-11-30). */
     /** [short]: a wide row (a settings option) gets a short line under its left edge instead of one across the whole row. */
     fun marked(base: android.graphics.drawable.Drawable, density: Float, color: Int, short: Boolean = false) = android.graphics.drawable.LayerDrawable(arrayOf(base,
