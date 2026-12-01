@@ -7073,6 +7073,8 @@ class SpareDeviceTest {
                 holdKey(KeyEvent.KEYCODE_DPAD_DOWN)
                 waitFor(scenario) { it.window.decorView.findViewWithTag<SportsScoreStrip>("sports-score-strip")?.interactive == true }
                 scenario.onActivity { assertEquals("Entering the bar keeps the channel playing", "/channel2.mp4", path(it)) }
+                Thread.sleep(500)
+                scenario.onActivity { assertTrue("Entering the bar puts the cursor on a game, not on Close: ${it.currentFocus?.tag}", it.window.decorView.findViewWithTag<View>("score-game:NFL:one").hasFocus()) }
                 device.pressBack()
                 waitFor(scenario) { it.window.decorView.findViewWithTag<SportsScoreStrip>("sports-score-strip")?.interactive == false }
                 // OK: the channel's details, with the bar still pinned.
