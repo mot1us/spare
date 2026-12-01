@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.62.1 — unreleased
+
+- With the games bar pinned at the bottom, a channel change still shows the channel banner, just above the bar (it was hidden, found testing 0.62.0 on an onn). A bar that has just opened still clears it.
+
 ## 0.62.0 — 2026-11-30
 
 - Playlists keep themselves up to date: each channel list now updates once a day by default (it was manual unless changed, so a playlist could keep a Halloween category into December), and the TV guide every 6 hours. A playlist still on the old "Manual" setting moves to the daily default; a chosen interval stays. An overdue update also runs when Spare opens.

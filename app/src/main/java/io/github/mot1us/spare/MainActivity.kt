@@ -1528,7 +1528,8 @@ class MainActivity : Activity() {
         if (layout.gravity != gravity) { layout.gravity = gravity; scoreStrip.layoutParams = layout }
         scoreStrip.present()
         if (!wasVisible) root.bringChildToFront(scoreStrip)
-        if (gravity == Gravity.BOTTOM) nowPlaying.hide(immediate = true)
+        // Only a bar that just opened clears the banner; a pinned bar keeps it, placed above (see [showNowPlaying]).
+        if (gravity == Gravity.BOTTOM && !wasVisible) nowPlaying.hide(immediate = true)
         updateScoreStrip(); checkLiveSports()
     }
     private fun updateScoreStrip() {
@@ -2517,8 +2518,13 @@ class MainActivity : Activity() {
     }
     private fun showNowPlaying() {
         if (onboarding?.opened == true) return
-        if (::scoreStrip.isInitialized && scoreStrip.isVisible && store.scoreOverlayPosition == "Bottom") return
         if (onDemand != null) return
+        // A games bar pinned at the bottom keeps the banner: it sits just above the bar, as a cable box's banner would.
+        val aboveBar = ::scoreStrip.isInitialized && scoreStrip.isVisible && store.scoreOverlayPosition == "Bottom"
+        (nowPlaying.layoutParams as FrameLayout.LayoutParams).let { layout ->
+            val margin = dp(24) + if (aboveBar) scoreStrip.height.coerceAtLeast(dp(110)) else 0
+            if (layout.bottomMargin != margin) { layout.bottomMargin = margin; nowPlaying.layoutParams = layout }
+        }
         val channel = current ?: return
         handler.removeCallbacks(hideNowPlaying)
         val now = System.currentTimeMillis(); val show = guide.at(channel, now)

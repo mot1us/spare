@@ -7037,6 +7037,37 @@ class SpareDeviceTest {
         }
     }
 
+    /** A games bar pinned at the bottom keeps the channel banner on a channel change: it sits just above the bar. */
+    @Test fun aPinnedGamesBarKeepsTheChannelBannerAboveIt() {
+        FixtureServer().use { server ->
+            val source = Source(name = "Banner fixture", kind = "m3u", url = "${server.base}/playlist.m3u", allowHttp = true)
+            val now = System.currentTimeMillis()
+            val channels = (1..3).map { Channel("banner$it", "Banner feed $it", "News", "${server.base}/channel$it.mp4") }
+            val snapshot = LiveSportsSnapshot(listOf(LiveEvent("one", setOf("nfl:SEA", "nfl:SF"), now - 1000, scores = mapOf("nfl:SEA" to "7", "nfl:SF" to "3"), league = "NFL")), now, setOf("NFL"))
+            store.saveSources(listOf(source)); store.active = source.id; store.cache(source, Guide(channels, emptyMap())); store.markPlaylistRefreshed(source)
+            store.setLast(source, channels[0]); store.scoreOverlayPinned = true
+            fun path(activity: MainActivity) = find<PlayerView>(activity.window.decorView)?.player?.takeIf { it.isPlaying }?.currentMediaItem?.localConfiguration?.uri?.path
+            try { ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.let { p -> p.repeatMode = Player.REPEAT_MODE_ONE; p.isPlaying } == true }
+                scenario.onActivity { activity ->
+                    activity.liveSportsLoader = { snapshot.copy(checked = System.currentTimeMillis()) }
+                    MainActivity::class.java.getDeclaredField("liveSports").apply { isAccessible = true }.set(activity, snapshot)
+                    MainActivity::class.java.getDeclaredMethod("showGuide", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(activity, false)
+                }
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("sports-score-strip")?.isShown == true }
+                device.pressKeyCode(KeyEvent.KEYCODE_CHANNEL_UP)
+                waitFor(scenario) { activity -> path(activity) == "/channel2.mp4" && activity.window.decorView.findViewWithTag<View>("channel-banner")?.isShown == true }
+                scenario.onActivity { activity ->
+                    val banner = IntArray(2).also { activity.window.decorView.findViewWithTag<View>("channel-banner").getLocationOnScreen(it) }[1] + activity.window.decorView.findViewWithTag<View>("channel-banner").height
+                    val bar = IntArray(2).also { activity.window.decorView.findViewWithTag<View>("sports-score-strip").getLocationOnScreen(it) }[1]
+                    assertTrue("The banner ($banner) ends above the games bar ($bar)", banner <= bar)
+                    assertTrue(activity.window.decorView.findViewWithTag<View>("sports-score-strip").isShown)
+                }
+                device.takeScreenshot(File(context.getExternalFilesDir(null), "banner-above-bar.png"))
+            } } finally { store.scoreOverlayPinned = false; store.saveSources(emptyList()); store.removeCache(source) }
+        }
+    }
+
     @Test fun pinnedScoreStripSharesLiveScoresPreservesFocusAndCancelsPendingTunes() {
         store.delete("game-reminders.enc")
         FixtureServer().use { server ->
