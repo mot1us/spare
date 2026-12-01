@@ -581,6 +581,9 @@ class MainActivity : Activity() {
     private lateinit var retryPanel: LinearLayout
     // Where the remote was when a playback error took it to Retry; it goes back there when Retry closes the error.
     private var retryReturnFocus: View? = null
+    // The stream failed while the guide or Sports was in front. The page keeps the remote and the error waits for full screen,
+    // as a cable box's guide never covers itself with the channel's error.
+    private var failedBehindPage = false
     private var sources = emptyList<Source>()
     private var source: Source? = null
     private lateinit var playlists: PlaylistCatalog
@@ -795,7 +798,7 @@ class MainActivity : Activity() {
             if (!ownsPlayback()) { playbackProgress.reset(); debugVideoOutput?.pause(); return }
             val state = player.playbackState
             val active = firstFrame && player.playWhenReady && player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE &&
-                player.playerError == null && !retryPanel.isVisible && (state == Player.STATE_READY || state == Player.STATE_BUFFERING)
+                player.playerError == null && !retryPanel.isVisible && !failedBehindPage && (state == Player.STATE_READY || state == Player.STATE_BUFFERING)
             val monotonic = android.os.SystemClock.elapsedRealtime()
             if (onDemand == null && !multiview.active) current?.let { streamHealth.observe(it.id, monotonic, active && state == Player.STATE_READY) }
             if (monotonic - journalSampleAt >= 5000) { journalSampleAt = monotonic; journal(PlaybackJournal.Event.SAMPLE) }
@@ -1308,12 +1311,12 @@ class MainActivity : Activity() {
         loadingText = text("Loading playlist…", 11f); loadingPanel.addView(loadingText)
         loadingBar = TuningBar(this).apply { max = 100; isIndeterminate = true }; loadingPanel.addView(loadingBar, LinearLayout.LayoutParams(-1, dp(10)))
         root.addView(loadingPanel, FrameLayout.LayoutParams(dp(300), -2, Gravity.BOTTOM or Gravity.END).apply { marginEnd = dp(20); bottomMargin = dp(16) })
-        retryPanel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(20), dp(24), dp(20)); setBackgroundColor(0xF20B1018.toInt()); visibility = View.GONE }
+        retryPanel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(20), dp(24), dp(20)); setBackgroundColor(0xF20B1018.toInt()); visibility = View.GONE; tag = "playback-retry" }
         playbackError = text("", 14f); retryPanel.addView(playbackError, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16) })
         val retryActions = LinearLayout(this)
         retryActions.addView(button("Retry") { if (onDemand != null) playAttempt() else current?.let { tune(it) } })
         retryActions.addView(button("Other game streams") { showSportsAlternatives("Choose another stream for this game") }.apply { tag = "sports-other-streams"; visibility = View.GONE })
-        retryActions.addView(button("Guide") { retryPanel.visibility = View.GONE; returnToLive() }); retryPanel.addView(retryActions)
+        retryActions.addView(button("Guide") { retryPanel.visibility = View.GONE; returnToLive() }.apply { tag = "playback-retry-guide" }); retryPanel.addView(retryActions)
         root.addView(retryPanel, FrameLayout.LayoutParams(dp(560), -2, Gravity.CENTER))
         details = PlaybackDetails(this, ::button, { closeDetails(); showGuide(true) }, ::recallPrevious, {
             current?.let { channel -> toggleFavorite(channel); refreshDetails() }
@@ -1922,7 +1925,7 @@ class MainActivity : Activity() {
         pendingEpg.clear(); handler.removeCallbacks(applyEpgUpdates); epgApplyScheduled = false
         importTask?.cancel(true)
         firstFrame = false; expectedMediaId = ""; playbackUrl = ""
-        cancelPlaybackCallbacks(); playbackToken++; player.stop(); frameRates.clear(); current = null; playbackLoading.visibility = View.GONE; retryPanel.visibility = View.GONE
+        cancelPlaybackCallbacks(); playbackToken++; player.stop(); frameRates.clear(); current = null; playbackLoading.visibility = View.GONE; retryPanel.visibility = View.GONE; failedBehindPage = false
         playlistSearch.pause(cancel = true)
         source = selected; focused = null; store.active = selected.id; favorites = emptySet()
         filters = store.filters(selected); sportsFilters = store.sportsFilters(selected).copy(minHeight = 0); videoInfo = mutableMapOf(); unavailable = UnavailableChannels(); unavailable.prune(System.currentTimeMillis()); workingUrls.clear(); lastWorkingChannel = null
@@ -2035,7 +2038,7 @@ class MainActivity : Activity() {
     }
     private fun playAttempt(phase: PlaybackPhase = PlaybackPhase.OPENING) {
         if (playbackUrl.isBlank() || pausedPlayback != null) return
-        cancelPlaybackCallbacks()
+        cancelPlaybackCallbacks(); failedBehindPage = false
         performanceOverlay?.attempt()
         playbackToken++; playbackDroppedFrames = 0; expectedMediaId = "${onDemand?.id ?: current?.id}:$playbackToken"
         // Movies are measured too: a 4K title that arrives more slowly than it plays stalls every few seconds.
@@ -2080,15 +2083,32 @@ class MainActivity : Activity() {
         pendingSportsTune = null; if (::sportsPanel.isInitialized) sportsPanel.finishTuning()
         cancelPlaybackCallbacks()
         val repeated = retryPanel.isVisible
-        saveDemandProgress(); player.stop(); playbackLoading.visibility = View.GONE; playbackError.text = detail; retryPanel.visibility = View.VISIBLE
+        saveDemandProgress(); player.stop(); playbackLoading.visibility = View.GONE; playbackError.text = detail
         retryPanel.findViewWithTag<View>("sports-other-streams")?.isVisible = playbackGame() != null || plan != null
+        if (guideVisible && !library.opened && !repeated) {
+            // Behind the guide or Sports: the page keeps the remote and the preview says the channel is unavailable. Full
+            // screen shows the error with Retry (see [presentFailureBehindPage]); a stream that starts in the meantime clears it.
+            failedBehindPage = true; retryPanel.visibility = View.GONE; previewCaption.text = unavailableCaption()
+            return
+        }
+        retryPanel.visibility = View.VISIBLE
         if (!library.opened) {
             if (!repeated) retryReturnFocus = currentFocus?.takeUnless { it.within(retryPanel) }
             (retryPanel.getChildAt(1) as ViewGroup).getChildAt(0).requestFocus()
         }
     }
+    private fun unavailableCaption() = "Unavailable · ${current?.name ?: onDemand?.title.orEmpty()}"
+    /** Full screen after a stream failed behind a page: the error it held back, with the remote on Retry. */
+    private fun presentFailureBehindPage() {
+        if (!failedBehindPage) return
+        failedBehindPage = false
+        if (current == null && onDemand == null) return
+        retryReturnFocus = null; retryPanel.visibility = View.VISIBLE; root.bringChildToFront(retryPanel)
+        (retryPanel.getChildAt(1) as ViewGroup).getChildAt(0).requestFocus()
+    }
     /** Closes the error panel. If the remote was on it, the remote goes back to where it was before the error, never to the menu handle. */
     private fun hideRetryPanel() {
+        failedBehindPage = false
         val held = retryPanel.isVisible && retryPanel.hasFocus()
         retryPanel.visibility = View.GONE
         val back = retryReturnFocus; retryReturnFocus = null
@@ -2160,7 +2180,7 @@ class MainActivity : Activity() {
             cancelPlaybackCallbacks(); player.stop(); showSportsAlternatives("Those game streams are unavailable. Choose another result."); return
         }
         trace?.finish("stream unavailable")
-        cancelPlaybackCallbacks(); expectedMediaId = ""; firstFrame = false; player.stop(); playbackLoading.visibility = View.GONE; retryPanel.visibility = View.GONE
+        cancelPlaybackCallbacks(); expectedMediaId = ""; firstFrame = false; player.stop(); playbackLoading.visibility = View.GONE; retryPanel.visibility = View.GONE; failedBehindPage = false
         current = null; applyFilter(); showGuide(true)
         status.text = "${failed.name} is unavailable · hidden for 15 minutes. Retry in Settings."
         toast("Channel unavailable · hidden temporarily")
@@ -2471,6 +2491,9 @@ class MainActivity : Activity() {
         if (show != guideVisible) Diagnostics.action(if (show) "Guide shown" else "Guide hidden")
         if (returningToGuide) navigationRail.prepareForContent()
         closeDetails()
+        // An error already on screen moves out of the page's way, however the page was opened (Back, Guide, the games bar):
+        // full screen brings it back.
+        if (show && retryPanel.isVisible && !library.opened) { retryPanel.visibility = View.GONE; failedBehindPage = true; retryReturnFocus = null }
         if (!show && ::searchPanel.isInitialized && searchPanel.isVisible) { searchPanel.dismiss(); playlistSearch.pause() }
         if (!show) {
             handler.removeCallbacks(settledGuideHeader)
@@ -2490,7 +2513,7 @@ class MainActivity : Activity() {
         handler.removeCallbacks(hideNowPlaying); nowPlaying.hide(immediate = true)
         layoutGuideSurface()
         if (show) { if (returningToGuide) focusChannel(); showNavigation(if (guideSearch.isVisible) "search" else if (sportsVisible) "sports-mode" else "guide-mode"); if (!returningToGuide) focusChannel(); if (sportsVisible) scheduleSports() }
-        else { navigationRail.visibility = View.GONE; navigationRail.prepareForContent(); updateDockHint(); ++focusEpoch; showNowPlaying() }
+        else { navigationRail.visibility = View.GONE; navigationRail.prepareForContent(); updateDockHint(); ++focusEpoch; showNowPlaying(); presentFailureBehindPage() }
         scheduleEpg(); syncReplayDiscovery(); syncScoreStrip()
         if (show && sportsQualityChanged) {
             sportsQualityChanged = false
@@ -2513,7 +2536,7 @@ class MainActivity : Activity() {
         listOf(previewCaption, nowPlaying, loadingPanel, playbackLoading, retryPanel, favoriteFeedback).forEach(root::bringChildToFront)
         onboarding?.takeIf { it.opened }?.let(root::bringChildToFront)
         previewCaption.visibility = if (preview) View.VISIBLE else View.GONE
-        previewCaption.text = if (current == null) "Select a channel" else "Full screen · ${current?.name}"
+        previewCaption.text = if (current == null) "Select a channel" else if (failedBehindPage) unavailableCaption() else "Full screen · ${current?.name}"
         positionPlaybackLoading()
     }
     private fun showNowPlaying() {
@@ -3729,7 +3752,7 @@ class MainActivity : Activity() {
     }
     private fun recoverBufferedSports(now: Long, buffering: Boolean): Boolean {
         val context = watchingSports?.takeIf { it.game.live(System.currentTimeMillis()) && System.currentTimeMillis() < it.game.end && it.channels.any { candidate -> candidate.id == current?.id } }
-        val active = store.sportsAutoFailover && started && onDemand == null && !multiview.active && hasPlayedChannel && player.playerError == null && !retryPanel.isVisible && player.playWhenReady && player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE
+        val active = store.sportsAutoFailover && !failedBehindPage && started && onDemand == null && !multiview.active && hasPlayedChannel && player.playerError == null && !retryPanel.isVisible && player.playWhenReady && player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE
         if (!sportsRecovery.due(context?.game?.key, current?.id, now, buffering, active, store.sportsFailoverSeconds * 1000L)) return false
         val game = context?.game ?: return false; val failed = current ?: return false
         sportsPlaybackPlan?.takeIf { it.game.key == game.key }?.attemptedIds?.let(sportsRecovery::remember)
@@ -4759,7 +4782,7 @@ class MainActivity : Activity() {
         if (onDemand != null) { if (sportsReplayGame != null) returnToSportsReplay() else if (onDemand?.kind == "catchup") returnToLiveChannel() else stopDemandToLibrary(); return }
         if (details.isVisible) closeDetails()
         else if (guideVisible && guideSearch.isVisible) { finishSearch(true); searchButton.requestFocus() }
-        else if (retryPanel.isVisible) { retryPanel.visibility = View.GONE; showGuide(true) }
+        else if (retryPanel.isVisible) showGuide(true)
         else if (!guideVisible) {
             // A channel picked in Search returns to the results, unless the remote has since moved to another channel.
             searchReturn?.takeIf { it.channel != null && it.channel == current?.id && onDemand == null && !sportsVisible }?.let { returnToSearch(it); return }

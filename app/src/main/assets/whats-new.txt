@@ -3,6 +3,9 @@
 # "New: …" for something added, "Fixed: …" for a bug fix. Plain words, no technical detail.
 # scripts/version.py fails if the current version has no entry here.
 
+## 0.63.1
+Fixed: A channel that cannot play no longer leaves its error stuck over Sports or the guide. Full screen shows it, with Retry.
+
 ## 0.63.0
 New: 18 more leagues: rugby (Six Nations, Premiership, Top 14, URC, Champions Cup, Super Rugby and more) and the NRL.
 New: More soccer: FA Cup, Eredivisie, Primeira Liga, Süper Lig, Saudi Pro League, Brasileirão, Argentina, A-League.

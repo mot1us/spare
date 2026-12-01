@@ -2110,7 +2110,7 @@ class SpareDeviceTest {
         }
     }
 
-    @Test fun retryReturnsTheRemoteToTheGuideRowItWasOn() {
+    @Test fun aChannelThatFailsBehindTheGuideLeavesTheRemoteOnItsRow() {
         FixtureServer(longVideo = true, parallelClients = true).use { server ->
             val source = Source(name = "Retry fixture", kind = "m3u", url = "${server.base}/playlist.m3u", allowHttp = true)
             val working = Channel("retry:1", "Harbour Sports HD", "Sports", "${server.base}/channel1.mp4")
@@ -2120,21 +2120,26 @@ class SpareDeviceTest {
             store.cache(source, Guide(listOf(working, ended, other), emptyMap())); store.markPlaylistRefreshed(source)
             try { ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.isPlaying == true }
-                // The guide is open on the event slot while it plays behind, as when Spare opens on it; it has no stream, so Retry takes the remote.
+                // The guide is open on the event slot while it plays behind, as when Spare opens on it. It has no stream: the error
+                // waits for full screen and the remote stays on the row (the error over the page left the remote out of reach).
                 device.pressBack(); waitFor(scenario) { channelList(it)?.hasFocus() == true }
                 device.pressDPadDown()
                 waitFor(scenario) { activity -> channelList(activity)?.let { list -> activity.currentFocus?.let(list::findContainingItemView)?.let(list::getChildAdapterPosition) } == 1 }
                 scenario.onActivity { activity -> MainActivity::class.java.getDeclaredMethod("tune", Channel::class.java).apply { isAccessible = true }.invoke(activity, ended) }
+                waitFor(scenario) { MainActivity::class.java.getDeclaredField("failedBehindPage").apply { isAccessible = true }.getBoolean(it) }
+                scenario.onActivity { activity ->
+                    val retry = MainActivity::class.java.getDeclaredField("retryPanel").apply { isAccessible = true }.get(activity) as View
+                    assertFalse("The error does not cover the guide", retry.isShown)
+                    val focus = activity.currentFocus
+                    assertNotEquals("The remote is never left on the menu handle", "navigation-handle", focus?.tag)
+                    val list = channelList(activity)!!
+                    assertEquals("The remote stays on the row it was on", 1, focus?.let(list::findContainingItemView)?.let(list::getChildAdapterPosition))
+                }
+                // Full screen shows the error with the remote on Retry.
+                scenario.onActivity { activity -> MainActivity::class.java.getDeclaredMethod("showGuide", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(activity, false) }
                 waitFor(scenario) { activity ->
                     val retry = MainActivity::class.java.getDeclaredField("retryPanel").apply { isAccessible = true }.get(activity) as View
                     retry.isShown && retry.hasFocus()
-                }
-                instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
-                scenario.onActivity { activity ->
-                    val focus = activity.currentFocus
-                    assertNotEquals("Retry never leaves the remote on the menu handle", "navigation-handle", focus?.tag)
-                    val list = channelList(activity)!!
-                    assertEquals("Retry returns the remote to the row it was on", 1, focus?.let(list::findContainingItemView)?.let(list::getChildAdapterPosition))
                 }
             } } finally { store.hiddenDock = false; store.saveSources(emptyList()); store.removeCache(source) }
         }
@@ -5530,6 +5535,96 @@ class SpareDeviceTest {
         }
     }
 
+    @Test fun aStreamThatFailsBehindSportsNeverCoversThePage() {
+        FixtureServer().use { server ->
+            val source = Source(name = "Failure behind page fixture", kind = "xtream", url = server.base, username = "test", password = "test-secret", allowHttp = true)
+            val channel = Channel("xc:1", "ESPN HD", "Sports", "${server.base}/live/test/test-secret/1.mp4")
+            store.saveSources(listOf(source)); store.active = source.id
+            store.cache(source, Guide(listOf(channel), emptyMap())); store.markPlaylistRefreshed(source)
+            fun retryShown(activity: MainActivity) = activity.window.decorView.findViewWithTag<View>("playback-retry").isShown
+            fun focusIn(activity: MainActivity, tag: String) = activity.currentFocus?.let { f -> generateSequence(f) { it.parent as? View }.any { it.tag == tag } } == true
+            val fail = MainActivity::class.java.getDeclaredMethod("showPlaybackFailure", String::class.java).apply { isAccessible = true }
+            val showGuide = MainActivity::class.java.getDeclaredMethod("showGuide", Boolean::class.javaPrimitiveType).apply { isAccessible = true }
+            try {
+                ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                    waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.isPlaying == true }
+                    device.pressBack()
+                    scenario.onActivity { it.window.decorView.findViewWithTag<View>("sports-mode").performClick() }
+                    waitFor(scenario) { focusIn(it, "sports-panel") }
+                    // The channel behind Sports fails (on the onn: no VPN, so its server name was not found).
+                    scenario.onActivity { activity -> fail.invoke(activity, "The server name could not be found. (ERROR_CODE_IO_NETWORK_CONNECTION_FAILED)") }
+                    scenario.onActivity { activity ->
+                        assertFalse("The error does not cover Sports", retryShown(activity))
+                        assertTrue("Sports keeps the remote: ${activity.currentFocus?.tag}", focusIn(activity, "sports-panel"))
+                    }
+                    // Full screen shows it, with the remote on Retry.
+                    scenario.onActivity { activity -> showGuide.invoke(activity, false) }
+                    waitFor(scenario) { retryShown(it) && (it.currentFocus as? TextView)?.text?.toString() == "Retry" }
+                    // Opening a page with the error up moves it out of the way; back to full screen, it is there again.
+                    device.pressBack()
+                    waitFor(scenario) { !retryShown(it) && it.currentFocus?.isShown == true && !focusIn(it, "playback-retry") }
+                    scenario.onActivity { activity -> showGuide.invoke(activity, false) }
+                    waitFor(scenario) { retryShown(it) && (it.currentFocus as? TextView)?.text?.toString() == "Retry" }
+                    // Retry plays the channel again and the error goes.
+                    device.pressDPadCenter()
+                    waitFor(scenario) { !retryShown(it) && find<PlayerView>(it.window.decorView)?.player?.isPlaying == true }
+                    scenario.onActivity { activity -> showGuide.invoke(activity, true) }
+                    scenario.onActivity { activity -> showGuide.invoke(activity, false) }
+                    scenario.onActivity { activity -> assertFalse("A stream that plays again leaves no error to show", retryShown(activity)) }
+                }
+            } finally { store.saveSources(emptyList()); store.removeCache(source) }
+        }
+    }
+
+    @Test fun aReplayThatFailsLeavesItsErrorButtonsUsable() {
+        FixtureServer(archivedSports = true, archiveStatus = 503).use { server ->
+            val source = Source(name = "Failed replay fixture", kind = "xtream", url = server.base, username = "test", password = "test-secret", allowHttp = true)
+            val channel = Channel("xc:1", "ESPN HD", "NFL", "${server.base}/live/test/test-secret/1.mp4", catchupDays = 2, catchupMode = "xc", reportedQuality = VideoInfo(1920, 1080, 60f))
+            store.saveSources(listOf(source)); store.active = source.id; store.hideCompletedScores = false
+            store.cache(source, Guide(listOf(channel), emptyMap())); store.markPlaylistRefreshed(source)
+            try {
+                ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                    waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.isPlaying == true }
+                    device.pressBack()
+                    scenario.onActivity { activity ->
+                        val now = System.currentTimeMillis()
+                        val finals = LiveSportsSnapshot(listOf(LiveEvent("sports-archive", setOf("nfl:SEA", "nfl:SF"), now - 7200000, "post", networks = listOf("ESPN"), scores = mapOf("nfl:SEA" to "24", "nfl:SF" to "21"), status = "Final", league = "NFL")), now, setOf("NFL"))
+                        activity.liveSportsLoader = { finals }
+                        MainActivity::class.java.getDeclaredField("liveSports").apply { isAccessible = true }.set(activity, finals)
+                        activity.window.decorView.findViewWithTag<View>("sports-mode").performClick()
+                        MainActivity::class.java.getDeclaredField("sportsTeam").apply { isAccessible = true }.set(activity, "date:${java.time.Instant.ofEpochMilli(now - 7200000).atZone(java.time.ZoneId.systemDefault()).toLocalDate()}")
+                        MainActivity::class.java.getDeclaredMethod("ensureSportsLeague").apply { isAccessible = true }.invoke(activity)
+                        activity.window.decorView.findViewWithTag<SportsPanel>("sports-panel").home()
+                    }
+                    waitFor(scenario) { it.window.decorView.findViewWithTag<TextView>("sports-coverage:NFL:sports-archive")?.text?.contains("Play replay") == true && it.window.decorView.findViewWithTag<RecyclerView>("sports-games").hasFocus() }
+                    server.outage = 503
+                    device.pressDPadCenter()
+                    // The provider answers the replay with 503: the error shows, and the remote is on Retry.
+                    waitFor(scenario) { it.window.decorView.findViewWithTag<View>("playback-retry")?.isShown == true }
+                    waitFor(scenario) { (it.currentFocus as? TextView)?.text?.toString() == "Retry" }
+                    scenario.onActivity { activity ->
+                        val panel = activity.window.decorView.findViewWithTag<View>("playback-retry")
+                        val root = panel.parent as ViewGroup
+                        val above = (root.indexOfChild(panel) + 1 until root.childCount).map(root::getChildAt).filter { it.isShown }
+                        assertTrue("Nothing covers the error: ${above.map { it.tag ?: it.javaClass.simpleName }}", above.none { val r = android.graphics.Rect(); val p = android.graphics.Rect(); it.getGlobalVisibleRect(r) && panel.getGlobalVisibleRect(p) && android.graphics.Rect.intersects(r, p) && it.background != null })
+                    }
+                    device.pressDPadRight()
+                    waitFor(scenario) { (it.currentFocus as? TextView)?.text?.toString() in setOf("Guide", "Other game streams") }
+                    // OK on Guide leaves the error for the Sports games, and the remote works there.
+                    scenario.onActivity { activity -> activity.window.decorView.findViewWithTag<View>("playback-retry").findViewWithTag<View>("playback-retry-guide").requestFocus() }
+                    device.pressDPadCenter()
+                    waitFor(scenario) { it.window.decorView.findViewWithTag<View>("playback-retry")?.isShown != true && it.currentFocus?.isShown == true }
+                    // The live channel fails too, but the guide keeps the remote: the error does not come back over it.
+                    Thread.sleep(12000)
+                    scenario.onActivity { activity ->
+                        assertFalse("The error stays closed while the guide is open", activity.window.decorView.findViewWithTag<View>("playback-retry").isShown)
+                        assertFalse("The remote stays in the guide: ${activity.currentFocus}", activity.currentFocus?.let { f -> generateSequence(f) { it.parent as? View }.any { it.tag == "playback-retry" } } ?: true)
+                    }
+                }
+            } finally { store.saveSources(emptyList()); store.removeCache(source) }
+        }
+    }
+
     @Test fun sportsSchedulesShowLiveAndUpcomingWithoutScanningPlaylistAndLibraryIsReachable() {
         store.delete("game-reminders.enc")
         FixtureServer(channelCount = 12).use { server ->
@@ -8055,9 +8150,13 @@ class SpareDeviceTest {
         /** An Xtream event category: each slot's name in the lineup and the fresh name its category answers with. */
         private val eventSlots: List<Pair<String, String>>? = null,
         /** Movie 5501 drops its connection 16 seconds in, refuses the first reconnect with 403, then serves byte ranges. */
-        private val droppingMovie: Boolean = false) : AutoCloseable {
+        private val droppingMovie: Boolean = false,
+        /** Catch-up (timeshift) requests answer with this status, as a provider whose archive is down. */
+        private val archiveStatus: Int = 0) : AutoCloseable {
         /** Holds the event category's answer until the test releases it. */
         val releaseEventNames = java.util.concurrent.CountDownLatch(1)
+        /** Set during a test: every live and catch-up stream answers with this status, as a provider that has gone down. */
+        @Volatile var outage = 0
         /** Resume requests for movie 5501: the first is refused, the rest are served. */
         val refusedMovie = java.util.concurrent.atomic.AtomicInteger()
         val resumedMovie = java.util.concurrent.atomic.AtomicInteger()
@@ -8226,7 +8325,7 @@ class SpareDeviceTest {
                         if (path == "/channel1.ts" && transientLiveFailures.getAndUpdate { count -> (count - 1).coerceAtLeast(0) } > 0) {
                             output.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray()); output.flush(); return@use
                         }
-                        val status = if (path == "/segment.ts" && (requests[path] ?: 0) <= transientSegmentErrors) "$transientSegmentStatus Temporary" else if (missingStatus != 0 && path in setOf("/live/test/test-secret/2.ts", "/live/test/test-secret/2.m3u8")) "$missingStatus Missing" else if ((failCategories && target.contains("get_live_categories")) || (fallbackHls && path == "/live/test/test-secret/1.ts")) "404 Not Found" else "200 OK"
+                        val status = if (outage != 0 && (path.startsWith("/live/") || path.startsWith("/timeshift/"))) "$outage Unavailable" else if (archiveStatus != 0 && path.startsWith("/timeshift/")) "$archiveStatus Unavailable" else if (path == "/segment.ts" && (requests[path] ?: 0) <= transientSegmentErrors) "$transientSegmentStatus Temporary" else if (missingStatus != 0 && path in setOf("/live/test/test-secret/2.ts", "/live/test/test-secret/2.m3u8")) "$missingStatus Missing" else if ((failCategories && target.contains("get_live_categories")) || (fallbackHls && path == "/live/test/test-secret/1.ts")) "404 Not Found" else "200 OK"
                         val length = if (stalled && path == "/channel1.ts" || hugeCatalog > 0 && target.contains("get_vod_streams") && !target.contains("category_id")) "" else "Content-Length: ${body.size}\r\n"
                         output.write("HTTP/1.1 $status\r\nContent-Type: $mime\r\n${length}Connection: close\r\n\r\n".toByteArray())
                         if (stalled && path == "/channel1.ts") {

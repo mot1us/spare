@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.63.1 — 2026-12-01
+
+- A stream that fails while the guide or Sports is in front no longer puts its error box over the page. The error sat over the Sports cards while the remote stayed on the page, so Retry and Guide could not be reached (seen on an onn whose provider needs a VPN: "server name could not be found"). The page keeps the remote, the small preview reads "Unavailable · <channel>", and full screen shows the error with the remote on Retry. An error already on screen moves out of the way when the guide or Sports opens, and comes back in full screen; a stream that starts in the meantime clears it.
+
 ## 0.63.0 — 2026-11-30
 
 - 18 more leagues from issue #9's list, off until turned on in Settings › Sports › Leagues: rugby union (Six Nations, Premiership Rugby, Top 14, URC, Champions Cup, Super Rugby, Rugby Championship, Rugby World Cup), rugby league (NRL), soccer (FA Cup, Eredivisie, Primeira Liga, Süper Lig, Saudi Pro League, Brasileirão, Liga Profesional, A-League) and Australia's NBL. A rugby nation or club is one team across its competitions; the newer leagues' teams are keyed by ESPN's number (NRL codes repeat), NRL clubs get their full names, and no new team takes a name, nickname or city another team already uses ("Kings", "Broncos", "United"), so a listing for one sport cannot be read as a game in another. Rugby and NRL count halves, NBL quarters; rugby rounds use the undated board like soccer.

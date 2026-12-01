@@ -59,7 +59,10 @@ comes from provider playlist timing.
 Transient loads should preserve buffered media and the current player when
 possible. Sustained lack of progress can reconnect within the bounded policy;
 account failures and rate limits remain visible. Exhausted attempts expose a
-retry/alternative action rather than an endless reconnect loop. Optional
+retry/alternative action rather than an endless reconnect loop. That error
+never covers the guide or Sports: a stream failing behind a page leaves the
+page the remote, the small preview reads "Unavailable", and full screen shows
+the error with the remote on Retry. Optional
 [Sports recovery](sports.md) chooses another confirmed feed using the primary
 player and has its own bounded switch policy.
 
