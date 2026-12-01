@@ -42,6 +42,16 @@ class SportsCalendarPanel(context: Context, button: (String, () -> Unit) -> Butt
     private var hideScores = false
     var scorePresentation: (SportsGame) -> SportsGame = { it }
     private val counts = linkedMapOf<LocalDate, Int>()
+    /** A month went on screen: its days, for loading their games in the background (issue #16). */
+    var monthShown: (List<LocalDate>) -> Unit = {}
+    /** Loads the shown month again, after the leagues changed. */
+    fun refill() = monthShown(dates.filter { YearMonth.from(it) == month })
+    /** A day's game count, loaded in the background: shown under the day number. */
+    fun setCount(day: LocalDate, games: Int) {
+        if (!opened || counts[day] == games) return
+        counts.remove(day); counts[day] = games; while (counts.size > 93) counts.remove(counts.keys.first())
+        dates.indexOf(day).takeIf { it >= 0 }?.let { index -> days.getOrNull(index)?.text = dayText(day) }
+    }
     private var dates = emptyList<LocalDate>()
     private val days = mutableListOf<Button>()
     private val grid = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; tag = "sports-calendar-grid" }
@@ -194,6 +204,7 @@ class SportsCalendarPanel(context: Context, button: (String, () -> Unit) -> Butt
             }
             grid.addView(row, LinearLayout.LayoutParams(-1, 0, 1f))
         }
+        monthShown(dates.filter { YearMonth.from(it) == month })
         listOf(previous, next, today).forEach { control -> control.setOnKeyListener { _, key, event ->
             when (key) {
                 KeyEvent.KEYCODE_DPAD_DOWN -> { if (event.action == KeyEvent.ACTION_DOWN) focusDate(if (YearMonth.from(selected) == month) selected else month.atDay(1)); true }
@@ -228,7 +239,7 @@ class SportsCalendarPanel(context: Context, button: (String, () -> Unit) -> Butt
             })
             games = next; diff.dispatchUpdatesTo(gameAdapter)
         }
-        if (!loading && !failed) { counts[day] = next.size; while (counts.size > 42) counts.remove(counts.keys.first()); days.forEachIndexed { index, button -> button.text = dayText(dates[index]) } }
+        if (!loading && !failed) setCount(day, next.size)
         agendaProgress.visibility = if (loading) VISIBLE else INVISIBLE
         val noun = if (next.size == 1) "game" else "games"
         agendaStatus.text = when { loading && next.isEmpty() -> "Loading games…"; loading -> "${next.size} saved $noun · Updating…"; failed && next.isEmpty() -> "Games unavailable · Refresh to retry"; failed -> "${next.size} saved $noun · Some leagues unavailable"; next.isEmpty() -> "No ${league.ifEmpty { "games" }} games on this date".replace("games games", "games"); else -> "${next.size} $noun" + league.takeIf { it.isNotEmpty() }?.let { " · $it" }.orEmpty() }

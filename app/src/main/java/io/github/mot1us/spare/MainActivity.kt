@@ -3061,7 +3061,7 @@ class MainActivity : Activity() {
     private fun refreshCalendarLeagues() {
         sportsCalendar?.takeIf { it.opened }?.let { calendar ->
             val leagues = calendarLeagues()
-            calendar.setLeague(SportsLeagues.names(leagues)); sportsPanel.showCalendar(calendar, leagues); previewCalendarDate(calendar.activeDate, false)
+            calendar.setLeague(SportsLeagues.names(leagues)); sportsPanel.showCalendar(calendar, leagues); previewCalendarDate(calendar.activeDate, false); calendar.refill()
         }
     }
     private fun openOnboarding() {
@@ -3085,7 +3085,7 @@ class MainActivity : Activity() {
             sportsTeam = "date:$day"; store.sportsTeam = sportsTeam.orEmpty(); ensureSportsLeague(); sportsPanel.home()
             closeSportsCalendar(); sportsPanel.loading("Loading games for $day…"); checkLiveSports(force = true); scheduleSports()
         }, ::previewCalendarDate, ::selectCalendarGame, ::closeSportsCalendar).also {
-            sportsCalendar = it; it.scorePresentation = ::presentScore; it.up = sportsPanel::focusDateButton
+            sportsCalendar = it; it.scorePresentation = ::presentScore; it.up = sportsPanel::focusDateButton; it.monthShown = ::fillCalendarMonth
             sportsPanel.calendarFocus = it::focusDay
         }
         if (calendarSchedule == null) calendarSchedule = SportsCalendarLoader(store, { day, leagues -> calendarSportsLoader(day, leagues) }) { day, snapshot, loading, failed ->
@@ -3115,6 +3115,13 @@ class MainActivity : Activity() {
         return SportsSchedule.games(snapshot, Guide.EMPTY, "date:$day", emptySet(), System.currentTimeMillis(), matchChannels = false)
         .filter { it.leagueId in store.sportsLeagues && it.leagueId in shownLeagues && (!store.sportsFollowedOnly || it.teams.any { team -> team.id in store.followedTeams }) }
     }
+    /** Loads every day of the month on screen in the background, so each shows its game count (issue #16). */
+    private fun fillCalendarMonth(days: List<java.time.LocalDate>) {
+        val calendar = sportsCalendar ?: return
+        calendarSchedule?.prefetch(days, calendar.activeDate, calendarLeagues()) { day, snapshot ->
+            if (started && sportsCalendar?.opened == true) sportsCalendar?.setCount(day, calendarGames(snapshot, day).size)
+        }
+    }
     private fun previewCalendarDate(day: java.time.LocalDate, force: Boolean) { calendarSchedule?.request(day, calendarLeagues(), liveSports, force) }
     private fun selectCalendarGame(day: java.time.LocalDate, game: SportsGame) {
         sportsTeam = "date:$day"; store.sportsTeam = sportsTeam.orEmpty(); ensureSportsLeague()
@@ -3130,7 +3137,7 @@ class MainActivity : Activity() {
         if (!guideVisible) showGuide(true)
         sportsPanel.focusCalendar()
     }
-    private fun dropSportsCalendar() { calendarSchedule?.cancel(); sportsCalendar?.visibility = View.GONE; sportsPanel.hideCalendar() }
+    private fun dropSportsCalendar() { calendarSchedule?.cancel(); calendarSchedule?.stopPrefetch(); sportsCalendar?.visibility = View.GONE; sportsPanel.hideCalendar() }
     private fun sportsTeams() {
         suspendSportsOverlay()
         sportsManagerReturnGuide = guideVisible; sportsManagerReturnSettings = settingsPanel?.opened == true

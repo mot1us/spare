@@ -4540,6 +4540,48 @@ class SpareDeviceTest {
         }
     }
 
+    /** Issue #16: the calendar fills the whole month in the background; no day has to be visited to show its games. */
+    @Test fun theCalendarLoadsEveryDayOfTheMonthWithoutVisitingIt() {
+        FixtureServer().use { server ->
+            val source = Source(name = "Calendar month fixture", kind = "m3u", url = "${server.base}/playlist.m3u", allowHttp = true)
+            val zone = java.time.ZoneId.systemDefault(); val now = System.currentTimeMillis()
+            fun game(day: java.time.LocalDate, id: String) = LiveEvent(id, setOf("nba:POR", "nba:LAL"), day.atTime(12, 0).atZone(zone).toInstant().toEpochMilli(), "pre", league = "NBA")
+            val calls = java.util.Collections.synchronizedList(mutableListOf<java.time.LocalDate>())
+            store.saveSources(listOf(source)); store.active = source.id
+            store.cache(source, Guide(listOf(Channel("month-feed", "News", "News", "${server.base}/channel1.mp4")), emptyMap())); store.markPlaylistRefreshed(source)
+            store.sportsLeagues = setOf("NBA"); store.sportsLastLeague = "NBA"
+            val lifecycle = androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance()
+            val fixture = androidx.test.runner.lifecycle.ActivityLifecycleCallback { activity, stage ->
+                if (activity is MainActivity && stage == androidx.test.runner.lifecycle.Stage.PRE_ON_CREATE) {
+                    activity.liveSportsLoader = { LiveSportsSnapshot(emptyList(), System.currentTimeMillis(), setOf("NBA")) }
+                    activity.calendarSportsLoader = { day, _ -> calls.add(day); LiveSportsSnapshot(listOf(game(day, "month-$day")), System.currentTimeMillis(), setOf("NBA")) }
+                }
+            }
+            lifecycle.addLifecycleCallback(fixture)
+            try { ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.let { p -> p.repeatMode = Player.REPEAT_MODE_ONE; p.isPlaying } == true }
+                scenario.onActivity { it.window.decorView.findViewWithTag<View>("sports-mode").performClick() }
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("sports-league:NBA")?.isShown == true }
+                scenario.onActivity { MainActivity::class.java.getDeclaredMethod("openSportsCalendar").apply { isAccessible = true }.invoke(it) }
+                val month = java.time.YearMonth.from(java.time.LocalDate.now())
+                fun counted(activity: MainActivity) = (1..month.lengthOfMonth()).count { d ->
+                    activity.window.decorView.findViewWithTag<android.widget.Button>("calendar-day:${month.atDay(d)}")?.text?.contains("1 game") == true }
+                // The cursor stays on today; every other day still fills in.
+                waitFor(scenario) { counted(it) == month.lengthOfMonth() }
+                assertTrue("One request a day, no more (${calls.size} for ${month.lengthOfMonth()} days)", calls.size <= month.lengthOfMonth() + 3)
+                device.takeScreenshot(File(context.getExternalFilesDir(null), "calendar-month.png"))
+                // A day already loaded opens at once.
+                val later = month.atDay(if (month.atDay(1) == java.time.LocalDate.now()) 2 else 1)
+                scenario.onActivity { it.window.decorView.findViewWithTag<View>("calendar-day:$later").requestFocus() }
+                waitFor(scenario) { it.window.decorView.findViewWithTag<RecyclerView>("calendar-games")?.adapter?.itemCount == 1 }
+                // Closing the calendar stops the month loading.
+                scenario.onActivity { MainActivity::class.java.getDeclaredMethod("closeSportsCalendar").apply { isAccessible = true }.invoke(it) }
+                val after = calls.size; Thread.sleep(1500)
+                assertTrue("Nothing loads after the calendar closes", calls.size <= after + 1)
+            } } finally { lifecycle.removeLifecycleCallback(fixture); store.saveSources(emptyList()); store.removeCache(source) }
+        }
+    }
+
     @Test fun sportsLeagueRailPreservesEachLeagueAndCalendar() {
         FixtureServer().use { server ->
             val source = Source(name = "League setup fixture", kind = "m3u", url = "${server.base}/playlist.m3u", allowHttp = true)

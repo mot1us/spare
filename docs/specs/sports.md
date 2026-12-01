@@ -228,3 +228,8 @@ Synthetic tests do not validate real provider availability or hardware capacity.
   Matching treats `events` leagues (fights and field) alike: a listing or event channel must
   name the event (sponsor-free aliases such as "Qatar Grand Prix", "ATP Finals"). Field
   leagues have no team pages. Cricket stays out: no usable ESPN scoreboard.
+- 2026-11-30 (0.62.3): The calendar fills its month (issue #16). `SportsCalendarPanel.monthShown`
+  reports the month's days on every render; `SportsCalendarLoader.prefetch` loads them one at a
+  time on a background thread, nearest the active day first, 250 ms apart (ESPN rejects date
+  ranges for team leagues), into a 48-day cache that day requests reuse. Closing, a new month
+  or `refill()` after a league change restarts or stops it.

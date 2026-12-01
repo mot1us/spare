@@ -3,6 +3,9 @@
 # "New: …" for something added, "Fixed: …" for a bug fix. Plain words, no technical detail.
 # scripts/version.py fails if the current version has no entry here.
 
+## 0.62.3
+Fixed: The Sports calendar shows the games for the whole month, not only the days you move onto.
+
 ## 0.62.2
 New: Hold Down opens the games bar (Hold Up if you moved the bar to the top).
 Fixed: OK shows the channel info and Multiview options again, also while a game plays.

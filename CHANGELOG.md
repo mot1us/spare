@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.62.3 — 2026-11-30
+
+- The Sports calendar fills the whole month (issue #16): opening it or changing month loads each day in the background, one day at a time from the selected day outward with a short pause (ESPN rejects date ranges), so every day shows its game count without being visited, and a loaded day opens at once. Closing the calendar, a new month or new leagues stop the loading; a loaded day is kept for half an hour.
+
 ## 0.62.2 — 2026-11-30
 
 - OK in full screen shows the channel's details again (channel info, recent channels, Multiview, a game's other streams), as before 0.62.0. The games bar opens by holding the arrow that points at it: Hold Down with the bar at the bottom, Hold Up with it at the top. A quick Up/Down still changes channel, or game while a game from Sports plays; the arrow toward the bar acts on release so a hold never changes channel first. Hints on the banner and bar say "Hold ▼ Games" / "Hold ▼ Browse" (owner's idea).
