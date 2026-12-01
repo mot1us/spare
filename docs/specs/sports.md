@@ -19,9 +19,16 @@ reminders, stream choices, and completed-game replays are separate views of the
 same event identities. Each league retains its browsing position. RedZone is a
 playlist destination, not a fabricated scoreboard event.
 
-Sports opens on Live now: live games from every chosen league, with no league
-selected. Choosing a league shows that league's day (live, upcoming and
-results); Today and Calendar use the last chosen league. A broadcaster's channel
+Sports opens on Top games (`SportsHome`), its home page: live games from every
+chosen league, then up to 12 of today's next games and 8 of today's results,
+followed teams first and professional leagues before college; a game that ends
+moves to the results. No league is selected there. Choosing a league shows that
+league's day (live, upcoming and results). Today keeps the league on screen, or
+lists every chosen league when none is picked; OK on the picked league again
+takes it off. A date and the calendar list one league (the last chosen) or a
+mix. The calendar's month fill counts each day on its loading thread and hands
+the counts over in batches about once a second; day tiles always have their
+second line, so a count redraws a tile without laying out the screen. A broadcaster's channel
 offered as a possible stream is dropped when its own guide names a different
 matchup at that time. OK on the RedZone card plays the best feed already known
 rather than first asking provider guides for a sharper one.

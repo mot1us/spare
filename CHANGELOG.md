@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.64.0 — 2026-12-01
+
+- Sports opens on Top games (was Live now), its home page as on a TV service's sports tab: the live games from every chosen league, then today's next games (up to 12) and today's results (up to 8), your teams first and the professional leagues before college. On an afternoon with nothing live the page used to be blank; a game that ends now moves down to the results instead of leaving.
+- Today lists every chosen league when no league is picked: from Top games, or after OK on the picked league again, which now takes it off (it used to do nothing, so Today stayed on one league, e.g. NFL with no games). A date and the calendar still list one league. The Sports banner no longer keeps the previous view's game over a league with no games.
+- The Sports calendar's month fill no longer makes the video behind it skip frames. Measured on an onn 4K Pro playing 50 fps video: an idle calendar dropped none, but filling a month dropped a frame every few seconds, as each day's count redrew and laid out the screen. Day counts are now worked out on the loading thread and arrive in batches about once a second, and every day tile has its second line from the start so a count never lays out the screen again. A line at the top reads "Finding each day's games… 12 of 31 days" until the month is done.
+- A day's games in the calendar show both teams' logos, as the Sports cards do.
+
 ## 0.63.1 — 2026-12-01
 
 - A stream that fails while the guide or Sports is in front no longer puts its error box over the page. The error sat over the Sports cards while the remote stayed on the page, so Retry and Guide could not be reached (seen on an onn whose provider needs a VPN: "server name could not be found"). The page keeps the remote, the small preview reads "Unavailable · <channel>", and full screen shows the error with the remote on Retry. An error already on screen moves out of the way when the guide or Sports opens, and comes back in full screen; a stream that starts in the meantime clears it.

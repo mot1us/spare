@@ -26,7 +26,7 @@ class SportsPanel(context: Context, private val button: (String, () -> Unit) -> 
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
     private fun label(size: Float) = TextView(context).apply { textSize = size; typeface = AppFont.face(); setTextColor(Color.WHITE) }
     val teamsButton = button("Leagues and teams", chooseTeams).apply { tag = "sports-teams"; contentDescription = "Leagues and teams settings" }
-    private val liveButton = button("Live now") { selectSchedule("live") }.apply { tag = "sports-live"; isSelected = true }
+    private val liveButton = button("Top games") { selectSchedule("live") }.apply { tag = "sports-live"; isSelected = true }
     private val todayButton = button("Today") { selectSchedule("today") }.apply { tag = "sports-today" }
     /** Followed teams' games across every league: this past week's results, live now, and the coming week. */
     private val myTeamsButton = button("My teams") { selectSchedule("followed") }.apply { tag = "sports-my-teams" }
@@ -817,7 +817,7 @@ class SportsPanel(context: Context, private val button: (String, () -> Unit) -> 
         // A fight promotion's Today lists its recent and next fight nights, which are rarely today.
         val fightLeague = selectedLeague?.let(SportsLeagues::events) == true
         val schedule = when (selected) {
-            "live" -> "Live now"
+            "live" -> "Top games"
             "followed" -> "My teams"
             "today" -> if (fightLeague) "Upcoming and recent" else "Today"
             else -> SportsSchedule.selectedDate(selected)?.format(java.time.format.DateTimeFormatter.ofPattern("MMM d")) ?: "Today"
@@ -860,7 +860,7 @@ class SportsPanel(context: Context, private val button: (String, () -> Unit) -> 
         val first = initialReveal; initialReveal = false; loadingGames = false
         val showRedZone = "NFL" in enabledLeagues && SportsDestinations.redZoneDay(now) && selected != "followed"
         if (!watchMode && !actionsOpen) { progress.visibility = if(scanning) VISIBLE else INVISIBLE; status.text = message }
-        empty.text = if (scanning) "Checking games…" else if (hidden > 0) "None of your teams play here. Turn off Show only my teams in Sports settings to see all ${counted(hidden, "game")}." else if (selected == "live") "No live games right now. Choose a league for its upcoming games and results."
+        empty.text = if (scanning) "Checking games…" else if (hidden > 0) "None of your teams play here. Turn off Show only my teams in Sports settings to see all ${counted(hidden, "game")}." else if (selected == "live") "No games today in your leagues. Choose a league, or Calendar, for other days."
             else if (selected == "followed") (if (followed.isEmpty()) "Follow your teams in Leagues and teams to see their games here." else "None of your teams played this past week or play in the coming week.")
             else if (fightLeague && selected == "today") "No fight nights listed right now."
             else "No games on this date. Try another date or league."
@@ -875,7 +875,16 @@ class SportsPanel(context: Context, private val button: (String, () -> Unit) -> 
         }
         if (first || skeleton.isVisible) revealContent()
         if (browsingGames && remembered != REDZONE) featured?.let { current -> gamePositions[current.key]?.let(games::getOrNull)?.let(::refreshHeroScores) }
+        // A league with no games today, chosen after a view that had some: the banner must not keep the other view's game.
+        if (browsingGames && games.isEmpty() && !showRedZone && shownCoverage.isEmpty() && !scanning) showEmptyHero()
         finishCardUpdate()
+    }
+    /** The banner with no game to feature: what the empty page says, or where to choose leagues. */
+    private fun showEmptyHero() {
+        featured = null; heroRecords.visibility = GONE; pictures.bind(backdrop, ""); crestViews.forEach { logos.bind(it, "") }
+        heroTitle.text = leagueTitle().takeIf { it != "Sports" } ?: "Your sports"; heroScore.text = ""; heroBadge.text = "SCORES & SCHEDULES"
+        heroDetail.text = empty.text.takeIf { it.isNotBlank() && empty.isVisible } ?: "Choose your leagues and teams in Sports settings."
+        findStreams.isEnabled = false
     }
     private fun publishCards(update: CardUpdate, keys: List<String>, ids: LongArray, positions: Map<String, Int>, diff: DiffUtil.DiffResult) {
         if (rows.isComputingLayout) { postOnAnimation { if (!cardsClosed && update.request == cardsRequest) publishCards(update, keys, ids, positions, diff) }; return }
@@ -892,12 +901,13 @@ class SportsPanel(context: Context, private val button: (String, () -> Unit) -> 
         restoreLeagueLayout?.let { rows.layoutManager?.onRestoreInstanceState(it); restoreLeagueLayout = null }
         if (update.first || skeleton.isVisible) revealContent()
         if (browsingGames) {
-            val chosen = positions[remembered]?.let(games::getOrNull) ?: featured(games, followed, System.currentTimeMillis())
+            // Top games is already in its order (live first, then next games, then results): the banner shows its top card.
+            val chosen = positions[remembered]?.let(games::getOrNull) ?: if (scope == "live") games.firstOrNull() else featured(games, followed, System.currentTimeMillis())
             val coverageFocus = update.coverage.firstOrNull { it.key == remembered }
             if (coverageFocus != null) showCoverageHero(coverageFocus)
             else if (update.redZone && (remembered == REDZONE || chosen == null)) showRedZoneHero()
             else if (chosen != null) showHero(chosen)
-            else { featured = null; heroRecords.visibility = GONE; pictures.bind(backdrop, ""); crestViews.forEach { logos.bind(it, "") }; heroTitle.text = "Your sports"; heroScore.text = ""; heroBadge.text = "SCORES & SCHEDULES"; heroDetail.text = "Choose your leagues and teams in Sports settings."; findStreams.isEnabled = false }
+            else showEmptyHero()
         }
         if (update.hadFocus && cards.itemCount > 0) rows.postOnAnimation {
             // A cursor Spare placed, with no key pressed since and no card of the viewer's own, stays on the top card as

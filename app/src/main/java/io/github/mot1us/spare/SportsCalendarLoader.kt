@@ -21,33 +21,47 @@ class SportsCalendarLoader(private val store: SecureStore,
     /**
      * Fills a month in the background so every day shows its games without being visited (issue #16). ESPN answers one
      * day at a time (date ranges are rejected), so days load one by one, nearest to [from] first, with a pause between
-     * them; a day already loaded reports at once. A new month, new leagues or closing the calendar stops it.
+     * them; a day already loaded counts at once. A new month, new leagues or closing the calendar stops it.
+     *
+     * [count] runs on the loading thread. [counted] gets the day counts in batches, at most about once a second, with how
+     * many of the month's days are done: each batch redraws the calendar over the playing video, and on an onn 4K Pro a
+     * redraw per day (with the day count computed on the screen thread) cost the video a frame now and then.
      */
-    fun prefetch(days: List<LocalDate>, from: LocalDate, leagues: Set<String>, loaded: (LocalDate, LiveSportsSnapshot) -> Unit) {
+    fun prefetch(days: List<LocalDate>, from: LocalDate, leagues: Set<String>, count: (LocalDate, LiveSportsSnapshot) -> Int,
+        counted: (Map<LocalDate, Int>, Int, Int) -> Unit) {
         stopPrefetch(); if (closed || leagues.isEmpty()) return
-        val token = prefetchEpoch; val now = System.currentTimeMillis()
+        val token = prefetchEpoch; val now = System.currentTimeMillis(); val today = LocalDate.now()
         val order = days.distinct().sortedWith(compareBy({ kotlin.math.abs(java.time.temporal.ChronoUnit.DAYS.between(from, it)) }, { it }))
-        val wanted = order.filter { day ->
-            val saved = cache[key(day, leagues)]
-            if (saved != null) loaded(day, saved)
-            // A saved day is kept for half an hour; today's games change, so today is always asked again.
-            saved == null || day == LocalDate.now() || now - saved.checked !in 0..PREFETCH_KEEP_MS
-        }
-        if (wanted.isEmpty()) return
+        // A saved day is kept for half an hour; today's games change, so today is always asked again.
+        val saved = order.associateWith { cache[key(it, leagues)] }
+        val wanted = order.filter { day -> saved[day].let { it == null || day == today || now - it.checked !in 0..PREFETCH_KEEP_MS } }
+        val total = order.size
         prefetchTask = prefetcher.submit {
+            val batch = linkedMapOf<LocalDate, Int>(); var done = 0; var posted = 0L
+            fun post(final: Boolean) {
+                if (batch.isEmpty() && !final) return
+                val counts = batch.toMap(); val finished = done; batch.clear(); posted = System.currentTimeMillis()
+                handler.post { if (!closed && token == prefetchEpoch) counted(counts, finished, total) }
+            }
+            fun stopped() = Thread.currentThread().isInterrupted || token != prefetchEpoch
+            saved.forEach { (day, snapshot) -> if (snapshot != null && day !in wanted) { runCatching { batch[day] = count(day, snapshot) }; done++ } }
+            post(wanted.isEmpty())
             for (day in wanted) {
-                if (Thread.currentThread().isInterrupted || token != prefetchEpoch) return@submit
+                if (stopped()) return@submit
                 val fresh = runCatching { load(day, leagues) }.getOrNull()
-                if (fresh != null && (fresh.leagues.isNotEmpty() || fresh.events.isNotEmpty())) handler.post {
-                    if (closed || token != prefetchEpoch) return@post
-                    remember(key(day, leagues), fresh); loaded(day, fresh)
-                }
+                if (stopped()) return@submit
+                if (fresh != null && (fresh.leagues.isNotEmpty() || fresh.events.isNotEmpty())) {
+                    runCatching { batch[day] = count(day, fresh) }
+                    handler.post { if (!closed && token == prefetchEpoch) remember(key(day, leagues), fresh) }
+                } else saved[day]?.let { old -> runCatching { batch[day] = count(day, old) } }
+                done++
+                if (done == total) post(true) else if (System.currentTimeMillis() - posted >= PREFETCH_BATCH_MS) post(false)
                 try { Thread.sleep(PREFETCH_PAUSE_MS) } catch (_: InterruptedException) { return@submit }
             }
         }
     }
     fun stopPrefetch() { ++prefetchEpoch; prefetchTask?.cancel(true); prefetchTask = null }
-    private companion object { const val CACHE_DAYS = 48; const val PREFETCH_PAUSE_MS = 250L; const val PREFETCH_KEEP_MS = 30 * 60000L }
+    private companion object { const val CACHE_DAYS = 48; const val PREFETCH_PAUSE_MS = 250L; const val PREFETCH_BATCH_MS = 1000L; const val PREFETCH_KEEP_MS = 30 * 60000L }
     private var task: java.util.concurrent.Future<*>? = null
     private var epoch = 0
     private var closed = false

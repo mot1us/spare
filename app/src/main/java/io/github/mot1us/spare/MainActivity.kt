@@ -1237,8 +1237,9 @@ class MainActivity : Activity() {
             if (sportsCalendar?.opened == true) dropSportsCalendar()
             ++sportsMatchEpoch; sportsMatchTask?.cancel(true); clearSportsPlayback()
             val previous = sportsTeam; val previousDate = SportsSchedule.selectedDate(previous); sportsTeam = team; store.sportsTeam = team.orEmpty()
-            // Live now and My teams span every chosen league; Today and dates return to the last league.
-            sportsBrowseLeague = if (spansLeagues(team)) null else sportsBrowseLeague ?: store.sportsLastLeague; ensureSportsLeague()
+            // Top games and My teams span every chosen league. Today keeps the league on screen, or spans every league when
+            // none is (from Top games, or after OK on the chosen league again); a date returns to the last league.
+            sportsBrowseLeague = when { spansLeagues(team) -> null; team == "today" -> sportsBrowseLeague; else -> sportsBrowseLeague ?: store.sportsLastLeague }; ensureSportsLeague()
             // Live now loads no team schedules, so leaving it asks again.
             if (team in SportsCatalog.byId || SportsSchedule.selectedDate(team) != previousDate || previous == "live" && team != "live") checkLiveSports(force = true)
             sportsPanel.loading(if (team == "followed") "Checking your teams…" else "Checking live games…"); scheduleSports()
@@ -2904,8 +2905,12 @@ class MainActivity : Activity() {
             val fightNights = rawGames.filter { SportsLeagues.events(it.leagueId) && it.state == "in" }
             val coverage = coverageFound.filterNot { item -> fightNights.any { game -> game.teams.all { fighter -> fighter.aliases.any { item.title.contains(it, true) } } } }
                 .map { item -> item.copy(channels = item.channels.sortedWith(SportsStreams.preferenceComparator(redZoneProfile, qualitySnapshot))) }
-            val games = SportsPanel.ordered(inLeague.filter { selectedTeam == "live" || !store.sportsFollowedOnly || it.teams.any { team -> team.id in followed } }, followed, now)
-            val hiddenByTeams = inLeague.size - games.size
+            val shown = SportsPanel.ordered(inLeague.filter { selectedTeam == "live" || !store.sportsFollowedOnly || it.teams.any { team -> team.id in followed } }, followed, now)
+            val hiddenByTeams = inLeague.size - shown.size
+            // Live now is Sports' home page, as on a TV service's sports tab: the live games, then today's next games and
+            // today's results across every chosen league, so it never stands empty on a quiet afternoon.
+            val games = if (selectedTeam == "live") shown + SportsHome.after(SportsSchedule.games(liveSnapshot, snapshot, "today", favoriteSnapshot, now, matchChannels = false)
+                .filter { it.leagueId in leagues && it.key !in shown.mapTo(hashSetOf()) { game -> game.key } }, followed, now) else shown
             // A game that ends leaves Live now; a card held in place before the cursor shows its final score instead.
             val ended = if (selectedTeam == "live") SportsSchedule.games(liveSnapshot, snapshot, "today", favoriteSnapshot, now, matchChannels = false)
                 .filter { it.state == "post" }.associateBy { it.key } else emptyMap()
@@ -2923,7 +2928,7 @@ class MainActivity : Activity() {
                 val progress = when {
                     scanning -> "Updating sports…"
                     !liveSports.fresh(now) || liveSports.leagues.isEmpty() -> "Schedule unavailable · Saved games are shown · Retrying automatically"
-                    else -> "${when (selectedTeam) { "today" -> "Today · Your leagues"; "live" -> "Live now · Your leagues"; "followed" -> "My teams · This week"; null -> "All games"; else -> "Team / league scoreboard" }} · ${games.size} ${if (games.size == 1) "game" else "games"} · ESPN schedule"
+                    else -> "${when (selectedTeam) { "today" -> "Today · Your leagues"; "live" -> "Top games · Your leagues"; "followed" -> "My teams · This week"; null -> "All games"; else -> "Team / league scoreboard" }} · ${games.size} ${if (games.size == 1) "game" else "games"} · ESPN schedule"
                 }
                 sportsPanel.setSpoilers(store.hideCompletedScores); sportsPanel.setLeagues(selectedLeague?.let { setOf(it) } ?: leagues); sportsPanel.setLeagueFilter(selectedLeague); sportsPanel.submit(games, followed, selectedTeam, progress, scanning, hiddenByTeams, coverage, ended); scheduleScoreDelay()
                 if (browsing) selectedGame?.let(::showGameInfo) ?: run {
@@ -3040,13 +3045,19 @@ class MainActivity : Activity() {
     private fun spansLeagues(team: String?) = team == "live" || team == "followed"
     private fun ensureSportsLeague(): String? {
         if (sportsBrowseLeague != null && sportsBrowseLeague !in store.sportsLeagues) sportsBrowseLeague = null
-        if (sportsBrowseLeague == null && !spansLeagues(sportsTeam)) sportsBrowseLeague = store.sportsLastLeague
+        // Today may span every league; a date and the calendar list one league (or a mix).
+        if (sportsBrowseLeague == null && !spansLeagues(sportsTeam) && sportsTeam != "today") sportsBrowseLeague = store.sportsLastLeague
         sportsPanel.setAvailableLeagues(store.sportsLeagues)
         sportsPanel.setLeagueFilter(sportsBrowseLeague)
         return sportsBrowseLeague
     }
     private fun selectSportsLeague(league: String) {
-        if (league !in store.sportsLeagues || league == sportsBrowseLeague && sportsMixLeagues.isEmpty() && !spansLeagues(sportsTeam)) return
+        if (league !in store.sportsLeagues) return
+        if (league == sportsBrowseLeague && sportsMixLeagues.isEmpty() && !spansLeagues(sportsTeam)) {
+            // OK on the chosen league again takes it off: Today then lists every league's games.
+            if (sportsTeam == "today" && sportsCalendar?.opened != true) showAllLeaguesToday()
+            return
+        }
         // OK picks just this league; Hold OK builds a mix (see [toggleSportsLeague]).
         sportsMixLeagues = emptySet(); sportsPanel.setLeagueMix(emptySet())
         // Choosing a league from Live now or My teams shows that league's whole day: live, upcoming and results.
@@ -3060,6 +3071,14 @@ class MainActivity : Activity() {
         sportsPanel.setLeagueFilter(league); scheduleSports()
         if (fromLive || league !in liveSports.leagues) checkLiveSports(force = true)
         refreshCalendarLeagues()
+    }
+    private fun showAllLeaguesToday() {
+        Diagnostics.action("Sports leagues: every league")
+        stopSportsPrefetch(); ++sportsMatchEpoch; sportsMatchTask?.cancel(true)
+        sportsWarmGames = emptyList(); sportsWarmPriority = null; sportsUpgradeKeys = emptySet(); replayDiscovery?.pause()
+        ++sportsEpoch; sportsTask?.cancel(true); sportsComputing = false; sportsDirty = false
+        sportsBrowseLeague = null; sportsPanel.setLeagueFilter(null); scheduleSports()
+        checkLiveSports(force = true)
     }
     /**
      * Hold OK on a league button adds it to the league on screen, so Today and the calendar list them together, or takes
@@ -3134,18 +3153,26 @@ class MainActivity : Activity() {
             })
         }
     }
-    private fun calendarGames(snapshot: LiveSportsSnapshot, day: java.time.LocalDate): List<SportsGame> {
+    private fun calendarGames(snapshot: LiveSportsSnapshot, day: java.time.LocalDate): List<SportsGame> =
+        calendarFilter()(snapshot, day)
+    /**
+     * The calendar's game list for a day, with the settings read once (on the screen thread): the month fill builds every
+     * day's list on its loading thread.
+     */
+    private fun calendarFilter(): (LiveSportsSnapshot, java.time.LocalDate) -> List<SportsGame> {
         val shownLeagues = sportsLeagueFilter() ?: setOf(store.sportsLastLeague)
-        // Settings are read once per day, not once per game: the month fill builds every day's list.
         val leagues = store.sportsLeagues; val followed = if (store.sportsFollowedOnly) store.followedTeams else null
-        return SportsSchedule.games(snapshot, Guide.EMPTY, "date:$day", emptySet(), System.currentTimeMillis(), matchChannels = false)
-        .filter { it.leagueId in leagues && it.leagueId in shownLeagues && (followed == null || it.teams.any { team -> team.id in followed }) }
+        return { snapshot, day -> SportsSchedule.games(snapshot, Guide.EMPTY, "date:$day", emptySet(), System.currentTimeMillis(), matchChannels = false)
+            .filter { it.leagueId in leagues && it.leagueId in shownLeagues && (followed == null || it.teams.any { team -> team.id in followed }) } }
     }
     /** Loads every day of the month on screen in the background, so each shows its game count (issue #16). */
     private fun fillCalendarMonth(days: List<java.time.LocalDate>) {
-        val calendar = sportsCalendar ?: return
-        calendarSchedule?.prefetch(days, calendar.activeDate, calendarLeagues()) { day, snapshot ->
-            if (started && sportsCalendar?.opened == true) sportsCalendar?.setCount(day, calendarGames(snapshot, day).size)
+        val calendar = sportsCalendar ?: return; val schedule = calendarSchedule ?: return
+        val leagues = calendarLeagues(); if (leagues.isEmpty()) return
+        val games = calendarFilter()
+        calendar.fillStarted(days.size)
+        schedule.prefetch(days, calendar.activeDate, leagues, { day, snapshot -> games(snapshot, day).size }) { counts, done, total ->
+            if (started && sportsCalendar?.opened == true) sportsCalendar?.setCounts(counts, done, total)
         }
     }
     private fun previewCalendarDate(day: java.time.LocalDate, force: Boolean) { calendarSchedule?.request(day, calendarLeagues(), liveSports, force) }
@@ -4870,7 +4897,7 @@ class MainActivity : Activity() {
         if (::searchPanel.isInitialized) searchPanel.closeImages()
         replayDiscovery?.close()
         localTask?.cancel(true)
-        calendarSchedule?.close()
+        calendarSchedule?.close(); sportsCalendar?.closeImages()
         flushVideoReadings()
         PlaylistRefresh.unlisten(this)
         if (::programmeArtwork.isInitialized) programmeArtwork.close()

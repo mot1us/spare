@@ -3,6 +3,12 @@
 # "New: …" for something added, "Fixed: …" for a bug fix. Plain words, no technical detail.
 # scripts/version.py fails if the current version has no entry here.
 
+## 0.64.0
+New: Sports opens on Top games: live games first, then today's next games and results, so it is never blank.
+New: Today shows every league until you pick one. OK on the picked league again takes it off.
+New: The calendar shows team logos, and says while it is still finding each day's games.
+Fixed: Filling the calendar no longer makes the video behind it stutter.
+
 ## 0.63.1
 Fixed: A channel that cannot play no longer leaves its error stuck over Sports or the guide. Full screen shows it, with Retry.
 

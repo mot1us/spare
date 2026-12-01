@@ -50,7 +50,22 @@ class SportsCalendarPanel(context: Context, button: (String, () -> Unit) -> Butt
     fun setCount(day: LocalDate, games: Int) {
         if (!opened || counts[day] == games) return
         counts.remove(day); counts[day] = games; while (counts.size > 93) counts.remove(counts.keys.first())
+        // Every day shows two lines (see [dayText]), so a count arriving redraws its tile without laying out the screen.
         dates.indexOf(day).takeIf { it >= 0 }?.let { index -> days.getOrNull(index)?.text = dayText(day) }
+    }
+    /** The month fill began: the heading says the days are still being counted until [setCounts] reports them all. */
+    fun fillStarted(total: Int) { fill = 0 to total; showHeading() }
+    /** A batch of day counts from the month fill, with how many of the month's [total] days are done. */
+    fun setCounts(batch: Map<LocalDate, Int>, done: Int, total: Int) {
+        if (!opened) return
+        batch.forEach { (day, games) -> setCount(day, games) }
+        fill = done to total; showHeading()
+    }
+    private var fill: Pair<Int, Int>? = null
+    private fun showHeading() {
+        heading.text = "${league.uppercase()} CALENDAR"
+        val (done, total) = fill ?: (0 to 0)
+        fillStatus.text = if (total > 0 && done < total) "Finding each day's games… $done of $total days" else ""
     }
     private var dates = emptyList<LocalDate>()
     private val days = mutableListOf<Button>()
@@ -66,7 +81,10 @@ class SportsCalendarPanel(context: Context, button: (String, () -> Unit) -> Butt
     private val openDate = button("Open date in Sports") { choose(activeDate) }.apply { tag = "calendar-open-date" }
     private val refresh = button("Refresh") { preview(activeDate, true) }.apply { tag = "calendar-refresh" }
     private val agenda = RecyclerView(context).apply { layoutManager = TvFocus.Layout(context); itemAnimator = null; overScrollMode = OVER_SCROLL_NEVER; tag = "calendar-games" }
-    private class GameRow(val box: LinearLayout, val title: TextView, val detail: TextView) : RecyclerView.ViewHolder(box)
+    private class GameRow(val box: LinearLayout, val title: TextView, val detail: TextView, val logos: List<android.widget.ImageView>) : RecyclerView.ViewHolder(box)
+    // The teams' logos, as on the Sports cards (same disk copies; decoded small for these rows).
+    private val logos = LogoLoader(96, 2 * 1024 * 1024, ArtworkFiles(context))
+    fun closeImages() = logos.close()
     private fun renderScore(holder: GameRow, game: SportsGame) {
         val display = scorePresentation(game); val hidden = hideScores && display.state == "post"
         holder.title.text = if (hidden) game.title else SportsText.score(display, false)
@@ -80,16 +98,27 @@ class SportsCalendarPanel(context: Context, button: (String, () -> Unit) -> Butt
         override fun getItemCount() = games.size
         override fun getItemId(position: Int) = Channel.stableLongId(games[position].key)
         override fun onCreateViewHolder(parent: android.view.ViewGroup, type: Int): GameRow {
-            val box = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; isFocusableInTouchMode = true; isClickable = true; setPadding(dp(12), dp(8), dp(12), dp(8)); background = GuideTheme.background(resources.displayMetrics.density, 0x66323D4B); layoutParams = RecyclerView.LayoutParams(-1, dp(80)).apply { bottomMargin = dp(7) } }
-            val title = label(13f).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; typeface = AppFont.face(true) }
+            val box = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL; isFocusableInTouchMode = true; isClickable = true; setPadding(dp(8), dp(8), dp(12), dp(8)); background = GuideTheme.background(resources.displayMetrics.density, 0x66323D4B); layoutParams = RecyclerView.LayoutParams(-1, dp(80)).apply { bottomMargin = dp(7) } }
+            val crests = List(2) { android.widget.ImageView(context).apply { scaleType = android.widget.ImageView.ScaleType.FIT_CENTER; importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO } }
+            crests.forEach { box.addView(it, LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginEnd = dp(4) }) }
+            val text = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(6), 0, 0, 0) }
+            val title = label(13f).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; typeface = AppFont.face(true); tag = "calendar-game-title" }
             val info = label(11f).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END }
-            box.addView(title, LinearLayout.LayoutParams(-1, 0, 1f)); box.addView(info)
-            return GameRow(box, title, info)
+            text.addView(title, LinearLayout.LayoutParams(-1, 0, 1f)); text.addView(info)
+            box.addView(text, LinearLayout.LayoutParams(0, -1, 1f))
+            return GameRow(box, title, info, crests)
         }
         override fun onBindViewHolder(holder: GameRow, position: Int) {
             val game = games[position]
             holder.box.tag = "calendar-game:${game.key}"
             renderScore(holder, game)
+            // A race or tournament has one "team" (the event): its logo alone, and no empty second slot.
+            holder.logos.forEachIndexed { index, view ->
+                val team = game.teams.getOrNull(index)
+                view.isVisible = team != null
+                logos.bind(view, team?.let { game.logos[it.id].orEmpty().ifBlank { it.logo } }.orEmpty())
+                view.tag = "calendar-logo:${team?.id.orEmpty()}"
+            }
             fun ink(active: Boolean) { holder.title.setTextColor(if (active) Color.BLACK else Color.WHITE); holder.detail.setTextColor(if (active) Color.BLACK else Color.LTGRAY) }
             ink(holder.box.hasFocus()); holder.box.setOnFocusChangeListener { _, active -> ink(active); if (active) TvFocus.center(agenda, holder.box) }
             holder.box.setOnClickListener { gameSelected(activeDate, game) }
@@ -106,18 +135,20 @@ class SportsCalendarPanel(context: Context, button: (String, () -> Unit) -> Butt
     }
     val opened get() = isVisible
     private val heading = label(13f).apply { tag = "sports-calendar-league"; setTextColor(Color.LTGRAY) }
+    // Fixed size, so its text changing while the month fills redraws only this line.
+    private val fillStatus = label(12f).apply { tag = "calendar-fill-status"; setTextColor(Color.LTGRAY); gravity = Gravity.CENTER_VERTICAL or Gravity.END; maxLines = 1 }
     private val close = button("Close", cancel).apply { tag = "calendar-close" }
     private val controls = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+    private val headingRow = LinearLayout(context)
     private val gameArea = LinearLayout(context)
     /** Up from the top controls: back to the Sports bar. */
     var up: () -> Unit = {}
     /** Names the league the calendar lists, since it lists one league at a time. */
     private var league = ""
     fun setLeague(name: String) {
-        heading.text = "${name.uppercase()} CALENDAR"
         // Each day's game count belongs to the league it was counted for.
         if (name != league && league.isNotEmpty()) { counts.clear(); days.forEachIndexed { index, button -> button.text = dayText(dates[index]) } }
-        league = name
+        league = name; showHeading()
     }
     fun focusDay() = focusDate(activeDate)
     /**
@@ -125,7 +156,8 @@ class SportsCalendarPanel(context: Context, button: (String, () -> Unit) -> Butt
      * ([area] in this view's coordinates; null without a preview).
      */
     fun keepClearOf(area: android.graphics.Rect?) {
-        controls.setPadding(0, 0, if (area == null) 0 else (width - area.left + dp(8)).coerceAtLeast(0), 0)
+        val clear = if (area == null) 0 else (width - area.left + dp(8)).coerceAtLeast(0)
+        controls.setPadding(0, 0, clear, 0); headingRow.setPadding(0, 0, clear, 0)
         val games = android.graphics.Rect(0, 0, gameArea.width, gameArea.height)
         if (gameArea.parent != null) offsetDescendantRectToMyCoords(gameArea, games)
         val top = if (area == null || area.left >= games.right) 0 else (area.bottom - games.top + dp(6)).coerceIn(0, gameArea.height / 2)
@@ -135,7 +167,8 @@ class SportsCalendarPanel(context: Context, button: (String, () -> Unit) -> Butt
         tag = "sports-calendar"; visibility = GONE
         // It opens under the Sports bar, on the guide's own background.
         val content = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(4), dp(6), dp(4), dp(8)) }
-        content.addView(heading, LinearLayout.LayoutParams(-1, dp(26)))
+        headingRow.addView(heading, LinearLayout.LayoutParams(0, dp(26), 1f)); headingRow.addView(fillStatus, LinearLayout.LayoutParams(0, dp(26), 1f))
+        content.addView(headingRow, LinearLayout.LayoutParams(-1, dp(26)))
         controls.addView(previous, LinearLayout.LayoutParams(dp(46), dp(38)))
         controls.addView(monthTitle, LinearLayout.LayoutParams(0, dp(44), 1f))
         controls.addView(next, LinearLayout.LayoutParams(dp(46), dp(38)))
@@ -213,12 +246,14 @@ class SportsCalendarPanel(context: Context, button: (String, () -> Unit) -> Butt
             }
         } }
     }
-    /** Day number at full size; "Today" and the game count on a smaller second line. */
+    /**
+     * Day number at full size; "Today" and the game count on a smaller second line. Every day has the second line (blank
+     * until its count arrives), so the tiles keep their height and a count never makes the screen lay out again.
+     */
     private fun dayText(day: LocalDate, today: LocalDate = LocalDate.now()): CharSequence {
         val note = listOfNotNull("Today".takeIf { day == today }, counts[day]?.takeIf { it > 0 }?.let { "$it ${if (it == 1) "game" else "games"}" }).joinToString(" · ")
         val number = day.dayOfMonth.toString()
-        if (note.isEmpty()) return number
-        return android.text.SpannableString("$number\n$note").apply {
+        return android.text.SpannableString("$number\n${note.ifEmpty { "\u00A0" }}").apply {
             setSpan(android.text.style.RelativeSizeSpan(.62f), number.length + 1, length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
     }

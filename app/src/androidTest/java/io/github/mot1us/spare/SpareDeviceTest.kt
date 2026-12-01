@@ -3091,9 +3091,11 @@ class SpareDeviceTest {
                 waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.let { p -> p.repeatMode = Player.REPEAT_MODE_ONE; p.isPlaying } == true }
                 fun sports() {
                     scenario.onActivity {
-                        // This layout check browses one league's whole day (Today), not Live now.
-                        MainActivity::class.java.getDeclaredField("sportsTeam").apply { isAccessible = true }.set(it, "today")
+                        // This layout check browses one league's whole day (Today with NFL picked), not Top games.
+                        val league = MainActivity::class.java.getDeclaredField("sportsBrowseLeague").apply { isAccessible = true }
+                        MainActivity::class.java.getDeclaredField("sportsTeam").apply { isAccessible = true }.set(it, "today"); league.set(it, "NFL")
                         MainActivity::class.java.getDeclaredMethod("switchMode", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(it, true)
+                        if (league.get(it) == null) { MainActivity::class.java.getDeclaredField("sportsTeam").apply { isAccessible = true }.set(it, "today"); league.set(it, "NFL") }
                         it.window.decorView.findViewWithTag<SportsPanel>("sports-panel").home()
                     }
                     waitFor(scenario) { it.window.decorView.findViewWithTag<View>(firstKey)?.isShown == true }
@@ -3571,17 +3573,70 @@ class SpareDeviceTest {
                 ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                     waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.isPlaying == true }
                     scenario.onActivity { it.window.decorView.findViewWithTag<View>("sports-mode").performClick() }
-                    // Live now: both leagues' live games (and RedZone), not the later game; no league chosen.
-                    waitFor(scenario) { it.window.decorView.findViewWithTag<RecyclerView>("sports-games")?.adapter?.itemCount == 3 && it.window.decorView.findViewWithTag<View>("sports-live").isSelected }
+                    // Top games: both leagues' live games, then today's later game; no league chosen.
+                    waitFor(scenario) { it.window.decorView.findViewWithTag<View>("NFL:later-nfl")?.isShown == true && it.window.decorView.findViewWithTag<View>("sports-live").isSelected }
                     scenario.onActivity { activity ->
-                        val root = activity.window.decorView
-                        assertNotNull(root.findViewWithTag<View>("NFL:live-nfl")); assertNotNull(root.findViewWithTag<View>("NBA:live-nba"))
+                        val root = activity.window.decorView; val grid = root.findViewWithTag<RecyclerView>("sports-games")
+                        fun at(key: String) = grid.getChildAdapterPosition(grid.findContainingItemView(root.findViewWithTag(key))!!)
+                        assertEquals("Top games", (root.findViewWithTag<View>("sports-live") as TextView).text.toString())
+                        assertTrue("Live games come before the next ones", maxOf(at("NFL:live-nfl"), at("NBA:live-nba")) < at("NFL:later-nfl"))
                         assertFalse(root.findViewWithTag<View>("sports-league:NFL").isSelected || root.findViewWithTag<View>("sports-league:NBA").isSelected)
                         root.findViewWithTag<View>("sports-league:NFL").performClick()
                     }
                     // A league shows its day: the live game, the later game and RedZone.
                     waitFor(scenario) { it.window.decorView.findViewWithTag<View>("sports-today").isSelected && it.window.decorView.findViewWithTag<View>("NFL:later-nfl")?.isShown == true }
                     scenario.onActivity { activity -> assertNull(activity.window.decorView.findViewWithTag<View>("NBA:live-nba")) }
+                    // OK on the chosen league again takes it off: Today lists every league.
+                    scenario.onActivity { it.window.decorView.findViewWithTag<View>("sports-league:NFL").performClick() }
+                    waitFor(scenario) { it.window.decorView.findViewWithTag<View>("NBA:live-nba")?.isShown == true && it.window.decorView.findViewWithTag<View>("NFL:later-nfl")?.isShown == true }
+                    scenario.onActivity { activity ->
+                        val root = activity.window.decorView
+                        assertTrue(root.findViewWithTag<View>("sports-today").isSelected)
+                        assertFalse(root.findViewWithTag<View>("sports-league:NFL").isSelected || root.findViewWithTag<View>("sports-league:NBA").isSelected)
+                        root.findViewWithTag<View>("sports-live").performClick()
+                    }
+                    // Today from Top games lists every league too, rather than the last league chosen.
+                    waitFor(scenario) { it.window.decorView.findViewWithTag<View>("sports-live").isSelected }
+                    scenario.onActivity { it.window.decorView.findViewWithTag<View>("sports-today").performClick() }
+                    waitFor(scenario) { it.window.decorView.findViewWithTag<View>("sports-today").isSelected && it.window.decorView.findViewWithTag<View>("NBA:live-nba")?.isShown == true && it.window.decorView.findViewWithTag<View>("NFL:later-nfl")?.isShown == true }
+                    scenario.onActivity { activity -> assertFalse(activity.window.decorView.findViewWithTag<View>("sports-league:NBA").isSelected) }
+                }
+            } finally {
+                lifecycle.removeLifecycleCallback(fixture)
+                store.saveSources(emptyList()); store.removeCache(source)
+            }
+        }
+    }
+
+    /** With nothing live, Top games still shows today's next games and results across the leagues, never a blank page. */
+    @Test fun topGamesShowsTheNextGamesAndResultsWhenNothingIsLive() {
+        FixtureServer().use { server ->
+            val source = Source(name = "Top games fixture", kind = "m3u", url = "${server.base}/playlist.m3u", allowHttp = true)
+            store.saveSources(listOf(source)); store.active = source.id
+            store.sportsLeagues = setOf("NFL", "NBA"); store.sportsLastLeague = "NFL"
+            val lifecycle = androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance()
+            val fixture = androidx.test.runner.lifecycle.ActivityLifecycleCallback { activity, stage ->
+                if (activity is MainActivity && stage == androidx.test.runner.lifecycle.Stage.PRE_ON_CREATE) {
+                    activity.liveSportsLoader = { val now = System.currentTimeMillis()
+                        val morning = java.time.LocalDate.now().atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli() + 60000
+                        LiveSportsSnapshot(listOf(
+                            LiveEvent("next-nba", setOf("nba:LAL", "nba:BOS"), laterToday(now), "pre", league = "NBA"),
+                            LiveEvent("done-nfl", setOf("nfl:BUF", "nfl:KC"), minOf(morning, now - 60000), "post", league = "NFL", scores = mapOf("nfl:BUF" to "21", "nfl:KC" to "24"))), now, setOf("NFL", "NBA")) }
+                }
+            }
+            lifecycle.addLifecycleCallback(fixture)
+            try {
+                ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                    waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.isPlaying == true }
+                    scenario.onActivity { it.window.decorView.findViewWithTag<View>("sports-mode").performClick() }
+                    waitFor(scenario) { it.window.decorView.findViewWithTag<View>("NBA:next-nba")?.isShown == true && it.window.decorView.findViewWithTag<View>("NFL:done-nfl")?.isShown == true }
+                    scenario.onActivity { activity ->
+                        val root = activity.window.decorView; val grid = root.findViewWithTag<RecyclerView>("sports-games")
+                        fun at(key: String) = grid.getChildAdapterPosition(grid.findContainingItemView(root.findViewWithTag(key))!!)
+                        assertTrue(root.findViewWithTag<View>("sports-live").isSelected)
+                        assertTrue("The next game comes before the result", at("NBA:next-nba") < at("NFL:done-nfl"))
+                        assertFalse("No empty-page message over the games", root.findViewWithTag<View>("sports-empty")?.isShown == true)
+                    }
                 }
             } finally {
                 lifecycle.removeLifecycleCallback(fixture)
@@ -3939,9 +3994,10 @@ class SpareDeviceTest {
                 waitFor(scenario) { cards(it).size == 12 && cards(it).first().key == "NBA:top-9" }
                 Thread.sleep(800)
                 scenario.onActivity { activity -> assertEquals(0, focusedPosition(activity)); assertTrue("Focus changes when new games arrive: ${changes.get()}", changes.get() <= 2) }
-                // The top game ends and leaves Live now: the cursor stays on the top card and the grid does not scroll.
+                // The top game ends and moves down to today's results: the cursor stays on the top card and the grid does not
+                // scroll.
                 update(scenario, Slate((0..11).toSet(), setOf(9), 40))
-                waitFor(scenario) { cards(it).none { game -> game.key == "NBA:top-9" } }
+                waitFor(scenario) { cards(it).firstOrNull()?.key != "NBA:top-9" && cards(it).any { game -> game.key == "NBA:top-9" && game.state == "post" } }
                 Thread.sleep(800)
                 scenario.onActivity { activity ->
                     assertEquals("NBA:top-10", cards(activity).first().key)
@@ -4093,16 +4149,17 @@ class SpareDeviceTest {
                     assertEquals("The ended game keeps its place and shows it ended", "Final", cards(activity)[1].status)
                     assertEquals(pairs.size, cards(activity).size)
                 }
-                // Game 7, after the cursor, ends too: cards after the cursor follow the live order at once.
+                // Game 7, after the cursor, ends too: cards after the cursor follow Top games' order at once (it joins today's
+                // results, after the live games).
                 scores(scenario, setOf(1, 7))
-                waitFor(scenario) { cards(it).none { game -> game.key == "NBA:hold-7" } }
+                waitFor(scenario) { cards(it).lastOrNull()?.key == "NBA:hold-7" }
                 scenario.onActivity { activity -> assertEquals(4, focusedPosition(activity)); assertEquals("NBA:hold-4", cards(activity)[4].key) }
-                // Once the cursor leaves the cards, the next update puts Live now back in order.
+                // Once the cursor leaves the cards, the next update puts Top games back in order: both results go last.
                 device.pressDPadUp(); waitFor(scenario) { focusedPosition(it) == 1 }
                 device.pressDPadUp(); waitFor(scenario) { focusedPosition(it) == -1 }
                 scores(scenario, setOf(1, 7))
-                waitFor(scenario) { cards(it).none { game -> game.key == "NBA:hold-1" } }
-                scenario.onActivity { activity -> assertEquals(pairs.size - 2, cards(activity).size) }
+                waitFor(scenario) { cards(it).takeLast(2).map { game -> game.key }.toSet() == setOf("NBA:hold-1", "NBA:hold-7") }
+                scenario.onActivity { activity -> assertEquals(pairs.size, cards(activity).size); assertTrue(cards(activity).dropLast(2).all { it.state == "in" }) }
             } } finally { lifecycle.removeLifecycleCallback(fixture); store.saveSources(emptyList()); store.removeCache(source) }
         }
     }
@@ -4560,7 +4617,7 @@ class SpareDeviceTest {
             val fixture = androidx.test.runner.lifecycle.ActivityLifecycleCallback { activity, stage ->
                 if (activity is MainActivity && stage == androidx.test.runner.lifecycle.Stage.PRE_ON_CREATE) {
                     activity.liveSportsLoader = { LiveSportsSnapshot(emptyList(), System.currentTimeMillis(), setOf("NBA")) }
-                    activity.calendarSportsLoader = { day, _ -> calls.add(day); LiveSportsSnapshot(listOf(game(day, "month-$day")), System.currentTimeMillis(), setOf("NBA")) }
+                    activity.calendarSportsLoader = { day, _ -> calls.add(day); Thread.sleep(60); LiveSportsSnapshot(listOf(game(day, "month-$day")), System.currentTimeMillis(), setOf("NBA")) }
                 }
             }
             lifecycle.addLifecycleCallback(fixture)
@@ -4570,10 +4627,14 @@ class SpareDeviceTest {
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("sports-league:NBA")?.isShown == true }
                 scenario.onActivity { MainActivity::class.java.getDeclaredMethod("openSportsCalendar").apply { isAccessible = true }.invoke(it) }
                 val month = java.time.YearMonth.from(java.time.LocalDate.now())
-                fun counted(activity: MainActivity) = (1..month.lengthOfMonth()).count { d ->
-                    activity.window.decorView.findViewWithTag<android.widget.Button>("calendar-day:${month.atDay(d)}")?.text?.contains("1 game") == true }
-                // The cursor stays on today; every other day still fills in.
+                fun day(activity: MainActivity, d: Int) = activity.window.decorView.findViewWithTag<android.widget.Button>("calendar-day:${month.atDay(d)}")
+                fun counted(activity: MainActivity) = (1..month.lengthOfMonth()).count { d -> day(activity, d)?.text?.contains("1 game") == true }
+                fun status(activity: MainActivity) = activity.window.decorView.findViewWithTag<TextView>("calendar-fill-status")?.text?.toString().orEmpty()
+                // While the month fills, the calendar says so.
+                waitFor(scenario) { status(it).startsWith("Finding each day's games…") && counted(it) < month.lengthOfMonth() }
+                // The cursor stays on today; every other day still fills in, in a few batches rather than one redraw a day.
                 waitFor(scenario) { counted(it) == month.lengthOfMonth() }
+                scenario.onActivity { activity -> assertEquals("The fill line clears once every day is counted", "", status(activity)) }
                 assertTrue("One request a day, no more (${calls.size} for ${month.lengthOfMonth()} days)", calls.size <= month.lengthOfMonth() + 3)
                 device.takeScreenshot(File(context.getExternalFilesDir(null), "calendar-month.png"))
                 // A day already loaded opens at once.
@@ -4583,6 +4644,8 @@ class SpareDeviceTest {
                 waitFor(scenario) { it.window.decorView.findViewWithTag<RecyclerView>("calendar-games")?.adapter?.itemCount == 1 }
                 Thread.sleep(1000)
                 assertEquals("A day the month fill loaded is not downloaded again when the cursor reaches it", loaded, calls.size)
+                // A day's games carry both teams' logos, as the Sports cards do.
+                waitFor(scenario) { activity -> listOf("nba:LAL", "nba:POR").all { activity.window.decorView.findViewWithTag<android.widget.ImageView>("calendar-logo:$it")?.isShown == true } }
                 // Closing the calendar stops the month loading.
                 scenario.onActivity { MainActivity::class.java.getDeclaredMethod("closeSportsCalendar").apply { isAccessible = true }.invoke(it) }
                 val after = calls.size; Thread.sleep(1500)
@@ -4890,7 +4953,10 @@ class SpareDeviceTest {
                     activity.liveSportsLoader = { val now = System.currentTimeMillis(); LiveSportsSnapshot(listOf(LiveEvent("nfl-fixture", setOf("nfl:BUF", "nfl:KC"), now - 300000)), now, SportsLeagues.byId.keys) }
                     pollSportsFixture(activity)
                 }
-                waitFor(scenario) { it.window.decorView.findViewWithTag<RecyclerView>("sports-games").adapter?.itemCount == 2 && it.window.decorView.findViewWithTag<android.widget.TextView>("sports-hero-title").text.contains("Buffalo") }
+                // Top games: the live game, RedZone, then today's next game (the team setting applies to a league's day only);
+                // the banner shows the top card, the live game, even though the next game is a followed team's.
+                waitFor(scenario) { it.window.decorView.findViewWithTag<RecyclerView>("sports-games").adapter?.itemCount == 3 }
+                waitFor(scenario) { it.window.decorView.findViewWithTag<android.widget.TextView>("sports-hero-title").text.contains("Buffalo") }
                 scenario.onActivity { activity ->
                     val games = activity.window.decorView.findViewWithTag<RecyclerView>("sports-games")
                     games.findViewHolderForAdapterPosition(0)!!.itemView.requestFocus()
@@ -5105,7 +5171,8 @@ class SpareDeviceTest {
                     waitFor(scenario) { it.window.decorView.findViewWithTag<View>("calendar-game:NBA:delayed-fixture")?.isShown == true }
                     scenario.onActivity { activity ->
                         val row = activity.window.decorView.findViewWithTag<ViewGroup>("calendar-game:NBA:delayed-fixture")
-                        assertTrue((row.getChildAt(0) as TextView).text.contains("11")); assertFalse((row.getChildAt(0) as TextView).text.contains("44"))
+                        val title = row.findViewWithTag<TextView>("calendar-game-title")
+                        assertTrue(title.text.contains("11")); assertFalse(title.text.contains("44"))
                         assertSame(playing, find<PlayerView>(activity.window.decorView)!!.player); assertTrue(playing!!.isPlaying)
                     }
                 }
@@ -5713,7 +5780,10 @@ class SpareDeviceTest {
                     store.sportsFollowedOnly = true
                     selectSportsSchedule(activity, "sports-live")
                 }
-                waitFor(scenario) { it.window.decorView.findViewWithTag<RecyclerView>("sports-games").adapter?.itemCount == 2 && it.window.decorView.findViewWithTag<android.widget.TextView>("sports-hero-title").text.contains("Buffalo") }
+                // Top games: the live game, RedZone, then today's next game (the team setting applies to a league's day only);
+                // the banner shows the top card, the live game, even though the next game is a followed team's.
+                waitFor(scenario) { it.window.decorView.findViewWithTag<RecyclerView>("sports-games").adapter?.itemCount == 3 }
+                waitFor(scenario) { it.window.decorView.findViewWithTag<android.widget.TextView>("sports-hero-title").text.contains("Buffalo") }
                 scenario.onActivity { activity ->
                     assertTrue(activity.window.decorView.findViewWithTag<View>("sports-live").isSelected)
                     assertNotNull("RedZone remains reachable in Live", activity.window.decorView.findViewWithTag<View>("sports-redzone"))
