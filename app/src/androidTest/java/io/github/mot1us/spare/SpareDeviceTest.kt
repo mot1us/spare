@@ -1887,7 +1887,7 @@ class SpareDeviceTest {
                     waitFor(scenario) { playing?.currentMediaItem?.localConfiguration?.uri?.path == "/channel2.mp4" && playing?.isPlaying == true }
                     assertEquals("A failed cached pick falls through once to the next game stream", 1, server.requests["/live/test/test-secret/2.ts"])
                     scenario.onActivity { assertSame("Watch Best uses explicit provider FHD+/60 data before the first playback measurement", playing, find<PlayerView>(it.window.decorView)!!.player) }
-                    holdCenter()
+                    device.pressDPadCenter()
                     focusDetailsAction(scenario, "channel-game-streams")
                     device.pressDPadCenter()
                     waitFor(scenario) { it.window.decorView.findViewWithTag<View>("sports-stream:provider-game")?.isShown == true }
@@ -6977,7 +6977,7 @@ class SpareDeviceTest {
         }
     }
 
-    @Test fun duringAGameArrowsAndChannelKeysChangeGameAndOkOpensTheGamesBar() {
+    @Test fun duringAGameArrowsChangeGameAndHoldingTowardTheBarOpensIt() {
         FixtureServer().use { server ->
             val source = Source(name = "Game keys fixture", kind = "m3u", url = "${server.base}/playlist.m3u", allowHttp = true)
             val now = System.currentTimeMillis()
@@ -7022,8 +7022,8 @@ class SpareDeviceTest {
                 device.pressDPadDown()
                 waitFor(scenario) { path(it) == "/channel1.mp4" }
                 scenario.onActivity { assertTrue("Changing game leaves the games bar closed", it.window.decorView.findViewWithTag<View>("sports-score-strip")?.isShown != true) }
-                // OK opens the games bar; Back closes it with the game still playing.
-                device.pressDPadCenter()
+                // Holding Down (toward the bar at the bottom) opens the games bar; Back closes it with the game still playing.
+                holdKey(KeyEvent.KEYCODE_DPAD_DOWN)
                 waitFor(scenario) { it.window.decorView.findViewWithTag<SportsScoreStrip>("sports-score-strip")?.interactive == true }
                 scenario.onActivity { assertEquals("Opening the bar leaves the game playing", "/channel1.mp4", path(it)) }
                 device.pressBack()
@@ -7070,13 +7070,13 @@ class SpareDeviceTest {
                 device.pressDPadUp()
                 waitFor(scenario) { path(it) == "/channel2.mp4" }
                 scenario.onActivity { assertTrue("Up and Down leave the bar alone", it.window.decorView.findViewWithTag<SportsScoreStrip>("sports-score-strip").interactive.not()) }
-                device.pressDPadCenter()
+                holdKey(KeyEvent.KEYCODE_DPAD_DOWN)
                 waitFor(scenario) { it.window.decorView.findViewWithTag<SportsScoreStrip>("sports-score-strip")?.interactive == true }
                 scenario.onActivity { assertEquals("Entering the bar keeps the channel playing", "/channel2.mp4", path(it)) }
                 device.pressBack()
                 waitFor(scenario) { it.window.decorView.findViewWithTag<SportsScoreStrip>("sports-score-strip")?.interactive == false }
-                // Hold OK: the channel's details, with the bar still pinned.
-                holdCenter()
+                // OK: the channel's details, with the bar still pinned.
+                device.pressDPadCenter()
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("channel-scores")?.isShown == true }
             } } finally { store.scoreOverlayPinned = false; store.saveSources(emptyList()); store.removeCache(source) }
         }
@@ -7115,9 +7115,9 @@ class SpareDeviceTest {
                 }
                 device.pressBack()
                 scenario.onActivity { activity -> val strip = activity.window.decorView.findViewWithTag<SportsScoreStrip>("sports-score-strip"); assertTrue(strip.isShown); assertFalse(strip.interactive); assertEquals(ViewGroup.FOCUS_BLOCK_DESCENDANTS, strip.descendantFocusability); assertTrue(SecureStore(context).scoreOverlayPinned); store.scoreOverlayPosition = "Top" }
-                device.pressDPadCenter()
+                holdKey(KeyEvent.KEYCODE_DPAD_UP)
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("score-game:NFL:one")?.hasFocus() == true }
-                scenario.onActivity { assertEquals("OK enters the pinned scores without changing channel", original, player!!.currentMediaItem!!.mediaId) }
+                scenario.onActivity { assertEquals("Holding Up enters the scores at the top without changing channel", original, player!!.currentMediaItem!!.mediaId) }
                 scenario.onActivity { activity ->
                     assertEquals(android.view.Gravity.TOP, (activity.window.decorView.findViewWithTag<View>("sports-score-strip").layoutParams as android.widget.FrameLayout.LayoutParams).gravity)
                     snapshot = snapshot.copy(events = listOf(one.copy(scores = mapOf("nfl:SEA" to "14", "nfl:SF" to "3")), two), checked = System.currentTimeMillis())
@@ -7137,7 +7137,7 @@ class SpareDeviceTest {
                 device.pressBack(); release.countDown(); worker!!.submit {}.get(3, java.util.concurrent.TimeUnit.SECONDS)
                 scenario.onActivity { assertEquals("Cancel keeps the current game playing", original, player!!.currentMediaItem!!.mediaId) }
                 // With the bar pinned, Hold OK opens the channel's details.
-                holdCenter()
+                device.pressDPadCenter()
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("channel-scores")?.isShown == true }
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("channel-scores").performClick() }
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("score-game:NFL:two")?.isShown == true }
@@ -7150,7 +7150,7 @@ class SpareDeviceTest {
                     assertEquals("Visible score polling shares the minute budget", 1, polls.get())
                 }
                 device.takeScreenshot(File(context.getExternalFilesDir(null), "score-strip.png"))
-                device.pressDPadCenter(); waitFor(scenario) { it.window.decorView.findViewWithTag<SportsScoreStrip>("sports-score-strip")?.interactive == true }
+                holdKey(KeyEvent.KEYCODE_DPAD_UP); waitFor(scenario) { it.window.decorView.findViewWithTag<SportsScoreStrip>("sports-score-strip")?.interactive == true }
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("score-strip-close").performClick(); assertFalse(SecureStore(context).scoreOverlayPinned) }
                 device.pressBack(); waitFor(scenario) { channelList(it)?.isShown == true }
                 scenario.onActivity { activity -> assertFalse(activity.window.decorView.findViewWithTag<View>("sports-score-strip").isShown); assertEquals("Top", SecureStore(context).scoreOverlayPosition) }
@@ -7220,7 +7220,7 @@ class SpareDeviceTest {
                     worker.submit { blocked.countDown(); release.await(10, java.util.concurrent.TimeUnit.SECONDS) }
                 }
                 assertTrue(blocked.await(2, java.util.concurrent.TimeUnit.SECONDS))
-                holdCenter()
+                device.pressDPadCenter()
                 focusDetailsAction(scenario, "channel-game-streams")
                 device.pressDPadCenter()
                 scenario.onActivity { MainActivity::class.java.getDeclaredMethod("refreshSports").apply { isAccessible = true }.invoke(it) }
@@ -7243,7 +7243,7 @@ class SpareDeviceTest {
                     activity.window.decorView.findViewWithTag<View>("sports-stream:alternate").performClick()
                 }
                 waitFor(scenario) { player!!.currentMediaItem?.localConfiguration?.uri?.path == "/channel2.mp4" && player!!.isPlaying }
-                holdCenter(); focusDetailsAction(scenario, "channel-game-streams"); device.pressDPadCenter()
+                device.pressDPadCenter(); focusDetailsAction(scenario, "channel-game-streams"); device.pressDPadCenter()
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("sports-stream:watched")?.isShown == true && it.window.decorView.findViewWithTag<View>("sports-stream:alternate")?.isShown == true }
                 scenario.onActivity { assertSame(player, find<PlayerView>(it.window.decorView)!!.player); assertEquals("/channel2.mp4", player!!.currentMediaItem!!.localConfiguration!!.uri.path) }
             } } finally { release.countDown(); store.saveSources(emptyList()); store.removeCache(source) }
@@ -7344,7 +7344,7 @@ class SpareDeviceTest {
                     assertFalse(report, report.contains(second.base) || report.contains(a.password))
                     println("Sports trace cold fixture: " + summary.substringAfter("Sports #").replace("\n", " | "))
                 }
-                holdCenter(); focusDetailsAction(scenario, "channel-game-streams"); device.pressDPadCenter()
+                device.pressDPadCenter(); focusDetailsAction(scenario, "channel-game-streams"); device.pressDPadCenter()
                 val rowTag = "sports-stream:playlist:${b.id}:xc:9"
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>(rowTag)?.isShown == true }
                 scenario.onActivity { activity ->
@@ -7688,13 +7688,13 @@ class SpareDeviceTest {
         }
     }
 
-    /** Hold OK as a remote does: a press, a repeat after the long-press delay, then the release. */
-    private fun holdCenter() {
+    /** Hold a key as a remote does: a press, a repeat after the long-press delay, then the release. */
+    private fun holdKey(code: Int) {
         val down = android.os.SystemClock.uptimeMillis()
-        instrumentation.sendKeySync(KeyEvent(down, down, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER, 0))
+        instrumentation.sendKeySync(KeyEvent(down, down, KeyEvent.ACTION_DOWN, code, 0))
         Thread.sleep(600)
-        instrumentation.sendKeySync(KeyEvent(down, android.os.SystemClock.uptimeMillis(), KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER, 1))
-        instrumentation.sendKeySync(KeyEvent(down, android.os.SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_CENTER, 0))
+        instrumentation.sendKeySync(KeyEvent(down, android.os.SystemClock.uptimeMillis(), KeyEvent.ACTION_DOWN, code, 1))
+        instrumentation.sendKeySync(KeyEvent(down, android.os.SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, code, 0))
     }
     private fun focusDetailsAction(scenario: ActivityScenario<MainActivity>, tag: String) {
         waitFor(scenario) { it.window.decorView.findViewWithTag<View>(tag)?.isShown == true }
@@ -7729,7 +7729,7 @@ class SpareDeviceTest {
                     scores.events.any { it.id == two.id } && player?.isPlaying == true && activity.window.decorView.findViewWithTag<View>("game-watch-panel")?.isShown != true
                 }
                 assertEquals("A reminder forces the full scoreboard refresh despite the minute cooldown", 1, polls.get())
-                holdCenter(); waitFor(scenario) { it.window.decorView.findViewWithTag<View>("channel-scores")?.hasFocus() == true }
+                device.pressDPadCenter(); waitFor(scenario) { it.window.decorView.findViewWithTag<View>("channel-scores")?.hasFocus() == true }
                 scenario.onActivity { activity ->
                     val row = activity.window.decorView.findViewWithTag<ViewGroup>("playback-actions")
                     assertTrue(row.childCount >= 8)
@@ -7770,7 +7770,7 @@ class SpareDeviceTest {
                     MainActivity::class.java.getDeclaredMethod("closeSportsManager").apply { isAccessible = true }.invoke(activity)
                 }
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("sports-score-strip")?.isShown == true }
-                device.pressDPadCenter(); waitFor(scenario) { it.window.decorView.findViewWithTag<View>("score-game:NBA:overlay-final")?.hasFocus() == true }
+                holdKey(KeyEvent.KEYCODE_DPAD_DOWN); waitFor(scenario) { it.window.decorView.findViewWithTag<View>("score-game:NBA:overlay-final")?.hasFocus() == true }
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("score-game:NBA:overlay-final").performClick() }
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("sports-actions")?.isShown == true && it.window.decorView.findViewWithTag<TextView>("sports-hero-badge")?.text.toString().contains("FINAL") }
                 scenario.onActivity { assertEquals("Overlay details open in the game's league", "NBA", store.sportsLastLeague) }

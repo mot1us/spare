@@ -3,6 +3,10 @@
 # "New: …" for something added, "Fixed: …" for a bug fix. Plain words, no technical detail.
 # scripts/version.py fails if the current version has no entry here.
 
+## 0.62.2
+New: Hold Down opens the games bar (Hold Up if you moved the bar to the top).
+Fixed: OK shows the channel info and Multiview options again, also while a game plays.
+
 ## 0.62.1
 New: Up and Down always change channel, even with the games bar showing. OK enters the bar, Hold OK shows details.
 Fixed: With the games bar showing, changing channel still shows the channel banner, just above the bar.

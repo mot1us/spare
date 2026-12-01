@@ -25,7 +25,9 @@ class SportsScoreStrip(context: Context, button: (String, () -> Unit) -> Button,
     private val leave: () -> Unit, close: () -> Unit) : LinearLayout(context) {
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
     private val logos = LogoLoader(72, 1024 * 1024, ArtworkFiles(context))
-    private val navigationHint = TextView(context).apply { text = "OK Browse"; textSize = 10f; gravity = Gravity.CENTER; setTextColor(Color.WHITE) }
+    /** How to get into the bar from full screen: hold the arrow pointing at it ("Hold ▼ Browse"). */
+    var enterHint = "Hold ▼ Browse"
+    private val navigationHint = TextView(context).apply { text = "Hold ▼ Browse"; textSize = 10f; gravity = Gravity.CENTER; setTextColor(Color.WHITE) }
     private val hide = button("×", close).apply { tag = "score-strip-close"; contentDescription = "Close sports overlay"; textSize = 18f; minWidth = 0; setPadding(0, 0, 0, 0) }
     private val rows = RecyclerView(context).apply { tag = "score-strip-games"; layoutManager = LinearLayoutManager(context, RecyclerView.HORIZONTAL, false); itemAnimator = null; overScrollMode = OVER_SCROLL_NEVER; preserveFocusAfterLayout = true }
     private val empty = TextView(context).apply { textSize = 12f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; tag = "score-strip-status" }
@@ -125,7 +127,7 @@ class SportsScoreStrip(context: Context, button: (String, () -> Unit) -> Button,
     }
     fun enter() { interactive = true; navigationHint.text = "← → Browse"; descendantFocusability = FOCUS_AFTER_DESCENDANTS; if (games.isEmpty()) hide.requestFocus() else focusTile(games.indexOfFirst { it.key == (selected ?: current) }.coerceAtLeast(0)); armIdle() }
     fun releaseFocus() { ++focusEpoch; removeCallbacks(idle); interactive = false; descendantFocusability = FOCUS_BLOCK_DESCENDANTS; clearFocus(); leave() }
-    fun present() { navigationHint.text = if (interactive) "← → Browse" else "OK Browse"; if (visibility != VISIBLE) { visibility = VISIBLE; logos.resume(); rows.adapter?.notifyItemRangeChanged(0, games.size) } }
+    fun present() { navigationHint.text = if (interactive) "← → Browse" else enterHint; if (visibility != VISIBLE) { visibility = VISIBLE; logos.resume(); rows.adapter?.notifyItemRangeChanged(0, games.size) } }
     fun suspend() { ++focusEpoch; removeCallbacks(idle); interactive = false; descendantFocusability = FOCUS_BLOCK_DESCENDANTS; clearFocus(); visibility = GONE; logos.pause() }
     fun submit(next: List<SportsGame>, currentGame: String?, checking: Boolean, hideCompletedScores: Boolean = false) {
         this.checking.visibility = if (checking) VISIBLE else INVISIBLE

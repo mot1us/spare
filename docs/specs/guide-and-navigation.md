@@ -121,3 +121,6 @@ microphone and display behavior still require [the onn checklist](../TESTING.md)
 - 2026-11-30 (0.62.1): Up/Down never enter a pinned games bar; they change channel (or game).
   With the bar on screen OK enters it and Hold OK opens details; the channel banner sits
   above a bottom bar instead of being hidden.
+- 2026-11-30 (0.62.2): OK in full screen is details again (0.62.0/0.62.1 made it the games
+  bar). Holding the arrow toward the games bar (`gamesBarKey`: Down for a bottom bar, Up for a
+  top one) opens it; that arrow changes channel or game on release, the other on press.

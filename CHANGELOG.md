@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.62.2 — 2026-11-30
+
+- OK in full screen shows the channel's details again (channel info, recent channels, Multiview, a game's other streams), as before 0.62.0. The games bar opens by holding the arrow that points at it: Hold Down with the bar at the bottom, Hold Up with it at the top. A quick Up/Down still changes channel, or game while a game from Sports plays; the arrow toward the bar acts on release so a hold never changes channel first. Hints on the banner and bar say "Hold ▼ Games" / "Hold ▼ Browse" (owner's idea).
+
 ## 0.62.1 — 2026-11-30
 
 - Like a cable box, Up/Down always change channel in live TV, also with the games bar pinned on screen (it used to take Up). With the bar on screen, OK enters it and Hold OK opens the channel's details; without it, OK opens details as before. The bar's hint reads "OK Browse".

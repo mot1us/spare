@@ -59,15 +59,15 @@ After that, Spare updates itself. New versions appear under **Settings → Updat
 | Where | Button | Does |
 | --- | --- | --- |
 | Watching | Up / Down | Change channel |
-| Watching | OK | Details, recent channels and actions (including Multiview); with the games bar showing, enter the bar (Hold OK for details) |
+| Watching | OK | Details, recent channels and actions (including Multiview) |
+| Watching | Hold Down (Hold Up if the games bar is at the top) | Open the Sports games bar |
 | Watching | Left | Last channel |
 | Watching | Hold Left | This channel's programmes and catch-up |
 | Watching | Back | Open the guide |
 | Sports | OK on a game | Play it |
 | Sports | Hold OK | Choose a stream, set a reminder (on a league: add it to the list) |
 | Watching a game from Sports | Up / Down, Channel + / − | Next or previous game |
-| Watching a game from Sports | OK | Open the games bar |
-| Watching a game from Sports | Hold OK | Other streams for this game |
+| Watching a game from Sports | OK | Details and other streams for this game |
 | Guide | Hold OK | Add or remove a favorite |
 | Guide | Hold Up / Down | Scroll faster (Settings › Guide › Fast scrolling turns it off) |
 | Guide, Sports, Library | Left at the edge | Main menu (Search, Guide, Sports, Library, Settings) |
