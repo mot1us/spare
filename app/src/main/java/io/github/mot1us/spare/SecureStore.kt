@@ -450,6 +450,10 @@ class SecureStore(private val context: Context) {
     var scoreOverlayPinned: Boolean
         get() = preferences.getBoolean("score-overlay-pinned", false)
         set(value) { preferences.edit { putBoolean("score-overlay-pinned", value) } }
+    /** The games bar tucks itself away after a few seconds without a key press (Settings › Sports › Sports overlay). */
+    var gamesBarAutoHide: Boolean
+        get() = preferences.getBoolean("games-bar-auto-hide", true)
+        set(value) { preferences.edit { putBoolean("games-bar-auto-hide", value) } }
     var scoreOverlayPosition: String
         get() = preferences.getString("score-overlay-position", "Bottom").takeIf { it in setOf("Top", "Bottom") } ?: "Bottom"
         set(value) { preferences.edit { putString("score-overlay-position", if (value == "Top") "Top" else "Bottom") } }

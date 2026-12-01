@@ -127,3 +127,6 @@ microphone and display behavior still require [the onn checklist](../TESTING.md)
 - 2026-11-30 (0.62.4): No ticks in the UI. `GuideTheme.marked` draws a chosen control's line
   (short under a wide row's left edge, `short = true`); `GuideTheme.background(marker = true)`
   keeps it in the focused state too, in the focused ink. Watchlist marks are ★.
+- 2026-11-30 (0.62.5): During a Sports game either arrow held opens the games bar at that edge
+  and stores `scoreOverlayPosition`; live TV keeps `gamesBarKey`. `gamesBarAutoHide` (Settings ›
+  Sports › Sports overlay) turns off the bar's 8-second idle release.

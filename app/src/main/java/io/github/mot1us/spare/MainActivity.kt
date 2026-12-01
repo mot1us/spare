@@ -1525,7 +1525,7 @@ class MainActivity : Activity() {
         val gravity = if (store.scoreOverlayPosition == "Top") Gravity.TOP else Gravity.BOTTOM
         val layout = scoreStrip.layoutParams as FrameLayout.LayoutParams
         if (layout.gravity != gravity) { layout.gravity = gravity; scoreStrip.layoutParams = layout }
-        scoreStrip.enterHint = gamesBarHint() + " Browse"; scoreStrip.present()
+        scoreStrip.enterHint = gamesBarHint() + " Browse"; scoreStrip.autoHide = store.gamesBarAutoHide; scoreStrip.present()
         if (!wasVisible) root.bringChildToFront(scoreStrip)
         // Only a bar that just opened clears the banner; a pinned bar keeps it, placed above (see [showNowPlaying]).
         if (gravity == Gravity.BOTTOM && !wasVisible) nowPlaying.hide(immediate = true)
@@ -3188,9 +3188,12 @@ class MainActivity : Activity() {
         if (page == "Stream quality") { renderSportsQuality(panel); return }
         if (page == "Score delay") { renderScoreDelay(panel); return }
         if (page == "Sports overlay") {
-            panel.page(page, "Open Sports overlay from a live channel’s OK menu; it stays visible until closed. Press Up to focus it, Left/Right to browse games, OK to watch, and Back to return focus to playback.")
+            panel.page(page, "Hold Down while watching to open the games bar (Hold Up if it sits at the top; during a game either arrow, and it opens at that edge). Left/Right browse games, OK watches one, Back closes it. To keep it on screen, choose Sports overlay in a channel's OK menu.")
             panel.action("Show sports overlay", if (store.scoreOverlayPinned) "Visible until closed" else "Open from OK → Sports overlay", store.scoreOverlayPinned) { store.scoreOverlayPinned = !store.scoreOverlayPinned; syncScoreStrip(); panel.refresh("Show sports overlay") }
             listOf("Top", "Bottom").forEach { position -> panel.action(position, selected = store.scoreOverlayPosition == position) { store.scoreOverlayPosition = position; syncScoreStrip(); panel.refresh(position) } }
+            panel.action("Hide after a few seconds", if (store.gamesBarAutoHide) "On · tucks away after 8 seconds without a button press" else "Off · stays until you press Back", store.gamesBarAutoHide) {
+                store.gamesBarAutoHide = !store.gamesBarAutoHide; syncScoreStrip(); panel.refresh("Hide after a few seconds")
+            }
             return
         }
         if (page == "Preferences") {
@@ -4702,9 +4705,13 @@ class MainActivity : Activity() {
             if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP || event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
                 val step = if (event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) 1 else -1
                 fun change() { if (sportsGame) stepSportsGame(step) else zapBy(step) }
-                if (event.keyCode == gamesBarKey()) {
+                // While a game plays, either arrow held opens the bar at that edge (Up: top, Down: bottom) and remembers it.
+                if (sportsGame || event.keyCode == gamesBarKey()) {
                     // A hold opens the bar; [scoreStripEntryPressed] then swallows the rest of the press, release included.
-                    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 1) { scoreStripEntryPressed = true; openGamesBar() }
+                    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 1) {
+                        if (sportsGame) store.scoreOverlayPosition = if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP) "Top" else "Bottom"
+                        scoreStripEntryPressed = true; openGamesBar()
+                    }
                     if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) change()
                 } else if (event.action == KeyEvent.ACTION_DOWN && (event.repeatCount == 0 || !sportsGame)) change()
                 return true
@@ -4944,7 +4951,7 @@ class MainActivity : Activity() {
     }
     /** The arrow pointing at the games bar: holding it opens the bar (Down for a bar at the bottom, Up at the top). */
     private fun gamesBarKey() = if (store.scoreOverlayPosition == "Top") KeyEvent.KEYCODE_DPAD_UP else KeyEvent.KEYCODE_DPAD_DOWN
-    private fun gamesBarHint() = "Hold " + if (store.scoreOverlayPosition == "Top") "▲" else "▼"
+    private fun gamesBarHint() = "Hold " + if (watchingSportsGame()) "▲▼" else if (store.scoreOverlayPosition == "Top") "▲" else "▼"
     /** Opens the Sports games bar with the cursor on the game playing, wherever the bar sits. */
     private fun openGamesBar() {
         if (!::scoreStrip.isInitialized || current == null) return

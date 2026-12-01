@@ -42,7 +42,9 @@ class SportsScoreStrip(context: Context, button: (String, () -> Unit) -> Button,
     private val checking = ProgressBar(context).apply { isIndeterminate = true; tag = "sports-overlay-loading"; visibility = INVISIBLE }
     var interactive = false; private set
     private val idle = Runnable { if (busy == null) releaseFocus() }
-    private fun armIdle() { removeCallbacks(idle); if (interactive && busy == null) postDelayed(idle, 8000) }
+    /** Off (Settings › Sports › Sports overlay): the bar stays until Back instead of tucking away when left alone. */
+    var autoHide = true
+    private fun armIdle() { removeCallbacks(idle); if (autoHide && interactive && busy == null) postDelayed(idle, 8000) }
     init {
         tag = "sports-score-strip"; orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; visibility = GONE
         descendantFocusability = FOCUS_BLOCK_DESCENDANTS; setPadding(dp(8), dp(5), dp(8), dp(5)); elevation = dp(10).toFloat(); clipToOutline = true

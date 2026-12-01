@@ -61,6 +61,7 @@ After that, Spare updates itself. New versions appear under **Settings → Updat
 | Watching | Up / Down | Change channel |
 | Watching | OK | Details, recent channels and actions (including Multiview) |
 | Watching | Hold Down (Hold Up if the games bar is at the top) | Open the Sports games bar |
+| Watching a game from Sports | Hold Up / Hold Down | Open the games bar at the top / bottom |
 | Watching | Left | Last channel |
 | Watching | Hold Left | This channel's programmes and catch-up |
 | Watching | Back | Open the guide |

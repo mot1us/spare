@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.62.5 — 2026-11-30
+
+- While a game from Sports plays, holding either arrow opens the games bar at that edge (Hold Up: top, Hold Down: bottom) and remembers it; before, only the arrow toward the bar's saved edge did, so with the bar at the top Hold Down only said "No other live games". A quick Up/Down still changes game. Live TV is unchanged.
+- Settings › Sports › Sports overlay › Hide after a few seconds (on by default): off keeps a bar opened by a hold on screen until Back instead of tucking away after 8 seconds. The page's help text now describes the hold keys.
+
 ## 0.62.4 — 2026-11-30
 
 - No check marks anywhere: a chosen option is underlined instead (a short line under a settings option, a line along the bottom of a button, the applied theme preset), so choosing never changes an element's size. The line also shows while the cursor is still on it, in the focused ink; before, a league added with Hold OK looked unchosen until the cursor moved away. Holding OK on a league also gives the button a short pop. Watchlist titles use ★; "Reminder set", "Phone connected" and "Playlist added" lose their tick.

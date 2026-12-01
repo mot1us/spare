@@ -50,7 +50,7 @@ class SpareDeviceTest {
     private val device = UiDevice.getInstance(instrumentation)
     private val store = SecureStore(context)
 
-    @Before fun resetGuideStyle() { store.onboarded = true; store.guideFastScroll = true; store.whatsNewSeen = BuildConfig.VERSION_NAME; store.navigationAnimation = "Instant"; store.navigationSpeed = "Normal"; Motion.use("Instant", "Normal"); store.resetScoreDelays(); store.guideAutoCategories = true; store.guideOpenFullscreen = true; store.guideLoopChannels = true; store.scoreOverlayPinned = false; store.scoreOverlayPosition = "Bottom"; store.sportsAutoFailover = false; store.sportsFailoverSeconds = 15; store.localLocation = ""; store.guideOpacity = -1; store.hideCompletedScores = false; store.sportsFollowedOnly = false; store.sportsAutoPlay = false; store.sportsLeagues = SportsLeagues.standard; store.sportsLastLeague = "NFL"; store.frameRateMatching = true; store.smallPreview = false; store.hiddenDock = false; store.theme = "Monochrome"; store.themeStyle = "Glass"; store.customAccent = 0; store.customBackground = -1; store.cornerRadius = -1; store.borderWidth = -1; store.guideTextScale = 100; store.guideRowHeight = 32; store.guideRowGap = 3; store.subtitleSize = "Small"; store.subtitleStyle = "Outline"; store.captions = false; store.followedTeams = emptySet(); store.sportsTeam = ""; store.clock24 = false; store.font = "Default"; store.librarySort = LibraryCatalog.SORT_PROVIDER; SportsDestinations.redZoneDay = { true } }
+    @Before fun resetGuideStyle() { store.gamesBarAutoHide = true; store.onboarded = true; store.guideFastScroll = true; store.whatsNewSeen = BuildConfig.VERSION_NAME; store.navigationAnimation = "Instant"; store.navigationSpeed = "Normal"; Motion.use("Instant", "Normal"); store.resetScoreDelays(); store.guideAutoCategories = true; store.guideOpenFullscreen = true; store.guideLoopChannels = true; store.scoreOverlayPinned = false; store.scoreOverlayPosition = "Bottom"; store.sportsAutoFailover = false; store.sportsFailoverSeconds = 15; store.localLocation = ""; store.guideOpacity = -1; store.hideCompletedScores = false; store.sportsFollowedOnly = false; store.sportsAutoPlay = false; store.sportsLeagues = SportsLeagues.standard; store.sportsLastLeague = "NFL"; store.frameRateMatching = true; store.smallPreview = false; store.hiddenDock = false; store.theme = "Monochrome"; store.themeStyle = "Glass"; store.customAccent = 0; store.customBackground = -1; store.cornerRadius = -1; store.borderWidth = -1; store.guideTextScale = 100; store.guideRowHeight = 32; store.guideRowGap = 3; store.subtitleSize = "Small"; store.subtitleStyle = "Outline"; store.captions = false; store.followedTeams = emptySet(); store.sportsTeam = ""; store.clock24 = false; store.font = "Default"; store.librarySort = LibraryCatalog.SORT_PROVIDER; SportsDestinations.redZoneDay = { true } }
     // RedZone is offered only on Sundays; these tests treat every day as one unless they say otherwise.
     @org.junit.After fun restoreRedZoneDay() { SportsDestinations.redZoneDay = SportsDestinations::sunday }
 
@@ -7120,6 +7120,13 @@ class SpareDeviceTest {
                 scenario.onActivity { assertEquals("Opening the bar leaves the game playing", "/channel1.mp4", path(it)) }
                 device.pressBack()
                 waitFor(scenario) { it.window.decorView.findViewWithTag<SportsScoreStrip>("sports-score-strip")?.interactive != true }
+                // During a game, holding Up opens the bar at the top instead, and Spare remembers it.
+                holdKey(KeyEvent.KEYCODE_DPAD_UP)
+                waitFor(scenario) { activity -> activity.window.decorView.findViewWithTag<SportsScoreStrip>("sports-score-strip")?.let { strip ->
+                    strip.interactive && (strip.layoutParams as android.widget.FrameLayout.LayoutParams).gravity == android.view.Gravity.TOP } == true }
+                scenario.onActivity { assertEquals("Top", store.scoreOverlayPosition); assertEquals("Holding Up keeps the game playing", "/channel1.mp4", path(it)) }
+                device.pressBack()
+                waitFor(scenario) { it.window.decorView.findViewWithTag<SportsScoreStrip>("sports-score-strip")?.interactive != true }
                 // Up and Channel - step back.
                 device.pressDPadUp()
                 waitFor(scenario) { path(it) == "/channel2.mp4" }
@@ -7172,7 +7179,17 @@ class SpareDeviceTest {
                 // OK: the channel's details, with the bar still pinned.
                 device.pressDPadCenter()
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("channel-scores")?.isShown == true }
-            } } finally { store.scoreOverlayPinned = false; store.saveSources(emptyList()); store.removeCache(source) }
+                device.pressBack()
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("channel-scores")?.isShown != true }
+                // Sports settings › Hide after a few seconds, off: a bar opened by holding stays until Back.
+                store.gamesBarAutoHide = false
+                holdKey(KeyEvent.KEYCODE_DPAD_DOWN)
+                waitFor(scenario) { it.window.decorView.findViewWithTag<SportsScoreStrip>("sports-score-strip")?.interactive == true }
+                Thread.sleep(9500)
+                scenario.onActivity { assertTrue("With auto-hide off the bar is still open after 9 seconds", it.window.decorView.findViewWithTag<SportsScoreStrip>("sports-score-strip").interactive) }
+                device.pressBack()
+                waitFor(scenario) { it.window.decorView.findViewWithTag<SportsScoreStrip>("sports-score-strip")?.interactive == false }
+            } } finally { store.scoreOverlayPinned = false; store.gamesBarAutoHide = true; store.saveSources(emptyList()); store.removeCache(source) }
         }
     }
 
