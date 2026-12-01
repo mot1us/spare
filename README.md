@@ -59,7 +59,7 @@ After that, Spare updates itself. New versions appear under **Settings → Updat
 | Where | Button | Does |
 | --- | --- | --- |
 | Watching | Up / Down | Change channel |
-| Watching | OK | Details, recent channels and actions (including Multiview) |
+| Watching | OK | Details, recent channels and actions (including Multiview); with the games bar showing, enter the bar (Hold OK for details) |
 | Watching | Left | Last channel |
 | Watching | Hold Left | This channel's programmes and catch-up |
 | Watching | Back | Open the guide |

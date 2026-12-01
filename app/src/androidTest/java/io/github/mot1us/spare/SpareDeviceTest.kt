@@ -7038,7 +7038,7 @@ class SpareDeviceTest {
     }
 
     /** A games bar pinned at the bottom keeps the channel banner on a channel change: it sits just above the bar. */
-    @Test fun aPinnedGamesBarKeepsTheChannelBannerAboveIt() {
+    @Test fun aPinnedGamesBarKeepsTheBannerAndLeavesUpAndDownToChannels() {
         FixtureServer().use { server ->
             val source = Source(name = "Banner fixture", kind = "m3u", url = "${server.base}/playlist.m3u", allowHttp = true)
             val now = System.currentTimeMillis()
@@ -7064,6 +7064,20 @@ class SpareDeviceTest {
                     assertTrue(activity.window.decorView.findViewWithTag<View>("sports-score-strip").isShown)
                 }
                 device.takeScreenshot(File(context.getExternalFilesDir(null), "banner-above-bar.png"))
+                // Up and Down change channel like a cable box, even with the bar on screen; OK enters the bar.
+                device.pressDPadDown()
+                waitFor(scenario) { path(it) == "/channel3.mp4" }
+                device.pressDPadUp()
+                waitFor(scenario) { path(it) == "/channel2.mp4" }
+                scenario.onActivity { assertTrue("Up and Down leave the bar alone", it.window.decorView.findViewWithTag<SportsScoreStrip>("sports-score-strip").interactive.not()) }
+                device.pressDPadCenter()
+                waitFor(scenario) { it.window.decorView.findViewWithTag<SportsScoreStrip>("sports-score-strip")?.interactive == true }
+                scenario.onActivity { assertEquals("Entering the bar keeps the channel playing", "/channel2.mp4", path(it)) }
+                device.pressBack()
+                waitFor(scenario) { it.window.decorView.findViewWithTag<SportsScoreStrip>("sports-score-strip")?.interactive == false }
+                // Hold OK: the channel's details, with the bar still pinned.
+                holdCenter()
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("channel-scores")?.isShown == true }
             } } finally { store.scoreOverlayPinned = false; store.saveSources(emptyList()); store.removeCache(source) }
         }
     }
@@ -7101,9 +7115,9 @@ class SpareDeviceTest {
                 }
                 device.pressBack()
                 scenario.onActivity { activity -> val strip = activity.window.decorView.findViewWithTag<SportsScoreStrip>("sports-score-strip"); assertTrue(strip.isShown); assertFalse(strip.interactive); assertEquals(ViewGroup.FOCUS_BLOCK_DESCENDANTS, strip.descendantFocusability); assertTrue(SecureStore(context).scoreOverlayPinned); store.scoreOverlayPosition = "Top" }
-                device.pressDPadUp()
+                device.pressDPadCenter()
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("score-game:NFL:one")?.hasFocus() == true }
-                scenario.onActivity { assertEquals("Up focuses scores instead of changing channels", original, player!!.currentMediaItem!!.mediaId) }
+                scenario.onActivity { assertEquals("OK enters the pinned scores without changing channel", original, player!!.currentMediaItem!!.mediaId) }
                 scenario.onActivity { activity ->
                     assertEquals(android.view.Gravity.TOP, (activity.window.decorView.findViewWithTag<View>("sports-score-strip").layoutParams as android.widget.FrameLayout.LayoutParams).gravity)
                     snapshot = snapshot.copy(events = listOf(one.copy(scores = mapOf("nfl:SEA" to "14", "nfl:SF" to "3")), two), checked = System.currentTimeMillis())
@@ -7122,7 +7136,8 @@ class SpareDeviceTest {
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("score-game:NFL:two").performClick() }
                 device.pressBack(); release.countDown(); worker!!.submit {}.get(3, java.util.concurrent.TimeUnit.SECONDS)
                 scenario.onActivity { assertEquals("Cancel keeps the current game playing", original, player!!.currentMediaItem!!.mediaId) }
-                device.pressDPadCenter()
+                // With the bar pinned, Hold OK opens the channel's details.
+                holdCenter()
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("channel-scores")?.isShown == true }
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("channel-scores").performClick() }
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("score-game:NFL:two")?.isShown == true }

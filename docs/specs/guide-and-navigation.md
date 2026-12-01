@@ -118,3 +118,6 @@ microphone and display behavior still require [the onn checklist](../TESTING.md)
   plays, Up/Down step games (`stepSportsGame`, without opening the games bar; a failure shows
   as a notice), OK opens the bar and Hold OK the game's details (streams, scores). Chosen buttons use `GuideTheme.background(marker = true)`,
   an accent underline, instead of a tick.
+- 2026-11-30 (0.62.1): Up/Down never enter a pinned games bar; they change channel (or game).
+  With the bar on screen OK enters it and Hold OK opens details; the channel banner sits
+  above a bottom bar instead of being hidden.

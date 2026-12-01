@@ -3,6 +3,10 @@
 # "New: …" for something added, "Fixed: …" for a bug fix. Plain words, no technical detail.
 # scripts/version.py fails if the current version has no entry here.
 
+## 0.62.1
+New: Up and Down always change channel, even with the games bar showing. OK enters the bar, Hold OK shows details.
+Fixed: With the games bar showing, changing channel still shows the channel banner, just above the bar.
+
 ## 0.62.0
 New: Playlists update by themselves: the channel list once a day and the TV guide every 6 hours.
 New: Settings › Playlists is simpler: pick a playlist to update it, change its schedule, edit it or switch it off.

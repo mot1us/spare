@@ -1,7 +1,8 @@
 # Changelog
 
-## 0.62.1 — unreleased
+## 0.62.1 — 2026-11-30
 
+- Like a cable box, Up/Down always change channel in live TV, also with the games bar pinned on screen (it used to take Up). With the bar on screen, OK enters it and Hold OK opens the channel's details; without it, OK opens details as before. The bar's hint reads "OK Browse".
 - With the games bar pinned at the bottom, a channel change still shows the channel banner, just above the bar (it was hidden, found testing 0.62.0 on an onn). A bar that has just opened still clears it.
 
 ## 0.62.0 — 2026-11-30

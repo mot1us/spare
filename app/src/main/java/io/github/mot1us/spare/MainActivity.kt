@@ -2531,7 +2531,8 @@ class MainActivity : Activity() {
         val next = guide.programmes[guide.key(channel)]?.firstOrNull { it.start >= (show?.end ?: now) }
         val number = adapter.channels.indexOfFirst { it.id == channel.id && it.url == channel.url } + 1
         nowPlaying.update(channel, show, videoInfo[channel.id], now, number, next,
-            if (watchingSportsGame()) "OK Games    Hold OK Streams    ▲▼ Next game    Back Sports" else "OK Details    ← Last channel    Back Guide"); nowPlaying.reveal()
+            if (watchingSportsGame()) "OK Games    Hold OK Streams    ▲▼ Next game    Back Sports"
+                else if (aboveBar) "OK Games    Hold OK Details    ← Last channel    Back Guide" else "OK Details    ← Last channel    Back Guide"); nowPlaying.reveal()
         handler.postDelayed(hideNowPlaying, 2800)
     }
     private fun search() = searchWithQuery(query)
@@ -4636,11 +4637,7 @@ class MainActivity : Activity() {
             if (event.action == KeyEvent.ACTION_UP) scoreStripEntryPressed = false
             return true
         }
-        // A pinned games bar: Up enters it, except while a game from Sports plays, where Up/Down change game and OK enters it.
-        if (::scoreStrip.isInitialized && scoreStrip.isVisible && !scoreStrip.interactive && event.keyCode == KeyEvent.KEYCODE_DPAD_UP && !watchingSportsGame()) {
-            if (event.action == KeyEvent.ACTION_DOWN) { scoreStripEntryPressed = true; scoreStripOpen = true; syncScoreStrip(); scoreStrip.enter() }
-            return true
-        }
+        // A games bar on screen never takes Up or Down: they change channel (or game), like a cable box. OK enters the bar.
         if (::scoreStrip.isInitialized && scoreStrip.isVisible && scoreStrip.interactive) {
             if (event.keyCode == KeyEvent.KEYCODE_BACK) { if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) scoreStrip.releaseFocus(); return true }
             if (event.keyCode in listOf(KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_SEARCH)) { scoreStrip.releaseFocus() }
@@ -4696,13 +4693,17 @@ class MainActivity : Activity() {
             if (event.keyCode == KeyEvent.KEYCODE_INFO) { if (event.action == KeyEvent.ACTION_UP) showDetails(); return true }
             // A game picked in Sports (issues #12, #15): Up/Down and Channel +/- change game the way they change channel, to
             // the next or previous live game in the games bar's order, without opening the bar. OK opens the games bar.
-            if (watchingSportsGame()) {
+            val sportsGame = watchingSportsGame()
+            if (sportsGame) {
                 if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP || event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
                     if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) stepSportsGame(if (event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) 1 else -1)
                     return true
                 }
                 RemoteKeys.zap(event.keyCode)?.let { step -> if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) stepSportsGame(step); return true }
-                // Hold OK: this game's streams and scores (the details panel), as Hold OK on a Sports card offers them.
+            }
+            // During a game, or with the games bar pinned on screen: OK opens (enters) the games bar, and Hold OK the
+            // details panel (a game's streams and scores), as Hold OK on a Sports card offers them.
+            if (sportsGame || ::scoreStrip.isInitialized && scoreStrip.isVisible && !scoreStrip.interactive) {
                 if (event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER) {
                     if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 1) { okHeld = true; showDetails() }
                     if (event.action == KeyEvent.ACTION_UP && !event.isCanceled && !resumeAfterSleep()) openGamesBar()
