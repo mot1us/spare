@@ -3,6 +3,10 @@
 # "New: …" for something added, "Fixed: …" for a bug fix. Plain words, no technical detail.
 # scripts/version.py fails if the current version has no entry here.
 
+## 0.62.4
+New: Chosen options are underlined instead of ticked, everywhere, so nothing changes size when you pick it.
+Fixed: Holding OK on a league shows it as added right away, with a little pop.
+
 ## 0.62.3
 Fixed: The Sports calendar shows the games for the whole month, not only the days you move onto.
 

@@ -69,7 +69,7 @@ class PhoneSetupView(context: Context, private val received: (PhoneSetupResult) 
     /** The phone opened the form: shrink the code and point the viewer at their phone. */
     private fun connected() {
         main.removeCallbacks(renew)
-        title.text = "✓ Phone connected"
+        title.text = "Phone connected"
         steps.visibility = GONE; link.text = ""
         status.text = "Fill in the form on your phone and press Send. The details appear here for you to check before saving."
         code.animate().scaleX(0.6f).scaleY(0.6f).alpha(0.35f).setDuration(260).start()

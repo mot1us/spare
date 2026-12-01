@@ -4313,7 +4313,7 @@ class SpareDeviceTest {
             }
             // Opening the form on the phone tells the TV the scan worked.
             assertTrue(java.net.URL(link).openStream().bufferedReader().use { it.readText() }.contains("Send to TV"))
-            assertNotNull(device.wait(Until.findObject(By.text("✓ Phone connected")), 5000))
+            assertNotNull(device.wait(Until.findObject(By.text("Phone connected")), 5000))
             assertNull("The link is hidden once a phone is connected", device.findObject(By.textStartsWith("Or open http://")))
             val connection = java.net.URL(link).openConnection() as java.net.HttpURLConnection
             connection.requestMethod = "POST"; connection.doOutput = true
@@ -4578,6 +4578,56 @@ class SpareDeviceTest {
                 scenario.onActivity { MainActivity::class.java.getDeclaredMethod("closeSportsCalendar").apply { isAccessible = true }.invoke(it) }
                 val after = calls.size; Thread.sleep(1500)
                 assertTrue("Nothing loads after the calendar closes", calls.size <= after + 1)
+            } } finally { lifecycle.removeLifecycleCallback(fixture); store.saveSources(emptyList()); store.removeCache(source) }
+        }
+    }
+
+    /** Chosen options are underlined, never ticked, so choosing one never changes its size (owner, 2026-11-30). */
+    @Test fun chosenOptionsAreUnderlinedNotTicked() {
+        FixtureServer().use { server ->
+            val source = Source(name = "Underline fixture", kind = "m3u", url = "${server.base}/playlist.m3u", allowHttp = true)
+            val now = System.currentTimeMillis()
+            val snapshot = LiveSportsSnapshot(listOf(LiveEvent("u-nba", setOf("nba:POR", "nba:LAL"), now - 60000, league = "NBA"), LiveEvent("u-nfl", setOf("nfl:SEA", "nfl:SF"), now - 60000, league = "NFL")), now, setOf("NFL", "NBA"))
+            store.saveSources(listOf(source)); store.active = source.id
+            store.cache(source, Guide(listOf(Channel("u-feed", "News", "News", "${server.base}/channel1.mp4")), emptyMap())); store.markPlaylistRefreshed(source)
+            store.sportsLeagues = setOf("NFL", "NBA")
+            fun texts(view: View?): List<String> = when (view) { is TextView -> listOf(view.text.toString()); is android.view.ViewGroup -> (0 until view.childCount).flatMap { texts(view.getChildAt(it)) }; else -> emptyList() }
+            val lifecycle = androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance()
+            val fixture = androidx.test.runner.lifecycle.ActivityLifecycleCallback { activity, stage ->
+                if (activity is MainActivity && stage == androidx.test.runner.lifecycle.Stage.PRE_ON_CREATE) { activity.liveSportsLoader = { snapshot.copy(checked = System.currentTimeMillis()) }; activity.calendarSportsLoader = { _, _ -> snapshot } }
+            }
+            lifecycle.addLifecycleCallback(fixture)
+            try { ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.let { p -> p.repeatMode = Player.REPEAT_MODE_ONE; p.isPlaying } == true }
+                // Sports: NFL picked, then hold OK on NBA adds it; with the cursor still on NBA it shows as chosen.
+                scenario.onActivity { it.window.decorView.findViewWithTag<View>("sports-mode").performClick() }
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("sports-league:NFL")?.isShown == true }
+                scenario.onActivity { it.window.decorView.findViewWithTag<View>("sports-league:NFL").apply { requestFocus(); performClick() } }
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("sports-league:NFL")?.isSelected == true }
+                var width = 0
+                scenario.onActivity { activity -> activity.window.decorView.findViewWithTag<View>("sports-league:NBA").apply { width = this.width; requestFocus() } }
+                holdKey(KeyEvent.KEYCODE_DPAD_CENTER)
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("sports-league:NBA")?.let { nba -> nba.isSelected && nba.hasFocus() } == true }
+                Thread.sleep(400)
+                scenario.onActivity { activity ->
+                    val nba = activity.window.decorView.findViewWithTag<TextView>("sports-league:NBA")
+                    assertEquals("Choosing a league keeps its button's size", width, nba.width); assertEquals("NBA", nba.text.toString())
+                }
+                device.takeScreenshot(File(context.getExternalFilesDir(null), "underline-sports-bar.png"))
+                // Settings: chosen options and lists have no ticks.
+                scenario.onActivity { activity ->
+                    activity.window.decorView.findViewWithTag<View>("settings").performClick()
+                    activity.window.decorView.findViewWithTag<SettingsPanel>("settings-panel").selectSetting("Guide")
+                }
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("settings-option:Fast scrolling")?.isShown == true }
+                scenario.onActivity { it.window.decorView.findViewWithTag<View>("settings-option:Fast scrolling").requestFocus() }
+                device.waitForIdle(); Thread.sleep(800)
+                device.takeScreenshot(File(context.getExternalFilesDir(null), "underline-settings.png"))
+                scenario.onActivity { activity ->
+                    val shown = texts(activity.window.decorView.findViewWithTag("settings-panel"))
+                    assertTrue("No ticks in Settings: ${shown.filter { "✓" in it }}", shown.none { "✓" in it })
+                    assertTrue(activity.window.decorView.findViewWithTag<View>("settings-option:Fast scrolling").isSelected)
+                }
             } } finally { lifecycle.removeLifecycleCallback(fixture); store.saveSources(emptyList()); store.removeCache(source) }
         }
     }
@@ -6017,7 +6067,7 @@ class SpareDeviceTest {
                     val play = panel.findViewWithTag<View>("library-play")
                     assertNull("Remote Back leaves details; no on-screen Back button", panel.findViewWithTag<View>("library-back"))
                     val watch = panel.findViewWithTag<android.widget.Button>("library-detail-watchlist")
-                    assertEquals("✓ In Watchlist", watch.text.toString())
+                    assertEquals("★ In Watchlist", watch.text.toString())
                     watch.requestFocus()
                     panel.detail(OnDemand("movie:101", "Fixture movie", "Fixture cinema", description = "Updated provider metadata"),
                         { title, action -> android.widget.Button(activity).apply { text = title; setOnClickListener { action() } } },
@@ -6128,7 +6178,7 @@ class SpareDeviceTest {
                     assertEquals("A series opens on a season, not every episode at once", listOf("Season 1"), chosen)
                 }
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("library-favorite").performClick() }
-                waitFor(scenario) { it.window.decorView.findViewWithTag<android.widget.Button>("library-favorite").text.toString() == "✓ In Watchlist" && store.libraryFavorites(source).contains("series:1") }
+                waitFor(scenario) { it.window.decorView.findViewWithTag<android.widget.Button>("library-favorite").text.toString() == "★ In Watchlist" && store.libraryFavorites(source).contains("series:1") }
                 val beforeEpisodeRefresh = server.requests["/player_api.php"] ?: 0
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("library-refresh").apply { requestFocus(); performClick() } }
                 waitFor(scenario) {

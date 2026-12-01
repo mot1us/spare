@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.62.4 — 2026-11-30
+
+- No check marks anywhere: a chosen option is underlined instead (a short line under a settings option, a line along the bottom of a button, the applied theme preset), so choosing never changes an element's size. The line also shows while the cursor is still on it, in the focused ink; before, a league added with Hold OK looked unchosen until the cursor moved away. Holding OK on a league also gives the button a short pop. Watchlist titles use ★; "Reminder set", "Phone connected" and "Playlist added" lose their tick.
+
 ## 0.62.3 — 2026-11-30
 
 - The Sports calendar fills the whole month (issue #16): opening it or changing month loads each day in the background, one day at a time from the selected day outward with a short pause (ESPN rejects date ranges), so every day shows its game count without being visited, and a loaded day opens at once. Closing the calendar, a new month or new leagues stop the loading; a loaded day is kept for half an hour.

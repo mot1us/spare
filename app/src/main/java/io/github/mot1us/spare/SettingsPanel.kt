@@ -127,11 +127,12 @@ class SettingsPanel(context: Context, private val render: (String) -> Unit, priv
         val text = label(title, 13f); val subtitle = label(detail, 11f).apply { setTextColor(Color.LTGRAY) }
         val box = LinearLayout(context).apply {
             orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; isFocusableInTouchMode = true; isClickable = true
-            setPadding(dp(14), dp(9), dp(14), dp(9)); background = GuideTheme.background(resources.displayMetrics.density, 0x66323D4B); isSelected = selected
+            setPadding(dp(14), dp(9), dp(14), dp(9)); background = GuideTheme.background(resources.displayMetrics.density, 0x66323D4B, marker = true, short = true); isSelected = selected
             tag = "settings-option:$title"; contentDescription = title + (if (selected) ", selected" else "") + if (detail.isEmpty()) "" else ". $detail"
             val labels = LinearLayout(context).apply { orientation = VERTICAL; addView(text); if (detail.isNotEmpty()) addView(subtitle) }
-            addView(labels, LayoutParams(0, -2, 1f)); if (selected) addView(label("✓", 14f))
-            setOnFocusChangeListener { _, focused -> text.setTextColor(if (focused) GuideTheme.focusText else Color.WHITE); subtitle.setTextColor(if (focused) GuideTheme.focusText else Color.LTGRAY); if (childCount > 1) (getChildAt(1) as TextView).setTextColor(if (focused) GuideTheme.focusText else Color.WHITE) }
+            // A chosen option is underlined (see GuideTheme.marked), not ticked.
+            addView(labels, LayoutParams(0, -2, 1f))
+            setOnFocusChangeListener { _, focused -> text.setTextColor(if (focused) GuideTheme.focusText else Color.WHITE); subtitle.setTextColor(if (focused) GuideTheme.focusText else Color.LTGRAY) }
             setOnClickListener { execute() }
             setOnKeyListener { _, key, event -> when (key) {
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> { if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) execute(); true }
@@ -163,11 +164,12 @@ class SettingsPanel(context: Context, private val render: (String) -> Unit, priv
             override fun getItemCount() = values.size
             override fun onCreateViewHolder(parent: android.view.ViewGroup, type: Int) = ChoiceHolder(label("", 12f).apply {
                 isFocusableInTouchMode = true; isClickable = true; setPadding(dp(12), 0, dp(8), 0)
-                setTextColor(GuideTheme.ink()); background = GuideTheme.background(resources.displayMetrics.density)
+                setTextColor(GuideTheme.ink()); background = GuideTheme.background(resources.displayMetrics.density, marker = true, short = true)
                 layoutParams = androidx.recyclerview.widget.RecyclerView.LayoutParams(-1, dp(38))
             })
             override fun onBindViewHolder(holder: ChoiceHolder, position: Int) {
-                holder.label.text = (if (checked(position)) "✓  " else "    ") + values[position]
+                holder.label.text = values[position]; holder.label.isSelected = checked(position)
+                holder.label.contentDescription = values[position] + if (checked(position)) ", selected" else ""
                 holder.label.setOnClickListener { choose(position); notifyItemChanged(position) }
                 holder.label.setOnKeyListener { _, key, event -> when (key) {
                     KeyEvent.KEYCODE_DPAD_LEFT -> { if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) focusNavigation(); true }

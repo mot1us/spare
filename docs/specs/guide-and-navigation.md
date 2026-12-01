@@ -124,3 +124,6 @@ microphone and display behavior still require [the onn checklist](../TESTING.md)
 - 2026-11-30 (0.62.2): OK in full screen is details again (0.62.0/0.62.1 made it the games
   bar). Holding the arrow toward the games bar (`gamesBarKey`: Down for a bottom bar, Up for a
   top one) opens it; that arrow changes channel or game on release, the other on press.
+- 2026-11-30 (0.62.4): No ticks in the UI. `GuideTheme.marked` draws a chosen control's line
+  (short under a wide row's left edge, `short = true`); `GuideTheme.background(marker = true)`
+  keeps it in the focused state too, in the focused ink. Watchlist marks are ★.

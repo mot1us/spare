@@ -229,7 +229,7 @@ internal class CatalogShelves(context: Context, private val images: LogoLoader) 
                     holder.box.appearance()
                     holder.box.tag = "library-item:${item.key}"
                     holder.box.contentDescription = "${item.title}. ${item.detail}" + if (favorite) ". In Watchlist" else ""
-                    holder.box.bind(item.key, LibraryPosterTile.Content((if (favorite) "✓ " else "") + item.title, favoriteLabels[item.key] ?: item.detail, item.poster), images, http, item.requestPoster, decode)
+                    holder.box.bind(item.key, LibraryPosterTile.Content((if (favorite) "★ " else "") + item.title, favoriteLabels[item.key] ?: item.detail, item.poster), images, http, item.requestPoster, decode)
                     view.setOnClickListener { items.getOrNull(holder.bindingAdapterPosition)?.select?.invoke() }
                     view.setOnLongClickListener { items.getOrNull(holder.bindingAdapterPosition)?.longPress?.let { it(); true } ?: false }
                     view.setOnFocusChangeListener { _, active -> if (active) { val at = holder.bindingAdapterPosition; id?.let { positions[it] = at; current = it }; items.getOrNull(at)?.let { focused?.invoke(it) } } }

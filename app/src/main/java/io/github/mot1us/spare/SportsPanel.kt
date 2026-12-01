@@ -148,7 +148,7 @@ class SportsPanel(context: Context, private val button: (String, () -> Unit) -> 
     private fun updateReminder(game: SportsGame) {
         reminder.isVisible = actionsOpen && game.state == "pre"
         reminder.isEnabled = game.state == "pre"
-        reminder.text = if (hasReminder(game)) "Reminder set ✓" else "Remind me"
+        reminder.text = if (hasReminder(game)) "Reminder set" else "Remind me"
     }
     private var nostalgiaLoading = false
     private val progress = TuningBar(context).apply { isIndeterminate = true; tag = "sports-loading"; visibility = INVISIBLE }
@@ -294,7 +294,8 @@ class SportsPanel(context: Context, private val button: (String, () -> Unit) -> 
         availableLeagues = leagues.toSet(); leagueChoices.removeAllViews(); leagueControls.clear()
         SportsLeagues.all.filter { it.id in leagues }.forEach { league ->
             val control = button(league.name) { leagueSelected(league.id) }.apply {
-                setOnLongClickListener { leagueHeld(league.id); true }
+                // Hold OK adds or removes the league; the button pops so the change shows while the cursor is still on it.
+                setOnLongClickListener { leagueHeld(league.id); pop(this); true }
                 tag = "sports-league:${league.id}"; textSize = 11f; isSelected = league.id in (if (calendarOpen) calendarLeagues else shownLeagues())
                 text = league.name
                 contentDescription = league.name + if (isSelected) ", selected" else ""
@@ -317,6 +318,10 @@ class SportsPanel(context: Context, private val button: (String, () -> Unit) -> 
         showGames(); loading(league?.let { "Loading ${SportsLeagues.label(it)}…" } ?: "Finding live games…")
         markLeagues()
         if (hadFocus) focusLeagueFilter()
+    }
+    private fun pop(view: View) {
+        view.animate().cancel(); view.scaleX = 1f; view.scaleY = 1f
+        view.animate().scaleX(1.12f).scaleY(1.12f).setDuration(110).withEndAction { view.animate().scaleX(1f).scaleY(1f).setDuration(160).start() }.start()
     }
     /** The selected league's button is marked (an accent line, not a tick); with the calendar open, the league it lists. */
     private fun markLeagues() {

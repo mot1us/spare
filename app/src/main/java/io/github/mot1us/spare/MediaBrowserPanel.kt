@@ -279,7 +279,7 @@ class MediaBrowserPanel(context: Context, button: (String, () -> Unit) -> Button
                 holder.box.tag = "library-item:${item.key}"
                 holder.box.contentDescription = item.status?.let { "${it.label}. " }.orEmpty() + "${item.title}. ${item.detail}" + if (favorite) ". In Watchlist" else ""
                 holder.box.bind(item.key, LibraryPosterTile.Content(
-                    (if (favorite) "✓ " else "") + item.title, favoriteLabels[item.key] ?: item.detail, item.poster, if (favorite && postersOnly) "✓" else "", item.status,
+                    (if (favorite) "★ " else "") + item.title, favoriteLabels[item.key] ?: item.detail, item.poster, if (favorite && postersOnly) "★" else "", item.status,
                 ), images, artworkHttp, item.requestPoster, tileDecode)
                 holder.box.setOnClickListener { if (contentsAvailable) { hideKeyboard(); shownRows.getOrNull(holder.bindingAdapterPosition)?.select?.invoke() } }
                 holder.box.setOnLongClickListener { shownRows.getOrNull(holder.bindingAdapterPosition)?.longPress?.let { it(); true } ?: false }
@@ -469,7 +469,7 @@ class MediaBrowserPanel(context: Context, button: (String, () -> Unit) -> Button
     }
     private var savedNow = false
     private var detailWatch: Button? = null
-    private fun watchLabel(saved: Boolean) = if (saved) "✓ In Watchlist" else "Add to Watchlist"
+    private fun watchLabel(saved: Boolean) = if (saved) "★ In Watchlist" else "Add to Watchlist"
     fun favoriteTitle(item: OnDemand?, saved: Boolean, canMarkWatched: Boolean = false, allWatched: Boolean = false) {
         savedNow = saved; detailWatch?.text = watchLabel(saved)
         // A movie's details page has its own Watchlist button beside Play; the tab line shows one only where that is missing.

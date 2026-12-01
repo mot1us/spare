@@ -113,7 +113,9 @@ class ThemeEditor(context: Context, private val store: SecureStore, private val 
                     ThemePresets.apply(store, preset)
                 }.apply { tag = "theme-preset:${preset.name}"; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), 0, dp(8), 0); maxLines = 2 }
                 val focus = row.onFocusChangeListener
-                row.setOnFocusChangeListener { view, active -> focus?.onFocusChange(view, active); previewPreset = if (active) preset else previewPreset?.takeUnless { it == preset }; refreshPreview() }
+                // The applied preset is underlined, not ticked; focus repaints the row, so the line is drawn again after it.
+                fun mark() { if (ThemePresets.applied(store, preset)) row.background = GuideTheme.marked(controlBackground(row.hasFocus()), resources.displayMetrics.density, if (row.hasFocus()) contrastingInk(accent()) else accent(), short = true) }
+                row.setOnFocusChangeListener { view, active -> focus?.onFocusChange(view, active); mark(); previewPreset = if (active) preset else previewPreset?.takeUnless { it == preset }; refreshPreview() }
                 // Two-tone chip: the palette's background with its accent, so each preset's mood shows before applying it.
                 val colors = GuideTheme.palettes.first { it.name == preset.palette }
                 val swatch = android.graphics.drawable.LayerDrawable(arrayOf(
@@ -124,7 +126,8 @@ class ThemeEditor(context: Context, private val store: SecureStore, private val 
                 row.setCompoundDrawables(swatch, null, null, null); row.compoundDrawablePadding = dp(12)
                 updates.add {
                     val selected = ThemePresets.applied(store, preset)
-                    row.text = "${preset.name}${if (selected) "  ✓" else ""}\n${preset.description}"
+                    row.text = "${preset.name}\n${preset.description}"
+                    row.background = controlBackground(row.hasFocus()); mark()
                     row.contentDescription = "${preset.name}, ${preset.description}${if (selected) ", applied" else ""}. OK to apply."
                 }
                 rows.addView(row, LayoutParams(-1, dp(43)).apply { bottomMargin = dp(4) })

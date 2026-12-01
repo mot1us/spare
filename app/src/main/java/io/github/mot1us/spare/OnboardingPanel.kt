@@ -91,7 +91,7 @@ class OnboardingPanel(context: Context, private val store: SecureStore, private 
         if (hasPlaylist()) {
             title.text = "Your playlist is ready"
             hint.text = "Next, a few quick choices."
-            content.addView(TextView(context).apply { text = "✓  Playlist added"; textSize = 18f; setTextColor(Color.WHITE); typeface = AppFont.face(true) })
+            content.addView(TextView(context).apply { text = "Playlist added"; textSize = 18f; setTextColor(Color.WHITE); typeface = AppFont.face(true) })
             return action("Continue", "onboarding-next") { show(1) }
         }
         title.text = "Welcome to Spare"
