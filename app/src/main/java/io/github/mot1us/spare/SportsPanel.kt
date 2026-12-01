@@ -296,7 +296,7 @@ class SportsPanel(context: Context, private val button: (String, () -> Unit) -> 
             val control = button(league.name) { leagueSelected(league.id) }.apply {
                 setOnLongClickListener { leagueHeld(league.id); true }
                 tag = "sports-league:${league.id}"; textSize = 11f; isSelected = league.id in (if (calendarOpen) calendarLeagues else shownLeagues())
-                text = (if (isSelected) "✓  " else "") + league.name
+                text = league.name
                 contentDescription = league.name + if (isSelected) ", selected" else ""
                 leagueChoices.addView(this, LayoutParams(-2, dp(34)).apply { marginEnd = dp(6) })
             }
@@ -318,11 +318,11 @@ class SportsPanel(context: Context, private val button: (String, () -> Unit) -> 
         markLeagues()
         if (hadFocus) focusLeagueFilter()
     }
-    /** The selected league's button has a tick; with the calendar open, the league it lists. */
+    /** The selected league's button is marked (an accent line, not a tick); with the calendar open, the league it lists. */
     private fun markLeagues() {
         val marked = if (calendarOpen) calendarLeagues else shownLeagues()
         leagueControls.forEach { (id, control) ->
-            control.isSelected = id in marked; control.text = (if (control.isSelected) "✓  " else "") + SportsLeagues.label(id)
+            control.isSelected = id in marked; control.text = SportsLeagues.label(id)
             control.contentDescription = SportsLeagues.label(id) + if (control.isSelected) ", selected" else ""
         }
     }
@@ -717,13 +717,13 @@ class SportsPanel(context: Context, private val button: (String, () -> Unit) -> 
         refreshHeroBadge(game)
         val teams = SportsCardContent.teams(display, hidden)
         setTextChanged(heroTitle, styledTeams(teams, false, false, if (actionsOpen) "  vs  " else "\n"))
-        setTextChanged(heroScore, if (hidden) "Score hidden" else if (display.state == "pre") GuideClock.time(game.start) else if (display.status == SportsScoreDelay.WAITING) "Score delayed" else if (display.scores.isEmpty() && SportsLeagues.fights(game.leagueId)) (if (display.state == "post") "Final" else "Fight night") else if (display.scores.isEmpty()) "Score unavailable" else display.teams.joinToString("   :   ") { display.scores[it.id] ?: "–" })
+        setTextChanged(heroScore, if (hidden) "Score hidden" else if (display.state == "pre") (display.status.takeIf { SportsLeagues.field(game.leagueId) && it.isNotBlank() } ?: GuideClock.time(game.start)) else if (display.scores.isEmpty() && SportsLeagues.field(game.leagueId)) (if (display.state == "post") "Final" else "Live") else if (display.status == SportsScoreDelay.WAITING) "Score delayed" else if (display.scores.isEmpty() && SportsLeagues.fights(game.leagueId)) (if (display.state == "post") "Final" else "Fight night") else if (display.scores.isEmpty()) "Score unavailable" else display.teams.joinToString("   :   ") { display.scores[it.id] ?: "–" })
         heroScore.setTextColor(if (!hidden && display.live(System.currentTimeMillis())) 0xFFB6F3CE.toInt() else Color.WHITE)
         heroRecords.visibility = GONE
         val situation = SportsCardContent.situation(display, hidden)
         // An upcoming game's status is its date; say it once.
-        val date = GuideClock.sportsDate(game.start); val status = SportsText.status(display, hidden, System.currentTimeMillis())
-        val schedule = if (status == date) date else "$date · $status"
+        val date = SportsEvents.date(game); val status = SportsText.status(display, hidden, System.currentTimeMillis())
+        val schedule = if (status == date || display.state == "pre" && date != GuideClock.sportsDate(game.start)) date else "$date · $status"
         val network = game.networks.joinToString(" · ").ifBlank { "Broadcast to be announced" }
         setTextChanged(heroDetail, "$schedule\n" + if (situation.isNotBlank()) "$network · $situation" else network)
     }
@@ -734,7 +734,7 @@ class SportsPanel(context: Context, private val button: (String, () -> Unit) -> 
         chooseStreams.isVisible = actionsOpen && game.live(System.currentTimeMillis())
         updateReminder(game)
         if (changed || artworkHidden(game)) { pictures.bind(backdrop, ""); credit.text = ""; crests.isVisible = !preview }
-        game.teams.forEachIndexed { i, team -> bindCrest(logos, crestViews[i], game.logos[team.id].orEmpty().ifBlank { team.logo }, .88f) }
+        crestViews.forEachIndexed { i, view -> val team = game.teams.getOrNull(i); bindCrest(logos, view, team?.let { game.logos[it.id].orEmpty().ifBlank { it.logo } }.orEmpty(), .88f) }
         if (changed || artworkHidden(game)) removeCallbacks(loadHeroArt); if (changed && !scoresHidden(game)) postDelayed(loadHeroArt, 150)
     }
     private fun showArtwork(key: String, url: String, attribution: String) {
@@ -808,7 +808,7 @@ class SportsPanel(context: Context, private val button: (String, () -> Unit) -> 
         myTeamsButton.isSelected = !calendarOpen && selected == "followed"
         dateButton.isSelected = calendarOpen || selected?.startsWith("date:") == true
         // A fight promotion's Today lists its recent and next fight nights, which are rarely today.
-        val fightLeague = selectedLeague?.let(SportsLeagues::fights) == true
+        val fightLeague = selectedLeague?.let(SportsLeagues::events) == true
         val schedule = when (selected) {
             "live" -> "Live now"
             "followed" -> "My teams"
@@ -838,8 +838,8 @@ class SportsPanel(context: Context, private val button: (String, () -> Unit) -> 
         restoringLeague = false
         scheduleValue = selected
         val schedule = markSchedule()
-        val fightLeague = selectedLeague?.let(SportsLeagues::fights) == true
-        val noun = if (fightLeague) "fight night" else "game"
+        val fightLeague = selectedLeague?.let(SportsLeagues::events) == true
+        val noun = if (selectedLeague?.let(SportsLeagues::fights) == true) "fight night" else if (fightLeague) "event" else "game"
         setTextChanged(headerTitle, leagueTitle())
         val now = System.currentTimeMillis()
         setTextChanged(contextLine, if (scanning && next.isEmpty()) "$schedule · Checking games…"
@@ -1133,7 +1133,7 @@ class SportsPanel(context: Context, private val button: (String, () -> Unit) -> 
     }
     private fun drawCard(holder: GameCard, game: SportsGame) {
         if (holder.box.tag != game.key) return
-        game.teams.forEachIndexed { index, team -> bindCrest(cardLogos, holder.logos[index], game.logos[team.id].orEmpty().ifBlank { team.logo }) }
+        holder.logos.forEachIndexed { index, view -> val team = game.teams.getOrNull(index); bindCrest(cardLogos, view, team?.let { game.logos[it.id].orEmpty().ifBlank { it.logo } }.orEmpty()) }
     }
     private fun currentCardGame(holder: GameCard): SportsGame? =
         gamePositions[holder.box.tag as? String]?.let(games::getOrNull)?.also { holder.game = it }
@@ -1166,18 +1166,22 @@ class SportsPanel(context: Context, private val button: (String, () -> Unit) -> 
         val textState = teams to active
         if (holder.textState != textState) {
             holder.textState = textState
-            teams.forEachIndexed { index, team ->
-                setTextChanged(holder.teamNames[index], team.name)
-                setTextChanged(holder.teamRecords[index], team.record?.let { "($it)" }.orEmpty())
-                holder.teamRecords[index].isVisible = team.record != null
+            // A race or tournament has one name; clear the second line a recycled card may still show.
+            holder.teamNames.indices.forEach { index -> val team = teams.getOrNull(index)
+                setTextChanged(holder.teamNames[index], team?.name.orEmpty())
+                setTextChanged(holder.teamRecords[index], team?.record?.let { "($it)" }.orEmpty())
+                holder.teamRecords[index].isVisible = team?.record != null
             }
         }
         val color = if (active) GuideTheme.focusText else Color.WHITE
         holder.teamNames.forEach { it.setTextColor(color) }; holder.teamRecords.forEach { it.setTextColor(if (active) GuideTheme.focusText else 0xFFB6C6D6.toInt()) }
         holder.detail.setTextColor(if (active) GuideTheme.focusText else 0xFFDCE7F1.toInt()); holder.date.setTextColor(if (active) GuideTheme.focusText else 0xFFC3D1DF.toInt()); holder.stream.setTextColor(if (active) GuideTheme.focusText else 0xFFB5C5D3.toInt())
-        if (holder.dateStart != game.start) { holder.dateStart = game.start; holder.dateText = SportsLeagues.label(game) + " · " + GuideClock.sportsDate(game.start) }
+        if (holder.dateStart != game.start) { holder.dateStart = game.start; holder.dateText = SportsLeagues.label(game) + " · " + SportsEvents.date(game) }
         val situation = SportsCardContent.situation(display, hidden)
-        val status = if (display.state != "pre") SportsText.status(display, hidden, System.currentTimeMillis()).removePrefix("LIVE · ") else game.networks.joinToString(" · ").ifBlank { "Broadcast to be announced" }
+        // A race or tournament's leaders are already its score line; its detail is where to watch.
+        val field = SportsLeagues.field(game.leagueId)
+        val status = if (display.state != "pre" && !field) SportsText.status(display, hidden, System.currentTimeMillis()).removePrefix("LIVE · ")
+            else if (field && display.state == "post") "" else game.networks.joinToString(" · ").ifBlank { "Broadcast to be announced" }
         setTextChanged(holder.detail, listOf(status, situation).filter { it.isNotBlank() }.joinToString(" · "))
         setTextChanged(holder.date, holder.dateText); cardStream(game).let { holder.stream.show(it, streamLooking(game, it)) }
         val scoreboard = SportsCardContent.scoreboard(display, hidden, if (display.state == "pre") GuideClock.time(game.start) else "")

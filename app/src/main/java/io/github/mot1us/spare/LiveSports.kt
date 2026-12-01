@@ -7,7 +7,9 @@ import java.time.format.DateTimeFormatter
 
 data class LiveEvent(val id: String, val teams: Set<String>, val start: Long, val state: String = "in", val networks: List<String> = emptyList(), val scores: Map<String, String> = emptyMap(), val logos: Map<String, String> = emptyMap(), val status: String = "", val scoreboard: Boolean = true, val league: String = "", val records: Map<String, String> = emptyMap(), val situation: String = "", val possession: String = "",
     /** A fight night's name ("UFC 324: Gaethje vs. Pimblett"); empty for team games. */
-    val event: String = "")
+    val event: String = "",
+    /** When a race or tournament ends (golf and tennis run for days); 0 for games, which end about 8 hours after they start. */
+    val end: Long = 0)
 data class LiveSportsSnapshot(val events: List<LiveEvent>, val checked: Long, val leagues: Set<String>) {
     fun fresh(now: Long) = now - checked in 0..120000L
     /** A partial reply must not erase leagues whose requests are still pending. */
@@ -52,6 +54,7 @@ object LiveSports {
     fun parse(text: String, league: String, now: Long, onlyLive: Boolean = true, includeCompleted: Boolean = false): List<LiveEvent> {
         require(league in SportsLeagues.byId)
         if (SportsLeagues.fights(league)) return fights(text, league, now, onlyLive, includeCompleted)
+        if (SportsLeagues.field(league)) return fieldEvents(text, league, now, onlyLive, includeCompleted)
         val entries = JSONObject(text).getJSONArray("events"); require(entries.length() <= 500)
         val result = mutableListOf<LiveEvent>()
         for (index in 0 until entries.length()) {
@@ -157,6 +160,76 @@ object LiveSports {
             }
             result.add(LiveEvent(event.optString("id").take(80), fighters.map { it.first }.toSet(), start, if (live) "in" else if (completed) "post" else "pre",
                 networks.filter { it.isNotBlank() }.distinct(), emptyMap(), flags, status, league = league, records = records, event = event.optString("name").take(120)))
+        }
+        return result.distinctBy { it.id }
+    }
+    /**
+     * Races and tournaments: one card per race weekend or tournament, with its leaders as the status. A race weekend's card
+     * is its race (the last session), not Friday practice. Golf and tennis run for days, so their cards carry an end time.
+     */
+    internal fun fieldEvents(text: String, league: String, now: Long, onlyLive: Boolean, includeCompleted: Boolean): List<LiveEvent> {
+        val entries = JSONObject(text).getJSONArray("events"); require(entries.length() <= 500)
+        val path = SportsLeagues.byId.getValue(league).path
+        val golf = path.startsWith("golf/"); val tennis = path.startsWith("tennis/")
+        fun time(value: String) = runCatching { java.time.OffsetDateTime.parse(value).toInstant().toEpochMilli() }.getOrNull()
+        fun short(side: JSONObject) = side.optJSONObject("athlete")?.let { it.optString("shortName").ifBlank { it.optString("displayName") } }.orEmpty().trim().take(40)
+        fun score(side: JSONObject) = (side.optJSONObject("score")?.optString("displayValue") ?: side.optString("score")).trim().takeIf { it.matches(Regex("[-+]?[0-9]{1,3}|E")) }
+        fun days(from: Long, until: Long) = SportsEvents.days(from, until)
+        val result = mutableListOf<LiveEvent>()
+        for (index in 0 until entries.length()) {
+            val event = entries.optJSONObject(index) ?: continue
+            val name = event.optString("name").trim().take(100)
+            val id = SportsEvents.id(league, event.optString("id"), name) ?: continue
+            val sessions = event.optJSONArray("competitions")
+            val competitions = (0 until minOf(sessions?.length() ?: 0, 12)).mapNotNull { sessions?.optJSONObject(it) }
+            val main = competitions.lastOrNull { it.optJSONObject("type")?.optString("abbreviation") == "Race" } ?: competitions.lastOrNull()
+            val start = time(main?.optString("date").orEmpty()) ?: time(event.optString("date")) ?: continue
+            val listed = time(event.optString("endDate"))
+            val end = when {
+                path.startsWith("racing/") -> start + 4 * 3600000L
+                // A golf event's end date is the start of its final day; a tennis event's is the end of it.
+                golf && listed != null && listed >= start -> listed + 24 * 3600000L
+                listed != null && listed > start -> listed
+                else -> start + 24 * 3600000L
+            }
+            if (end - start > 21 * 86400000L) continue
+            val type = (main?.optJSONObject("status") ?: event.optJSONObject("status"))?.optJSONObject("type") ?: event.optJSONObject("status")?.optJSONObject("type")
+                // A tournament weeks away may have no status yet: it is upcoming.
+                ?: JSONObject().put("state", "pre")
+            val completed = type.optBoolean("completed") || type.optString("state") == "post"
+            val live = type.optString("state") == "in" && !completed && start <= now + 60000L && now < end + 6 * 3600000L
+            val upcoming = !onlyLive && !completed && type.optString("state") != "in"
+            if (!live && !upcoming && !(includeCompleted && completed)) continue
+            if (upcoming && !includeCompleted && end < now) continue
+            if (kotlin.math.abs(start - now) > 370 * 86400000L) continue
+            val sides = main?.optJSONArray("competitors")
+            val field = (0 until minOf(sides?.length() ?: 0, 400)).mapNotNull { sides?.optJSONObject(it) }.sortedBy { it.optInt("order", Int.MAX_VALUE) }
+            val winner = field.firstOrNull { it.optBoolean("winner") } ?: field.firstOrNull()
+            val matches = if (!tennis) emptyList() else {
+                val groupings = event.optJSONArray("groupings")
+                (0 until minOf(groupings?.length() ?: 0, 8)).mapNotNull { groupings?.optJSONObject(it) }
+                    .filter { it.optJSONObject("grouping")?.optString("displayName").orEmpty().contains("Singles") }
+                    .flatMap { group -> val list = group.optJSONArray("competitions"); (0 until minOf(list?.length() ?: 0, 200)).mapNotNull { list?.optJSONObject(it) } }
+            }
+            val status = when {
+                tennis && live -> matches.firstOrNull { it.optJSONObject("status")?.optJSONObject("type")?.optString("state") == "in" }?.optJSONArray("competitors")
+                    ?.let { pair -> if (pair.length() == 2) "Now: ${short(pair.getJSONObject(0))} vs ${short(pair.getJSONObject(1))}" else null } ?: "Tournament on · ${days(start, end)}"
+                tennis -> if (completed) "Final" else days(start, end)
+                completed && winner != null && short(winner).isNotEmpty() -> "Final · ${short(winner)} won" + (if (golf) score(winner)?.let { " at $it" }.orEmpty() else "")
+                completed -> "Final"
+                live && golf -> listOf("Round ${(main?.optJSONObject("status") ?: event.optJSONObject("status"))?.optInt("period") ?: 0}".takeUnless { it == "Round 0" })
+                    .plus(field.take(3).mapNotNull { side -> score(side)?.let { "${short(side)} $it" } }).filterNotNull().joinToString(" · ").ifBlank { "In progress" }
+                live -> field.firstOrNull()?.let(::short)?.takeIf { it.isNotEmpty() }?.let { "Leader: $it" } ?: "Race on"
+                golf -> days(start, end)
+                else -> ""
+            }
+            val networks = mutableListOf<String>()
+            (listOfNotNull(main) + matches.take(40)).forEach { competition -> competition.optJSONArray("broadcasts")?.let { array -> for (i in 0 until minOf(array.length(), 20)) {
+                val names = array.optJSONObject(i)?.optJSONArray("names") ?: continue
+                for (n in 0 until minOf(names.length(), 20)) names.optString(n).trim().takeIf { it.isNotEmpty() }?.let { networks.add(it.take(80)) }
+            } } }
+            result.add(LiveEvent(event.optString("id").take(80), setOf(id), start, if (live) "in" else if (completed) "post" else "pre", networks.distinct().take(12),
+                status = status.take(120), league = league, event = name, end = end))
         }
         return result.distinctBy { it.id }
     }

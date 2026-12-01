@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.62.0 — 2026-11-30
+
+- Playlists keep themselves up to date: each channel list now updates once a day by default (it was manual unless changed, so a playlist could keep a Halloween category into December), and the TV guide every 6 hours. A playlist still on the old "Manual" setting moves to the daily default; a chosen interval stays. An overdue update also runs when Spare opens.
+- Settings › Playlists is one row per playlist (on or off, main, when it last updated) plus Add playlist. Each playlist's own page holds Update now, Use this playlist, Make main playlist, Browse channels, Channel list updates, TV guide updates (each with "Also when Spare starts"), Connection limit and Edit or remove, and Back returns to the list.
+- Update now on a playlist other than the main one shows its new channels and categories straight away; before, they appeared only after Spare restarted.
+- Changing channel shows the channel the way a cable box does: its number (its place in the list, the number typed to reach it) and name, what's on with its progress, and what's next; Left (last channel) shows it too. The 0.61.0 "▼ Next channel" / "▲ Previous channel" wording is gone (issue #11 feedback).
+- While a game from Sports plays, Up/Down change game like Channel +/- (Down next, Up previous) without opening the games bar; OK opens the games bar and Hold OK the game's streams and scores (the onn remote has no Info key), and the banner says so. A pinned bar no longer takes Up during a game (issues #12, #15 feedback).
+- The games bar labels college and soccer teams by their code ("HCU 29") instead of ESPN's team number ("2277 29").
+- Fast scrolling is gentler: one row a step, then two after about a second, then four, instead of 3 and 8.
+- A chosen button (a league in the Sports bar, a choice in first-run setup) is marked by a short accent line under its label instead of a tick, so it keeps its width.
+- Theme presets Nostalgia, Synthwave, Stadium and Gilded are replaced by Slate, Lagoon, Forest and Cobalt. Their styles and palettes stay available in the theme editor.
+- Sports adds Formula 1, IndyCar, NASCAR Cup, PGA Tour, LPGA, DP World Tour, ATP and WTA tennis (issue #9, part two), off until turned on in Settings › Sports › Leagues. A card is a race weekend (its race) or a tournament, named for it, with its leaders in place of a score ("Round 2 · S. Kim -8", "Final · K. Antonelli won", "Now: J. Sinner vs C. Alcaraz"), and a tournament shows its days. Streams come only from listings or event channels that name the race or tournament. Cricket is not included: ESPN's public scoreboards have no usable cricket schedule.
+
 ## 0.61.1 — 2026-11-30
 
 - Settings › Guide › Fast scrolling turns the held Up/Down speed-up on or off (on by default; off moves one row a step, as before 0.61.0). The categories list speeds up too, with the same still label naming the category; a fast run stops at either end, and only a single Up from the first category leaves the list.

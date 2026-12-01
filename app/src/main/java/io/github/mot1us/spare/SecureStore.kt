@@ -204,9 +204,14 @@ class SecureStore(private val context: Context) {
         }
     }
     fun cached(source: Source): Guide? = cachedLineup(source)?.copy(programmes = cachedProgrammes(source))
-    fun refreshPolicy(source: Source) = RefreshPolicy(preferences.getInt("playlist-hours-${source.id}", 0), preferences.getInt("epg-hours-${source.id}", 6), preferences.getBoolean("playlist-launch-${source.id}", false), preferences.getBoolean("epg-launch-${source.id}", false))
+    // Before 0.62.0 the channel list was manual unless changed, so categories went stale (a Halloween category in
+    // December). The schedule moved to a new key: an old manual setting becomes the daily default, a chosen interval stays.
+    fun refreshPolicy(source: Source) = RefreshPolicy(
+        if (preferences.contains("playlist-update-hours-${source.id}")) preferences.getInt("playlist-update-hours-${source.id}", RefreshPolicy.PLAYLIST_HOURS)
+        else preferences.getInt("playlist-hours-${source.id}", 0).takeIf { it > 0 } ?: RefreshPolicy.PLAYLIST_HOURS,
+        preferences.getInt("epg-hours-${source.id}", RefreshPolicy.EPG_HOURS), preferences.getBoolean("playlist-launch-${source.id}", false), preferences.getBoolean("epg-launch-${source.id}", false))
     fun setRefreshPolicy(source: Source, policy: RefreshPolicy) { preferences.edit {
-        putInt("playlist-hours-${source.id}", policy.playlistHours); putInt("epg-hours-${source.id}", policy.epgHours)
+        putInt("playlist-update-hours-${source.id}", policy.playlistHours); putInt("epg-hours-${source.id}", policy.epgHours)
         putBoolean("playlist-launch-${source.id}", policy.playlistOnLaunch); putBoolean("epg-launch-${source.id}", policy.epgOnLaunch)
     } }
     fun epgRefreshed(source: Source) = preferences.getLong("epg-refreshed-${source.id}", 0)
@@ -296,7 +301,7 @@ class SecureStore(private val context: Context) {
         delete("cache-${source.id}.enc")
         delete("sports-replays-${source.id}.enc")
         listOf("lineup-${source.id}.enc", "local-matches-${source.id}.enc", "epg-${source.id}.enc", "guide-url-${source.id}.enc", "library-${source.id}-movie.enc", "library-${source.id}-series.enc", "watch-${source.id}.enc", "library-favorites-${source.id}.enc").forEach { delete(it) }
-        preferences.edit { listOf("provider-cache-pending", "legacy-provider", "min-height", "sixty", "excluded-fps", "groups", "stream-format", "video-info", "unavailable", "favorites", "last", "previous", "category-order", "playlist-refreshed", "channel-captions", "library-metadata", "provider-quality", "archive-metadata", "recent", "playlist-hours", "epg-hours", "epg-refreshed", "epg-cache", "epg-mapping", "epg-full-attempt", "epg-full-window", "playlist-launch", "epg-launch", "refresh-error").forEach { remove("$it-${source.id}") } }
+        preferences.edit { listOf("provider-cache-pending", "legacy-provider", "min-height", "sixty", "excluded-fps", "groups", "stream-format", "video-info", "unavailable", "favorites", "last", "previous", "category-order", "playlist-refreshed", "channel-captions", "library-metadata", "provider-quality", "archive-metadata", "recent", "playlist-hours", "playlist-update-hours", "epg-hours", "epg-refreshed", "epg-cache", "epg-mapping", "epg-full-attempt", "epg-full-window", "playlist-launch", "epg-launch", "refresh-error").forEach { remove("$it-${source.id}") } }
     }
     fun filters(source: Source) = GuideFilters(groups = preferences.getStringSet("groups-${source.id}", emptySet()).orEmpty().toSet())
     fun setFilters(source: Source, value: GuideFilters) { preferences.edit { putStringSet("groups-${source.id}", value.groups) } }

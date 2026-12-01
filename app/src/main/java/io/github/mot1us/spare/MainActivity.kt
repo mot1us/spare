@@ -238,6 +238,9 @@ class MainActivity : Activity() {
     private lateinit var scoreStrip: SportsScoreStrip
     private var scoreStripOpen = false
     private var scoreStripEntryPressed = false
+    /** A game Up/Down switched to while the games bar was closed; its stream search ends if the guide or details open. */
+    private var quickGameStep: String? = null
+    private var okHeld = false
     private var scoreStripLoading: String? = null
     private var scoreStripSnapshot: LiveSportsSnapshot? = null
     private var scoreStripPreferences = ""
@@ -1079,7 +1082,7 @@ class MainActivity : Activity() {
         setTextColor(android.content.res.ColorStateList(arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()), intArrayOf(GuideTheme.focusText, Color.WHITE)))
         fun shape(color: Int) = GradientDrawable().apply { setColor(color); cornerRadius = dp(4).toFloat() }
         background = FocusFade().apply { addState(intArrayOf(android.R.attr.state_focused), shape(Color.WHITE)); addState(intArrayOf(), shape(Color.rgb(30, 30, 30))) }
-        background = GuideTheme.background(resources.displayMetrics.density, Color.rgb(30, 30, 30))
+        background = GuideTheme.background(resources.displayMetrics.density, Color.rgb(30, 30, 30), marker = true)
         stateListAnimator = null
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(34)).apply { marginEnd = dp(8) }
         setOnClickListener { click() }
@@ -1976,7 +1979,13 @@ class MainActivity : Activity() {
         ownRefreshes.add(selected); updateRefreshIndicator()
         PlaylistRefresh.request(this, selected, playlist, epg) { result ->
             ownRefreshes.remove(selected)
-            if (closed || epoch != generation || source != selected) return@request
+            if (closed || epoch != generation) return@request
+            if (source != selected) {
+                // Update now on another enabled playlist: show its new channels and categories straight away, as a
+                // scheduled refresh does, instead of only after Spare restarts.
+                if (started && sources.any { it == selected && it.enabled }) result.guide?.let { receivePlaylist(selected, it) }
+                return@request
+            }
             // A successful download is not yet a visible lineup: receivePlaylist
             // still scopes/indexes it off-thread before dismissing startup progress.
             if (result.guide == null) { playlistLoading.remove(selected.id); updateRefreshIndicator(); loadingPanel.visibility = View.GONE; restoreAdditionalPlaylists() }
@@ -2456,7 +2465,7 @@ class MainActivity : Activity() {
     private fun updateTimes() { times.invalidate(); nowButton.isSelected = guideTimeline.ahead((focused ?: current)?.id) }
     private fun showGuide(show: Boolean) {
         // Anything that brings the guide back ends the way back to an earlier search.
-        if (show) searchReturn = null
+        if (show) { searchReturn = null; quickGameStep = null }
         val returningToGuide = show && !guideVisible
         if (show != guideVisible) Diagnostics.action(if (show) "Guide shown" else "Guide hidden")
         if (returningToGuide) navigationRail.prepareForContent()
@@ -2512,7 +2521,11 @@ class MainActivity : Activity() {
         if (onDemand != null) return
         val channel = current ?: return
         handler.removeCallbacks(hideNowPlaying)
-        nowPlaying.update(channel, guide.at(channel, System.currentTimeMillis()), videoInfo[channel.id], action = channelAction); nowPlaying.reveal()
+        val now = System.currentTimeMillis(); val show = guide.at(channel, now)
+        val next = guide.programmes[guide.key(channel)]?.firstOrNull { it.start >= (show?.end ?: now) }
+        val number = adapter.channels.indexOfFirst { it.id == channel.id && it.url == channel.url } + 1
+        nowPlaying.update(channel, show, videoInfo[channel.id], now, number, next,
+            if (watchingSportsGame()) "OK Games    Hold OK Streams    ▲▼ Next game    Back Sports" else "OK Details    ← Last channel    Back Guide"); nowPlaying.reveal()
         handler.postDelayed(hideNowPlaying, 2800)
     }
     private fun search() = searchWithQuery(query)
@@ -2845,7 +2858,7 @@ class MainActivity : Activity() {
             val rawGames = if (selectedTeam == "followed") SportsSchedule.followedGames(liveSnapshot, followed, now) else {
                 // A fight promotion's Today lists its fight nights (yesterday's, today's and the next), not only today's:
                 // weeks often pass between them.
-                val scope = if (selectedTeam == "today" && selectedLeague != null && selectedLeagues?.size == 1 && SportsLeagues.fights(selectedLeague)) "league:$selectedLeague" else selectedTeam
+                val scope = if (selectedTeam == "today" && selectedLeague != null && selectedLeagues?.size == 1 && SportsLeagues.events(selectedLeague)) "league:$selectedLeague" else selectedTeam
                 val scheduled = SportsSchedule.games(liveSnapshot, snapshot, scope, favoriteSnapshot, now, matchChannels = false)
                 // A league on Today leads with each followed team's game, even on a day the team does not play.
                 val mine = if (selectedTeam == "today" && selectedLeagues != null) selectedLeagues.flatMap { SportsSchedule.followedNext(liveSnapshot, followed, it, now) }
@@ -2857,7 +2870,8 @@ class MainActivity : Activity() {
             val inLeague = rawGames.filter { it.leagueId in leagues && (selectedLeagues == null || it.leagueId in selectedLeagues) }
             // Live now also lists golf, tennis, racing and fights the guide marks as live (no scoreboard for those).
             // A fight the guide marks live is left out when a fight night's card already names both of its fighters.
-            val fightNights = rawGames.filter { SportsLeagues.fights(it.leagueId) && it.state == "in" }
+            // The same goes for a race or tournament whose card names it.
+            val fightNights = rawGames.filter { SportsLeagues.events(it.leagueId) && it.state == "in" }
             val coverage = coverageFound.filterNot { item -> fightNights.any { game -> game.teams.all { fighter -> fighter.aliases.any { item.title.contains(it, true) } } } }
                 .map { item -> item.copy(channels = item.channels.sortedWith(SportsStreams.preferenceComparator(redZoneProfile, qualitySnapshot))) }
             val games = SportsPanel.ordered(inLeague.filter { selectedTeam == "live" || !store.sportsFollowedOnly || it.teams.any { team -> team.id in followed } }, followed, now)
@@ -3121,12 +3135,12 @@ class MainActivity : Activity() {
             root.addView(it, FrameLayout.LayoutParams(-1, -1))
         }
         panel.background = GuideTheme.guideBackground(store.guideOpacity)
-        root.bringChildToFront(panel); panel.open(SPORTS_SECTIONS.map { it.first }.filter { it != "Your teams" } + SportsLeagues.all.filter { !it.fights }.map { it.name }); syncScoreStrip()
+        root.bringChildToFront(panel); panel.open(SPORTS_SECTIONS.map { it.first }.filter { it != "Your teams" } + SportsLeagues.all.filter { !it.events }.map { it.name }); syncScoreStrip()
     }
     /** Open the one Sports settings screen at [section]; "Your teams" goes to the first chosen league's teams. */
     private fun openSportsSettings(section: String) {
         if (sportsManager?.opened != true) sportsTeams()
-        val page = if (section == "Your teams") (SportsLeagues.all.firstOrNull { it.id in store.sportsLeagues && !it.fights } ?: SportsLeagues.all.first()).name else section
+        val page = if (section == "Your teams") (SportsLeagues.all.firstOrNull { it.id in store.sportsLeagues && !it.events } ?: SportsLeagues.all.first()).name else section
         sportsManager?.selectSetting(page); sportsManager?.focusContent()
     }
     private fun openSportsQuality() {
@@ -3184,7 +3198,7 @@ class MainActivity : Activity() {
             panel.page("Your leagues", "Choose the leagues shown in Sports. Changes save automatically.")
             // The main leagues; the 0.61.0 additions are each turned on below, so a slow box never loads every scoreboard at once.
             panel.action("Main leagues", "NFL, MLB, NBA, NHL, soccer's big three, UFC, PFL and college", selected = store.sportsLeagues == SportsLeagues.standard) { store.sportsLeagues = SportsLeagues.standard; sportsPreferencesChanged = true; panel.refresh("Main leagues") }
-            SportsLeagues.all.forEach { league -> panel.action(league.name, selected = league.id in store.sportsLeagues) {
+            SportsLeagues.all.forEach { league -> panel.action(league.name, when (league.path.substringBefore('/')) { "racing" -> "Racing · race weekends"; "golf" -> "Golf · tournaments and leaders"; "tennis" -> "Tennis · tournaments"; else -> "" }, selected = league.id in store.sportsLeagues) {
                 val chosen = store.sportsLeagues.toMutableSet(); if (!chosen.add(league.id)) chosen.remove(league.id)
                 if (chosen.isEmpty()) toast("Keep at least one league selected") else {
                     store.sportsLeagues = chosen; sportsPreferencesChanged = true
@@ -3853,7 +3867,9 @@ class MainActivity : Activity() {
         if (fromScores) selectedGame = game else showGameInfo(game)
         val matchEpoch = ++sportsMatchEpoch
         if (!fromScores) sportsPanel.matching(game)
-        fun targetActive() = if (fromScores) scoreStrip.isVisible && scoreStripLoading == game.key else sportsVisible && sportsPanel.showingStreams(game)
+        fun targetActive() = if (fromScores) (scoreStrip.isVisible || quickGameStep == game.key) && scoreStripLoading == game.key else sportsVisible && sportsPanel.showingStreams(game)
+        // Without the games bar on screen (Up/Down changing game), a failure shows as a notice instead.
+        fun stripTuning(message: String?) { if (message == null) scoreStrip.tuning(null) else scoreStrip.tuning(game.key, message); if (message != null && !scoreStrip.isVisible) briefNotice(message) }
         fun present(prepared: SportsStreamCache.Match) {
             val warmed = prepared.warmed; val matched = prepared.game
             if (closed || !started || generation != sourceEpoch || source?.id != selected.id || !targetActive() || matchEpoch != sportsMatchEpoch) {
@@ -3877,11 +3893,12 @@ class MainActivity : Activity() {
             val streamLabel: (Channel) -> String = { (if (it.id == current?.id) "Current · " else "") + gameStreamLabel(matched, it) }
             if (fromScores) {
                 scoreStripLoading = null
-                if (alternatives.isEmpty()) { trace?.finish("no confirmed feed"); scoreStrip.tuning(game.key, "No confirmed feed · Try Sports"); return }
+                quickGameStep = null
+                if (alternatives.isEmpty()) { trace?.finish("no confirmed feed"); stripTuning("No confirmed feed · Try Sports"); return }
                 scoreStrip.tuning(null)
                 sportsPlaybackPlan = SportsPlaybackPlan(matched, alternatives, backgroundRecovery = true).also { it.trace = trace }
                 if (playNextSportsCandidate("Opening game stream")) { scoreStrip.releaseFocus(); syncScoreStrip() }
-                else { trace?.finish("no available feed"); scoreStrip.tuning(game.key, "No available feed · Try Sports") }
+                else { trace?.finish("no available feed"); stripTuning("No available feed · Try Sports") }
                 return
             }
             if (autoWatch) {
@@ -3910,6 +3927,7 @@ class MainActivity : Activity() {
             trace?.workerCache(cached?.autoReady == true)
             if (cached != null && cached.autoReady) { handler.post { present(cached) }; return@submit }
             fun progress(message: String, checked: Int, total: Int) { handler.post { if (!closed && started && matchEpoch == sportsMatchEpoch && targetActive()) {
+                // Progress stays in the games bar; with the bar closed the "Next game" notice stays put.
                 if (fromScores) scoreStrip.tuning(game.key, message) else sportsPanel.matchingProgress(game, message, checked, total)
                 if (reminderWatch && gameWatchPanel.isVisible) gameWatchPanel.update(message, checked, total)
             } } }
@@ -3917,7 +3935,7 @@ class MainActivity : Activity() {
                 trace?.finish(if (Thread.currentThread().isInterrupted) "cancelled" else "matching failed")
                 if (!Thread.currentThread().isInterrupted) handler.post {
                     if (!closed && started && sourceEpoch == generation && matchEpoch == sportsMatchEpoch && targetActive()) {
-                        if (fromScores) { scoreStripLoading = null; scoreStrip.tuning(game.key, "Could not find stream · Retry"); return@post }
+                        if (fromScores) { scoreStripLoading = null; quickGameStep = null; stripTuning("Could not find stream · Retry"); return@post }
                         sportsPanel.showMatchNotice("Could not finish finding this game. Go back and try again.")
                         if (reminderWatch) { gameWatchPanel.dismiss(); applyFilter(); showGuide(true) }
                     }
@@ -3951,8 +3969,7 @@ class MainActivity : Activity() {
     private fun recallPrevious() {
         val prior = previousChannel()
         if (prior == null) { toast("No previous available channel yet"); return }
-        channelAction = "↩ Last channel"
-        try { tune(prior) } finally { channelAction = null }
+        tune(prior)
         showGuide(false)
     }
     private fun refreshDetails() {
@@ -4121,19 +4138,9 @@ class MainActivity : Activity() {
         }
         when (page) {
             "Playlists" -> {
-                panel.page("Playlists", "Enable the playlists you want in Guide, Search and Sports. Collapse playlist categories in the guide to keep browsing simple. Credentials stay encrypted on this TV.")
-                sources.forEach { selected ->
-                    panel.action(selected.name, if (selected.enabled) "Enabled" + if (selected.id == source?.id) " · Main playlist" else " · Included in Search and Sports" else "Disabled", selected.enabled) { setPlaylistEnabled(selected, !selected.enabled) }
-                    if (selected.enabled) panel.action("Browse · ${selected.name}") { closeSettings(); browsePlaylist = selected.id; group = null; favoritesOnly = false; localOnly = false; sportsVisible = false; applyFilter(); showGuide(true); focusChannel() }
-                    panel.action("Edit · ${selected.name}") { editSource(selected) }
-                    panel.action("Connection limit · ${selected.name}", if (selected.maxStreams == 0) "Not set · App supports up to four views" else "${selected.maxStreams} simultaneous streams") {
-                        val limit = (selected.maxStreams + 1) % 5
-                        configurePlaylists(sources.map { if (it.id == selected.id) selected.copy(maxStreams = limit) else it }); panel.refresh("Connection limit · ${selected.name}")
-                    }
-                    if (selected.enabled && source?.id != selected.id) panel.action("Make main · ${selected.name}") { closeSettings(); load(selected) }
-                }
-                sources.forEach { selected -> panel.action("Refresh settings · ${selected.name}") { renderRefreshSettings(selected); panel.focusContent() } }
-                panel.action("Add playlist") { editSource(null) }; if (source != null) panel.action("Edit current playlist") { editSource(source) }
+                panel.page("Playlists", "Choose a playlist to update it, change its schedule, edit it or switch it off. Each one keeps itself up to date in the background. Logins stay encrypted on this TV.")
+                sources.forEach { selected -> panel.action(selected.name, playlistRowDetail(selected), selected.enabled) { renderPlaylistPage(selected.id); panel.focusContent() } }
+                panel.action("Add playlist", "M3U link or Xtream login") { editSource(null) }
             }
             "Local channels" -> {
                 panel.page(page, "Enter a U.S. city or state. Matches update automatically from your playlist; location stays on this device.")
@@ -4280,7 +4287,7 @@ class MainActivity : Activity() {
                 if (selected?.kind != "xtream") panel.note("Available for Xtream playlists.") else listOf("auto" to "Auto", "ts" to "MPEG-TS", "hls" to "HLS").forEach { (format, label) -> panel.action(label, selected = store.streamFormat(selected) == format) { store.setStreamFormat(selected, format); if (onDemand == null) current?.let(::tune); refresh(label) } }
             }
             "Temporarily hidden channels" -> { panel.page(page, "${unavailable.snapshot().size} channels are temporarily hidden after confirmed missing-stream responses. They return automatically after 15 minutes."); panel.action("Restore channels") { unavailable.clear(); saveUnavailable(); applyFilter(); refresh() } }
-            "Refresh playlist & guide" -> { source?.let { renderRefreshSettings(it) } ?: panel.page(page, "Add a playlist first.") }
+            "Refresh playlist & guide" -> { source?.let { renderPlaylistPage(it.id) } ?: panel.page(page, "Add a playlist first.") }
             "About Spare" -> { panel.page("Spare ${BuildConfig.VERSION_NAME}", "A minimal, free, open-source IPTV player. MIT License · github.com/mot1us/spare\n\nWatching: OK details · Left previous · Hold Left programmes · Back guide\nGuide: Right later · Left earlier / categories · Back live now\nHold OK favorite · Hold Back full screen\n\nNo app accounts, ads, or analytics. Your credentials and guide cache stay in encrypted app storage.\n\nSpare is free. To support it, visit ko-fi.com/mot1us"); panel.action("Performance report") { renderSettingsPage("Performance report"); panel.focusContent() } }
             "Performance report" -> {
                 panel.page(page, "What Spare was doing when it felt slow. Reproduce the slowdown, then open this page. Press Down to scroll through the report. Nothing here leaves this TV.")
@@ -4294,29 +4301,68 @@ class MainActivity : Activity() {
         }
     }
     private fun refreshSummary(selected: Source): String {
-        fun saved(value: Long) = if (value <= 0) "Not refreshed yet" else GuideClock.sportsDate(value)
-        return (if (PlaylistRefresh.running(selected.id)) PlaylistRefresh.stage(selected.id) + "\n" else "") + "Playlist: ${saved(store.playlistRefreshed(selected))}\nEPG refresh: ${saved(store.epgRefreshed(selected))}" + store.refreshError(selected).takeIf { it.isNotBlank() }?.let { "\n$it · Saved data is kept." }.orEmpty() +
+        fun saved(value: Long) = if (value <= 0) "not yet" else GuideClock.sportsDate(value)
+        return (if (PlaylistRefresh.running(selected.id)) PlaylistRefresh.stage(selected.id) + "\n" else "") +
+            "Channel list updated: ${saved(store.playlistRefreshed(selected))}\nTV guide updated: ${saved(store.epgRefreshed(selected))}" +
+            store.refreshError(selected).takeIf { it.isNotBlank() }?.let { "\nLast update failed · $it · The saved channels and guide are kept." }.orEmpty() +
             Timings.summary(listOf("Channels", "Saved guide", "Decrypt lineup", "Parse lineup", "Decrypt epg", "Parse guide")).takeIf { it.isNotBlank() }?.let { "\nLast start: $it" }.orEmpty() +
             Timings.summary(listOf("All movies", "All series", "Category list", "First titles", "Category", "Movie details", "Series info")).takeIf { it.isNotBlank() }?.let { "\nProvider replies: $it" }.orEmpty() +
             LibraryFrames.summary()?.let { "\nLibrary frames (last visit): $it" }.orEmpty()
     }
-    private fun renderRefreshSettings(selected: Source, focus: String? = null) {
-        val panel = settingsPanel ?: return; val policy = store.refreshPolicy(selected)
-        panel.page("Refresh · ${selected.name}", "Saved channels open immediately. Refresh runs in the background and keeps playback and guide position. Android schedules intervals around sleep and network availability.")
-        panel.note(refreshSummary(selected), "refresh-status:${selected.id}")
-        fun set(value: RefreshPolicy, label: String) { store.setRefreshPolicy(selected, value); RefreshJobs.configure(this, sources); renderRefreshSettings(selected, label) }
-        panel.action("Playlist on app launch", selected = policy.playlistOnLaunch) { set(policy.copy(playlistOnLaunch = !policy.playlistOnLaunch), "Playlist on app launch") }
-        panel.action("EPG on app launch", selected = policy.epgOnLaunch) { set(policy.copy(epgOnLaunch = !policy.epgOnLaunch), "EPG on app launch") }
-        fun interval(epg: Boolean) {
-            val title = if (epg) "EPG interval" else "Playlist interval"
-            panel.page(title, "Choose a background schedule for ${selected.name}. Manual still allows Refresh now.")
-            RefreshPolicy.intervals.forEach { hours -> val label = RefreshPolicy.label(hours); panel.action(label, selected = hours == if (epg) policy.epgHours else policy.playlistHours) { set(if (epg) policy.copy(epgHours = hours) else policy.copy(playlistHours = hours), title) } }; panel.focusContent()
+    /** One line under a playlist's name in Settings › Playlists: whether it's on and how fresh it is. */
+    private fun playlistRowDetail(selected: Source): String {
+        val state = when { !selected.enabled -> "Off"; selected.id == source?.id -> "Main playlist"; else -> "On" }
+        val last = store.playlistRefreshed(selected); val age = System.currentTimeMillis() - last
+        val fresh = when {
+            PlaylistRefresh.running(selected.id) -> "Updating now…"
+            store.refreshError(selected).isNotBlank() -> "Last update failed · saved channels kept"
+            last <= 0 -> "Not updated yet"
+            age < 3600000L -> "Updated in the last hour"
+            age < 86400000L -> "Updated ${age / 3600000L} h ago"
+            else -> "Updated ${age / 86400000L} d ago"
         }
-        panel.action("Playlist interval", RefreshPolicy.label(policy.playlistHours)) { interval(false) }
-        panel.action("EPG interval", RefreshPolicy.label(policy.epgHours)) { interval(true) }
-        panel.action("Refresh now / Retry") { refreshCurrent(selected); renderRefreshSettings(selected, "Refresh now / Retry") }
-        panel.action("Refresh playlist only") { refreshCurrent(selected, true, false); renderRefreshSettings(selected, "Refresh playlist only") }
-        panel.action("Refresh EPG only") { refreshCurrent(selected, false, true); renderRefreshSettings(selected, "Refresh EPG only") }
+        return "$state · $fresh"
+    }
+    private fun updateScheduleDetail(hours: Int, onLaunch: Boolean) = RefreshPolicy.label(hours) + if (onLaunch) " · and when Spare starts" else ""
+    /** A playlist's own page: everything about one playlist in one place, as TiviMate and other IPTV players lay it out. */
+    private fun renderPlaylistPage(id: String, focus: String? = null) {
+        val panel = settingsPanel ?: return
+        val selected = sources.firstOrNull { it.id == id } ?: run { renderSettingsPage("Playlists"); panel.focusContent(); return }
+        val policy = store.refreshPolicy(selected); val main = selected.id == source?.id
+        panel.page(selected.name, "")
+        panel.onDetailBack { renderSettingsPage("Playlists"); panel.focusOption(selected.name) }
+        panel.note(refreshSummary(selected), "refresh-status:${selected.id}")
+        panel.action("Update now", "Download the channel list and TV guide again. What you're watching keeps playing.") { refreshCurrent(selected); renderPlaylistPage(id, "Update now") }
+        panel.action("Use this playlist", if (selected.enabled) "On · in the Guide, Search and Sports" else "Off · hidden everywhere until you switch it on", selected.enabled) {
+            setPlaylistEnabled(selected, !selected.enabled); renderPlaylistPage(id, "Use this playlist")
+        }
+        if (selected.enabled && !main) panel.action("Make main playlist", "The guide opens on it and lists its categories first") { closeSettings(); load(selected) }
+        if (selected.enabled) panel.action("Browse channels") { closeSettings(); browsePlaylist = selected.id; group = null; favoritesOnly = false; localOnly = false; sportsVisible = false; applyFilter(); showGuide(true); focusChannel() }
+        panel.action("Channel list updates", updateScheduleDetail(policy.playlistHours, policy.playlistOnLaunch)) { renderUpdateSchedule(id, epg = false); panel.focusContent() }
+        panel.action("TV guide updates", updateScheduleDetail(policy.epgHours, policy.epgOnLaunch)) { renderUpdateSchedule(id, epg = true); panel.focusContent() }
+        panel.action("Connection limit", if (selected.maxStreams == 0) "Not set · Spare plays up to four at once in Multiview" else "${selected.maxStreams} streams at once") {
+            configurePlaylists(sources.map { if (it.id == selected.id) selected.copy(maxStreams = (selected.maxStreams + 1) % 5) else it }); renderPlaylistPage(id, "Connection limit")
+        }
+        panel.action("Edit or remove", "Name, address and login") { editSource(selected) }
+        focus?.let(panel::focusOption)
+    }
+    private fun renderUpdateSchedule(id: String, epg: Boolean, focus: String? = null) {
+        val panel = settingsPanel ?: return
+        val selected = sources.firstOrNull { it.id == id } ?: return
+        val policy = store.refreshPolicy(selected); val title = if (epg) "TV guide updates" else "Channel list updates"
+        panel.page(title, if (epg) "How often Spare downloads ${selected.name}'s programme listings. Updates run in the background, even while the TV sleeps, and never interrupt what you're watching."
+            else "How often Spare downloads ${selected.name}'s channels and categories, so new, renamed and removed ones show up. Updates run in the background and never interrupt what you're watching.")
+        panel.onDetailBack { renderPlaylistPage(id, title) }
+        fun set(value: RefreshPolicy, label: String) { store.setRefreshPolicy(selected, value); RefreshJobs.configure(this, sources); renderUpdateSchedule(id, epg, label) }
+        val current = if (epg) policy.epgHours else policy.playlistHours; val standard = if (epg) RefreshPolicy.EPG_HOURS else RefreshPolicy.PLAYLIST_HOURS
+        RefreshPolicy.intervals.forEach { hours ->
+            val label = RefreshPolicy.label(hours)
+            panel.action(label, if (hours == standard) "Default" else "", hours == current) { set(if (epg) policy.copy(epgHours = hours) else policy.copy(playlistHours = hours), label) }
+        }
+        val launch = if (epg) policy.epgOnLaunch else policy.playlistOnLaunch
+        panel.action("Also when Spare starts", if (launch) "On · every time Spare opens" else if (current > 0) "Off · an overdue update still runs when Spare opens" else "Off", launch) {
+            set(if (epg) policy.copy(epgOnLaunch = !launch) else policy.copy(playlistOnLaunch = !launch), "Also when Spare starts")
+        }
         focus?.let(panel::focusOption)
     }
     private fun renderCategoryChoices() {
@@ -4575,11 +4621,17 @@ class MainActivity : Activity() {
             if (event.keyCode == KeyEvent.KEYCODE_MENU) { if (event.action == KeyEvent.ACTION_UP) playbackMenu(); return true }
             return super.dispatchKeyEvent(event)
         }
+        // The rest of a held OK that opened a game's details: it must not also press the action the panel focused.
+        if (okHeld && (event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER)) {
+            if (event.action == KeyEvent.ACTION_UP) okHeld = false
+            return true
+        }
         if ((event.keyCode == KeyEvent.KEYCODE_DPAD_UP || event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) && scoreStripEntryPressed) {
             if (event.action == KeyEvent.ACTION_UP) scoreStripEntryPressed = false
             return true
         }
-        if (::scoreStrip.isInitialized && scoreStrip.isVisible && !scoreStrip.interactive && event.keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+        // A pinned games bar: Up enters it, except while a game from Sports plays, where Up/Down change game and OK enters it.
+        if (::scoreStrip.isInitialized && scoreStrip.isVisible && !scoreStrip.interactive && event.keyCode == KeyEvent.KEYCODE_DPAD_UP && !watchingSportsGame()) {
             if (event.action == KeyEvent.ACTION_DOWN) { scoreStripEntryPressed = true; scoreStripOpen = true; syncScoreStrip(); scoreStrip.enter() }
             return true
         }
@@ -4636,14 +4688,20 @@ class MainActivity : Activity() {
                 return true
             }
             if (event.keyCode == KeyEvent.KEYCODE_INFO) { if (event.action == KeyEvent.ACTION_UP) showDetails(); return true }
-            // A game picked in Sports (issues #12, #15): Up or Down opens the games bar, and Channel +/- goes to the next or
-            // previous live game, instead of stepping through the guide's channels.
+            // A game picked in Sports (issues #12, #15): Up/Down and Channel +/- change game the way they change channel, to
+            // the next or previous live game in the games bar's order, without opening the bar. OK opens the games bar.
             if (watchingSportsGame()) {
                 if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP || event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
-                    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) { scoreStripEntryPressed = true; openGamesBar() }
+                    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) stepSportsGame(if (event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) 1 else -1)
                     return true
                 }
                 RemoteKeys.zap(event.keyCode)?.let { step -> if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) stepSportsGame(step); return true }
+                // Hold OK: this game's streams and scores (the details panel), as Hold OK on a Sports card offers them.
+                if (event.keyCode == KeyEvent.KEYCODE_DPAD_CENTER || event.keyCode == KeyEvent.KEYCODE_ENTER) {
+                    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 1) { okHeld = true; showDetails() }
+                    if (event.action == KeyEvent.ACTION_UP && !event.isCanceled && !resumeAfterSleep()) openGamesBar()
+                    return true
+                }
             }
             if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP || event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
                 if (event.action == KeyEvent.ACTION_DOWN) zapBy(if (event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) 1 else -1)
@@ -4868,14 +4926,12 @@ class MainActivity : Activity() {
     private val hideNotice = Runnable { digitsOverlay?.visibility = View.GONE }
     /** A short note in the top corner saying what a remote key just did (issue #11). */
     private fun briefNotice(text: String) { cornerNotice(text); handler.removeCallbacks(hideNotice); handler.postDelayed(hideNotice, 2500) }
-    /** What the last remote key did to the channel, for the channel banner ("▼ Next channel · ESPN"); see [showNowPlaying]. */
-    private var channelAction: String? = null
+    /** The next or previous channel in the list being browsed; the channel banner then shows where it landed. */
     private fun zapBy(step: Int) {
         val channels = adapter.channels
         if (channels.isEmpty()) return
         val index = channels.indexOfFirst { it.id == current?.id }.coerceAtLeast(0)
-        channelAction = if (step > 0) "▼ Next channel" else "▲ Previous channel"
-        try { tune(channels[Math.floorMod(index + step, channels.size)]) } finally { channelAction = null }
+        tune(channels[Math.floorMod(index + step, channels.size)])
     }
     /** A game picked in Sports plays full screen on one of its own streams. */
     private fun watchingSportsGame(): Boolean {
@@ -4901,8 +4957,9 @@ class MainActivity : Activity() {
         val next = if (at < 0) others.first() else live[Math.floorMod(at + step, live.size)]
         Diagnostics.action("Sports: ${if (step > 0) "next" else "previous"} game")
         briefNotice((if (step > 0) "Next game" else "Previous game") + "  ·  " + next.title)
-        // The games bar shows the switch ("Finding stream…"), and the switch belongs to it: it stops if the bar closes.
-        if (!scoreStrip.isVisible) { scoreStripOpen = true; syncScoreStrip() }
+        // The switch happens behind the picture, as a channel change does; the games bar stays as it was. Opening the guide
+        // or details ends it.
+        quickGameStep = next.key.takeIf { !scoreStrip.isVisible }
         selectOverlayGame(next)
     }
     private var channelDigits = ""

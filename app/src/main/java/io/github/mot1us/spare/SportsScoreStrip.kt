@@ -72,9 +72,7 @@ class SportsScoreStrip(context: Context, button: (String, () -> Unit) -> Button,
                 val game = games[position]; holder.box.tag = "score-game:${game.key}"
                 val focused = holder.box.hasFocus(); holder.box.background = GuideTheme.background(resources.displayMetrics.density, if (game.key == current) 0x993A5964.toInt() else 0x77303943)
                 fun ink(active: Boolean) { holder.scores.forEach { it.setTextColor(if (active) GuideTheme.focusText else Color.WHITE) }; holder.status.setTextColor(if (active) GuideTheme.focusText else 0xFFC8D4D8.toInt()) }
-                game.teams.forEachIndexed { i, team ->
-                    logos.bind(holder.icons[i], game.logos[team.id].orEmpty().ifBlank { team.logo })
-                }
+                holder.icons.forEachIndexed { i, icon -> val team = game.teams.getOrNull(i); logos.bind(icon, team?.let { game.logos[it.id].orEmpty().ifBlank { it.logo } }.orEmpty()) }
                 renderScore(holder, game)
                 ink(focused); holder.box.setOnFocusChangeListener { _, active -> ink(active); if (active) { selected = game.key; armIdle() } }
                 holder.box.setOnClickListener { choose(game) }
@@ -107,7 +105,9 @@ class SportsScoreStrip(context: Context, button: (String, () -> Unit) -> Button,
     private class Tile(val box: LinearLayout, val icons: List<ImageView>, val scores: List<TextView>, val status: TextView) : RecyclerView.ViewHolder(box)
     private fun renderScore(holder: Tile, game: SportsGame) {
         val display = scorePresentation(game); val hidden = display.state == "post" && hideFinalScores
-        display.teams.forEachIndexed { index, team -> holder.scores[index].text = "${team.id.substringAfter(':').take(4).uppercase(java.util.Locale.ROOT)} ${if (hidden) "–" else display.scores[team.id] ?: "–"}" }
+        // A race or tournament fills the tile with its name; its status line carries the leaders.
+        if (SportsLeagues.field(game.leagueId)) holder.scores.forEachIndexed { index, view -> view.text = if (index == 0) display.teams.firstOrNull()?.name.orEmpty() else "" }
+        else display.teams.forEachIndexed { index, team -> holder.scores[index].text = "${team.code} ${if (hidden) "–" else display.scores[team.id] ?: "–"}" }
         holder.status.text = if (game.key == busy) message.ifBlank { "Finding stream…" } else if (display.status == SportsScoreDelay.WAITING) "Score delayed · syncing…" else when (display.state) {
             "post" -> "FINAL · ${SportsLeagues.label(game.leagueId)}" + if (hidden) " · Scores hidden" else ""
             "hold" -> "${SportsLeagues.label(game.leagueId)} · Checking live status"

@@ -3,7 +3,19 @@ package io.github.mot1us.spare
 import java.text.Normalizer
 import java.util.Locale
 
-data class SportsTeam(val id: String, val league: String, val name: String, val aliases: List<String>, val apiId: String = "", val competitions: Set<String> = setOf(league), val logo: String = "")
+data class SportsTeam(val id: String, val league: String, val name: String, val aliases: List<String>, val apiId: String = "", val competitions: Set<String> = setOf(league), val logo: String = "") {
+    /**
+     * A short label for tight spaces like the games bar: "SEA", "ACU", "ADESAN". College and soccer ids are ESPN numbers
+     * ("ncaam:2277"), which the games bar once showed as the team.
+     */
+    val code: String get() {
+        val own = id.substringAfter(':')
+        if (own.matches(CODE) && !own.all(Char::isDigit)) return own
+        aliases.firstOrNull { it.matches(CODE) && it.any(Char::isLetter) }?.let { return it }
+        return (aliases.filter { ' ' !in it && it.length >= 2 }.minByOrNull { it.length } ?: name.substringAfterLast(' ')).take(6).uppercase(java.util.Locale.ROOT)
+    }
+    private companion object { val CODE = Regex("[A-Z0-9&]{2,5}") }
+}
 
 /** Local team names and aliases, shared by EPG matching and live event verification. */
 object SportsCatalog {
@@ -77,7 +89,7 @@ object SportsCatalog {
     val byId: Map<String, SportsTeam> by lazy { WithFighters(teams.associateBy { it.id }) }
     private class WithFighters(private val fixed: Map<String, SportsTeam>) : AbstractMap<String, SportsTeam>() {
         override val entries get() = fixed.entries
-        override fun get(key: String): SportsTeam? = fixed[key] ?: SportsFighters.team(key)
+        override fun get(key: String): SportsTeam? = fixed[key] ?: SportsFighters.team(key) ?: SportsEvents.team(key)
         override fun containsKey(key: String) = get(key) != null
     }
     private val punctuation = Regex("[^a-z0-9]+")

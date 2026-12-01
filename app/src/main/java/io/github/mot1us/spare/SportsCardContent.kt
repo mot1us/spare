@@ -11,9 +11,12 @@ internal object SportsCardContent {
         val message = when {
             hidden -> "Score hidden"
             display.status == SportsScoreDelay.WAITING -> "Score delayed"
-            display.state == "pre" -> startTime
+            // A golf or tennis tournament's card gives its dates ("Dec 3 – 6"), not a midnight start time.
+            display.state == "pre" -> display.status.takeIf { SportsLeagues.field(display.leagueId) && it.isNotBlank() } ?: startTime
             // A fight night has no score: its status says who is fighting now, or who won the main event.
             display.scores.isEmpty() && SportsLeagues.fights(display.leagueId) -> display.status.ifBlank { if (display.state == "post") "Final" else "Fight night" }
+            // A race or tournament's status is its leaders ("Round 2 · S. Kim -8") or who won.
+            display.scores.isEmpty() && SportsLeagues.field(display.leagueId) -> display.status.ifBlank { if (display.state == "post") "Final" else "In progress" }
             display.scores.isEmpty() -> "Score unavailable"
             else -> null
         }

@@ -219,3 +219,12 @@ Synthetic tests do not validate real provider availability or hardware capacity.
   a `more` league. While a game picked in Sports plays full screen, Up/Down open
   the games bar and Channel/Page +/- step through live games in the bar's order;
   a step opens the bar because a bar tune stops when the bar closes.
+- 2026-11-30 (0.62.0): Races, golf and tennis (issue #9, part two). `SportsLeague.field`
+  leagues (F1, INDY, NASCAR, PGA, LPGA, DPWT, ATP, WTA; all `more`, so off until enabled)
+  parse with `LiveSports.fieldEvents`: one card per race weekend (its Race session) or
+  tournament, whose single "team" is the event itself (`SportsEvents`, id carries the name like
+  `SportsFighters`). `LiveEvent.end` carries a tournament's last day; golf's end date is the
+  start of its final day. Status is the leaders, the winner, or the singles match on now.
+  Matching treats `events` leagues (fights and field) alike: a listing or event channel must
+  name the event (sponsor-free aliases such as "Qatar Grand Prix", "ATP Finals"). Field
+  leagues have no team pages. Cricket stays out: no usable ESPN scoreboard.

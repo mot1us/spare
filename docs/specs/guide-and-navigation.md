@@ -112,3 +112,9 @@ microphone and display behavior still require [the onn checklist](../TESTING.md)
 - 2026-11-30 (0.61.1): `SecureStore.guideFastScroll` (Settings › Guide › Fast
   scrolling, default on) gates the held speed-up in both the channel list and
   the categories list; the position label shows in both while a key is held.
+- 2026-11-30 (0.62.0): Owner feedback on 0.61.x. The channel banner shows the list number
+  and name, the programme with progress, and the next programme; no "Next channel" wording.
+  `HeldScroll.rows` is 1, then 2 after 1.2 s, then 4 after 3 s. While a game from Sports
+  plays, Up/Down step games (`stepSportsGame`, without opening the games bar; a failure shows
+  as a notice), OK opens the bar and Hold OK the game's details (streams, scores). Chosen buttons use `GuideTheme.background(marker = true)`,
+  an accent underline, instead of a tick.

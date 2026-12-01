@@ -3,9 +3,13 @@ package io.github.mot1us.spare
 /**
  * [fights]: a fight promotion. Its cards are fight nights, with the main event's two fighters in place of teams and no score.
  * [more]: added in 0.61.0 (issue #9); off until turned on in Settings › Sports › Leagues, and not offered in first-run setup.
+ * [field]: races, golf and tennis (0.62.0, issue #9). A card is a race weekend or tournament, named for it, with its leaders
+ * in place of a score; see [SportsEvents].
  */
 data class SportsLeague(val id: String, val name: String, val path: String, val groups: List<Int> = emptyList(), val fights: Boolean = false,
-    val more: Boolean = false) {
+    val more: Boolean = false, val field: Boolean = false) {
+    /** Cards for events rather than two teams: fight nights, races and tournaments. No team pages or followed teams. */
+    val events get() = fights || field
     val soccer get() = path.startsWith("soccer/")
     val college get() = "college-" in path
     fun scoreboards(day: java.time.LocalDate? = null): List<String> {
@@ -31,7 +35,13 @@ object SportsLeagues {
         SportsLeague("EFL", "EFL Championship", "soccer/eng.2", more = true), SportsLeague("NWSL", "NWSL", "soccer/usa.nwsl", more = true),
         SportsLeague("WNBA", "WNBA", "basketball/wnba", more = true), SportsLeague("PWHL", "PWHL", "hockey/pwhl", more = true),
         SportsLeague("CFL", "CFL", "football/cfl", more = true), SportsLeague("UFL", "UFL", "football/ufl", more = true),
-        SportsLeague("AFL", "AFL", "australian-football/afl", more = true))
+        SportsLeague("AFL", "AFL", "australian-football/afl", more = true),
+        // Races and tournaments from the same scoreboards (issue #9, part two).
+        SportsLeague("F1", "Formula 1", "racing/f1", more = true, field = true), SportsLeague("INDY", "IndyCar", "racing/irl", more = true, field = true),
+        SportsLeague("NASCAR", "NASCAR Cup", "racing/nascar-premier", more = true, field = true),
+        SportsLeague("PGA", "PGA Tour", "golf/pga", more = true, field = true), SportsLeague("LPGA", "LPGA", "golf/lpga", more = true, field = true),
+        SportsLeague("DPWT", "DP World Tour", "golf/eur", more = true, field = true),
+        SportsLeague("ATP", "ATP Tennis", "tennis/atp", more = true, field = true), SportsLeague("WTA", "WTA Tennis", "tennis/wta", more = true, field = true))
     val byId = all.associateBy { it.id }
     /** Every league but the 0.61.0 additions: what a TV shows before anyone picks leagues. */
     val standard: Set<String> = all.filterNot { it.more }.mapTo(linkedSetOf()) { it.id }
@@ -39,6 +49,8 @@ object SportsLeagues {
     /** Several leagues in the bar's order: "NFL + NBA". */
     fun names(ids: Set<String>) = all.filter { it.id in ids }.joinToString(" + ") { it.name }.ifEmpty { ids.joinToString(" + ") }
     fun fights(id: String) = byId[id]?.fights == true
+    fun field(id: String) = byId[id]?.field == true
+    fun events(id: String) = byId[id]?.events == true
     /** A card's league line: a fight night says its event ("UFC 324", "UFC Fight Night"), other games their league. */
     fun label(game: SportsGame) = game.event.takeIf { fights(game.leagueId) }?.substringBefore(':')?.trim()?.takeIf { it.isNotEmpty() }?.take(40) ?: label(game.leagueId)
 }

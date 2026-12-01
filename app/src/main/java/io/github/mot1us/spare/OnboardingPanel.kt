@@ -125,7 +125,7 @@ class OnboardingPanel(context: Context, private val store: SecureStore, private 
         fun paint() {
             controls.forEachIndexed { index, control ->
                 val on = all[index].id in leagues
-                control.isSelected = on; control.text = (if (on) "✓  " else "") + all[index].name
+                control.isSelected = on; control.text = all[index].name
                 control.contentDescription = all[index].name + if (on) ", on" else ", off"
             }
             next.isEnabled = leagues.isNotEmpty()
@@ -145,7 +145,7 @@ class OnboardingPanel(context: Context, private val store: SecureStore, private 
         lateinit var controls: List<Button>
         fun paint() = controls.forEachIndexed { index, control ->
             val on = ThemePresets.applied(store, presets[index])
-            control.text = (if (on) "✓  " else "") + presets[index].name
+            control.isSelected = on; control.text = presets[index].name
             control.contentDescription = "${presets[index].name}, ${presets[index].description}${if (on) ", applied" else ""}"
         }
         controls = grid(4, presets.size, 38) { index ->
@@ -176,7 +176,7 @@ class OnboardingPanel(context: Context, private val store: SecureStore, private 
             row.addView(TextView(context).apply { text = label; textSize = 15f; setTextColor(Color.WHITE); typeface = AppFont.face() }, LinearLayout.LayoutParams(0, -2, 0.9f))
             val buttons = mutableListOf<Button>()
             fun paint() = buttons.forEachIndexed { index, control ->
-                control.isSelected = index == current(); control.text = (if (index == current()) "✓  " else "") + options[index]
+                control.isSelected = index == current(); control.text = options[index]
                 control.contentDescription = "$label: ${options[index]}${if (index == current()) ", selected" else ""}"
             }
             options.forEachIndexed { index, option ->

@@ -384,6 +384,76 @@ class SpareDeviceTest {
 
     }
 
+    /** Settings › Playlists lists each playlist; its own page updates it, and channel lists update daily unless changed. */
+    @Test fun eachPlaylistHasItsOwnPageAndUpdateNowReplacesOldCategories() {
+        FixtureServer().use { server ->
+            val source = Source(name = "Main fixture", kind = "m3u", url = "${server.base}/playlist.m3u", allowHttp = true)
+            val other = Source(id = "other-${java.util.UUID.randomUUID()}", name = "Purple fixture", kind = "m3u", url = "${server.base}/playlist.m3u?other", allowHttp = true)
+            val prefs = context.getSharedPreferences("view-state", android.content.Context.MODE_PRIVATE)
+            try {
+                // Before 0.62.0 an untouched channel list stayed manual; an old manual value now means daily, a chosen one stays.
+                prefs.edit().remove("playlist-update-hours-${other.id}").putInt("playlist-hours-${other.id}", 0).commit()
+                assertEquals(24, store.refreshPolicy(other).playlistHours)
+                prefs.edit().putInt("playlist-hours-${other.id}", 12).commit(); assertEquals(12, store.refreshPolicy(other).playlistHours)
+                prefs.edit().remove("playlist-hours-${other.id}").commit(); assertEquals(24, store.refreshPolicy(other).playlistHours); assertEquals(6, store.refreshPolicy(other).epgHours)
+                val now = System.currentTimeMillis()
+                val channels = Importers.m3u("#EXTM3U\n" + (1..8).joinToString("\n") { "#EXTINF:-1 tvg-id=\"test$it\" group-title=\"${if (it <= 4) "News" else "Culture"}\",Test Channel $it\n${server.base}/channel$it.mp4" }, true).channels
+                val halloween = listOf(Channel("old-1", "Spooky Movies", "Halloween", "${server.base}/spooky.mp4", guideId = "old-1"))
+                store.saveSources(listOf(source, other)); store.active = source.id
+                store.cache(source, Guide(channels, emptyMap())); store.cache(other, Guide(halloween, emptyMap()))
+                listOf(source, other).forEach { store.markPlaylistRefreshed(it); store.markFullEpgAttempted(it); store.markEpgRefreshed(it) }
+                store.setLast(source, channels[0])
+                ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                    waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.isPlaying == true }
+                    fun guide(activity: MainActivity) = MainActivity::class.java.getDeclaredField("guide").apply { isAccessible = true }.get(activity) as Guide
+                    // Other playlists join once playback settles; this test is about updating them, so skip the wait.
+                    scenario.onActivity { activity ->
+                        MainActivity::class.java.getDeclaredField("additionalRestoreAsked").apply { isAccessible = true }.setLong(activity, android.os.SystemClock.elapsedRealtime() - 60000)
+                        MainActivity::class.java.getDeclaredMethod("restoreAdditionalPlaylists").apply { isAccessible = true }.invoke(activity)
+                    }
+                    try { waitFor(scenario) { guide(it).channels.any { channel -> channel.group == "Halloween" } } }
+                    catch (failure: AssertionError) { var seen = ""; scenario.onActivity { seen = guide(it).channels.joinToString { c -> "${c.name}/${c.group}/${c.playlistId.take(8)}" } }; throw AssertionError(seen, failure) }
+                    val requests = server.requests["/playlist.m3u"] ?: 0
+                    scenario.onActivity { MainActivity::class.java.getDeclaredMethod("playbackMenu").apply { isAccessible = true }.invoke(it) }
+                    waitFor(scenario) { it.window.decorView.findViewWithTag<View>("settings-option:Purple fixture") != null }
+                    scenario.onActivity { activity ->
+                        val root = activity.window.decorView
+                        assertTrue(root.findViewWithTag<View>("settings-option:Main fixture").contentDescription.contains("Main playlist"))
+                        assertTrue(root.findViewWithTag<View>("settings-option:Purple fixture").contentDescription.contains("On · Updated"))
+                        assertNull("Per-playlist actions live on the playlist's own page", root.findViewWithTag<View>("settings-option:Edit · Purple fixture"))
+                        assertNotNull(root.findViewWithTag<View>("settings-option:Add playlist"))
+                        device.takeScreenshot(File(context.getExternalFilesDir(null), "playlists-list.png"))
+                        root.findViewWithTag<View>("settings-option:Purple fixture").requestFocus()
+                    }
+                    device.pressDPadCenter()
+                    waitFor(scenario) { it.window.decorView.findViewWithTag<TextView>("settings-page-title")?.text == "Purple fixture" }
+                    scenario.onActivity { activity ->
+                        val root = activity.window.decorView
+                        assertTrue(root.findViewWithTag<View>("settings-option:Channel list updates").contentDescription.contains("Once a day"))
+                        assertTrue(root.findViewWithTag<View>("settings-option:TV guide updates").contentDescription.contains("Every 6 hours"))
+                        device.takeScreenshot(File(context.getExternalFilesDir(null), "playlist-page.png"))
+                        listOf("Update now", "Use this playlist", "Make main playlist", "Browse channels", "Connection limit", "Edit or remove").forEach { assertNotNull(it, root.findViewWithTag<View>("settings-option:$it")) }
+                        root.findViewWithTag<View>("settings-option:Channel list updates").requestFocus()
+                    }
+                    device.pressDPadCenter()
+                    waitFor(scenario) { it.window.decorView.findViewWithTag<TextView>("settings-page-title")?.text == "Channel list updates" }
+                    scenario.onActivity { assertTrue(it.window.decorView.findViewWithTag<View>("settings-option:Once a day").contentDescription.contains("selected")) }
+                    device.takeScreenshot(File(context.getExternalFilesDir(null), "playlist-schedule.png"))
+                    device.pressBack()
+                    waitFor(scenario) { it.window.decorView.findViewWithTag<TextView>("settings-page-title")?.text == "Purple fixture" && it.window.decorView.findViewWithTag<View>("settings-option:Channel list updates").hasFocus() }
+                    scenario.onActivity { it.window.decorView.findViewWithTag<View>("settings-option:Update now").requestFocus() }
+                    device.pressDPadCenter()
+                    // The other playlist's new lineup reaches the guide without restarting Spare, and playback carries on.
+                    waitFor(scenario) { activity -> guide(activity).channels.none { it.group == "Halloween" } && guide(activity).channels.count { it.playlistId == other.id } == 8 }
+                    assertTrue("Update now downloads the playlist again", (server.requests["/playlist.m3u"] ?: 0) > requests)
+                    scenario.onActivity { assertTrue(find<PlayerView>(it.window.decorView)!!.player!!.isPlaying) }
+                    device.pressBack()
+                    waitFor(scenario) { it.window.decorView.findViewWithTag<TextView>("settings-page-title")?.text == "Playlists" && it.window.decorView.findViewWithTag<View>("settings-option:Purple fixture").hasFocus() }
+                }
+            } finally { store.saveSources(emptyList()); store.removeCache(source); store.removeCache(other) }
+        }
+    }
+
     @Test fun googleTvStreamerStartsOnARestartFrameAndRequestsFullDisplayModes() {
         StreamerQuirks.override = true
         try {
@@ -1817,7 +1887,7 @@ class SpareDeviceTest {
                     waitFor(scenario) { playing?.currentMediaItem?.localConfiguration?.uri?.path == "/channel2.mp4" && playing?.isPlaying == true }
                     assertEquals("A failed cached pick falls through once to the next game stream", 1, server.requests["/live/test/test-secret/2.ts"])
                     scenario.onActivity { assertSame("Watch Best uses explicit provider FHD+/60 data before the first playback measurement", playing, find<PlayerView>(it.window.decorView)!!.player) }
-                    device.pressDPadCenter()
+                    holdCenter()
                     focusDetailsAction(scenario, "channel-game-streams")
                     device.pressDPadCenter()
                     waitFor(scenario) { it.window.decorView.findViewWithTag<View>("sports-stream:provider-game")?.isShown == true }
@@ -4418,6 +4488,58 @@ class SpareDeviceTest {
         }
     }
 
+    /** Races, golf and tennis (issue #9): one card per race or tournament, named for it, with its leaders in place of a score. */
+    @Test fun racesAndTournamentsShowAsCardsNamedForTheEvent() {
+        FixtureServer().use { server ->
+            val source = Source(name = "Event cards fixture", kind = "m3u", url = "${server.base}/playlist.m3u", allowHttp = true)
+            val channel = Channel("event-feed", "News", "News", "${server.base}/channel1.mp4")
+            val now = System.currentTimeMillis(); val day = 86400000L
+            val race = SportsEvents.id("F1", "702", "Qatar Airways Qatar Grand Prix")!!
+            val golf = SportsEvents.id("PGA", "800", "Hero World Challenge")!!
+            val tennis = SportsEvents.id("ATP", "900", "Next Gen ATP Finals")!!
+            val snapshot = LiveSportsSnapshot(listOf(
+                LiveEvent("702", setOf(race), now - 3600000, networks = listOf("Apple TV"), status = "Leader: G. Russell", league = "F1", event = "Qatar Airways Qatar Grand Prix", end = now + 3 * 3600000),
+                LiveEvent("800", setOf(golf), now - day, networks = listOf("Golf Channel"), status = "Round 2 · S. Kim -8 · A. Bhatia -7", league = "PGA", event = "Hero World Challenge", end = now + 3 * day),
+                LiveEvent("900", setOf(tennis), now + 8 * day, "pre", status = "Dec 8 – 14", league = "ATP", event = "Next Gen ATP Finals", end = now + 14 * day),
+                LiveEvent("event-nfl", setOf("nfl:SEA", "nfl:SF"), now - 60000, league = "NFL")
+            ), now, setOf("NFL", "F1", "PGA", "ATP"))
+            store.saveSources(listOf(source)); store.active = source.id
+            store.cache(source, Guide(listOf(channel), emptyMap())); store.markPlaylistRefreshed(source); store.sportsLeagues = setOf("NFL", "F1", "PGA", "ATP")
+            val lifecycle = androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance()
+            val fixture = androidx.test.runner.lifecycle.ActivityLifecycleCallback { activity, stage ->
+                if (activity is MainActivity && stage == androidx.test.runner.lifecycle.Stage.PRE_ON_CREATE) {
+                    activity.liveSportsLoader = { snapshot.copy(checked = System.currentTimeMillis()) }; activity.calendarSportsLoader = { _, _ -> snapshot }
+                }
+            }
+            fun texts(view: View?): String = when (view) { is TextView -> view.text.toString(); is android.view.ViewGroup -> (0 until view.childCount).joinToString(" | ") { texts(view.getChildAt(it)) }; else -> "" }
+            lifecycle.addLifecycleCallback(fixture)
+            try { ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.let { p -> p.repeatMode = Player.REPEAT_MODE_ONE; p.isPlaying } == true }
+                scenario.onActivity { it.window.decorView.findViewWithTag<View>("sports-mode").performClick() }
+                waitFor(scenario) { it.window.decorView.findViewWithTag<RecyclerView>("sports-games")?.findViewWithTag<View>("F1:702") != null && it.window.decorView.findViewWithTag<View>("PGA:800") != null }
+                scenario.onActivity { activity ->
+                    val root = activity.window.decorView
+                    val raceCard = texts(root.findViewWithTag("F1:702")); val golfCard = texts(root.findViewWithTag("PGA:800"))
+                    assertTrue(raceCard, raceCard.contains("Qatar Airways Qatar Grand Prix") && raceCard.contains("Leader: G. Russell") && !raceCard.contains(" vs "))
+                    assertEquals("The leaders show once: $raceCard", 1, Regex("Leader: G. Russell").findAll(raceCard).count())
+                    assertTrue("A tournament gives its days, not a midnight start: $golfCard", Regex("PGA Tour · [A-Z][a-z]{2} [0-9]{1,2} – ").containsMatchIn(golfCard))
+                    assertTrue(golfCard, golfCard.contains("Hero World Challenge") && golfCard.contains("S. Kim -8"))
+                    assertNotNull("Team games keep their cards", root.findViewWithTag<View>("NFL:event-nfl"))
+                    assertNull("An upcoming tournament is not on Live now", root.findViewWithTag<View>("ATP:900"))
+                }
+                device.takeScreenshot(File(context.getExternalFilesDir(null), "sports-event-cards.png"))
+                scenario.onActivity { it.window.decorView.findViewWithTag<View>("sports-league:ATP").apply { requestFocus(); performClick() } }
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("ATP:900")?.isShown == true }
+                scenario.onActivity { activity ->
+                    val card = texts(activity.window.decorView.findViewWithTag("ATP:900"))
+                    assertTrue("An upcoming tournament gives its dates: $card", card.contains("Next Gen ATP Finals") && card.contains("Dec 8 – 14"))
+                    assertFalse("A card reused from another game keeps none of its lines: $card", card.contains("touchdown") || card.contains("Seahawks"))
+                }
+                Thread.sleep(1500); device.takeScreenshot(File(context.getExternalFilesDir(null), "sports-tennis-card.png"))
+            } } finally { lifecycle.removeLifecycleCallback(fixture); store.saveSources(emptyList()); store.removeCache(source) }
+        }
+    }
+
     @Test fun sportsLeagueRailPreservesEachLeagueAndCalendar() {
         FixtureServer().use { server ->
             val source = Source(name = "League setup fixture", kind = "m3u", url = "${server.base}/playlist.m3u", allowHttp = true)
@@ -6270,14 +6392,15 @@ class SpareDeviceTest {
                 scenario.onActivity { activity ->
                     assertTrue(activity.window.decorView.findViewWithTag<View>("theme-preset:Classic").isShown)
                     assertFalse(activity.window.decorView.findViewWithTag<View>("theme-tab:Look").isShown)
-                    activity.window.decorView.findViewWithTag<View>("theme-preset:Nostalgia").performClick()
-                    assertEquals("Nostalgia", store.themeStyle); assertEquals("Monospace", store.font)
+                    activity.window.decorView.findViewWithTag<View>("theme-preset:Cobalt").performClick()
+                    assertEquals("Rounded", store.themeStyle); assertEquals("Compact", store.font)
+                    listOf("Nostalgia", "Synthwave", "Stadium", "Gilded").forEach { assertNull("$it was replaced in 0.62.0", activity.window.decorView.findViewWithTag<View>("theme-preset:$it")) }
                     activity.window.decorView.findViewWithTag<View>("theme-preset:Glass").performClick()
                 }
                 waitFor(scenario) { GuideTheme.style == "Glass" && GuideTheme.current.name == "Monochrome" }
                 device.waitForIdle(); device.takeScreenshot(File(context.getExternalFilesDir(null), "theme-presets.png"))
                 // Moving onto a preset previews it before OK applies it.
-                scenario.onActivity { it.window.decorView.findViewWithTag<View>("theme-preset:Synthwave").requestFocus() }
+                scenario.onActivity { it.window.decorView.findViewWithTag<View>("theme-preset:Lagoon").requestFocus() }
                 device.waitForIdle(); device.takeScreenshot(File(context.getExternalFilesDir(null), "theme-preset-preview.png"))
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("theme-mode:Advanced").requestFocus() }
                 device.pressDPadDown(); waitFor(scenario) { it.window.decorView.findViewWithTag<View>("theme-tab:Look")?.hasFocus() == true }
@@ -6766,28 +6889,28 @@ class SpareDeviceTest {
     @Test fun holdingDownInTheGuideSpeedsUpAndShowsWhereTheCursorIs() {
         FixtureServer().use { server ->
             val source = Source(name = "Held scroll fixture", kind = "m3u", url = "${server.base}/playlist.m3u", allowHttp = true)
-            val channels = (1..120).map { Channel("held$it", "Held channel $it", "News", "${server.base}/channel1.mp4") }
+            val channels = (1..300).map { Channel("held$it", "Held channel $it", "News", "${server.base}/channel1.mp4") }
             store.saveSources(listOf(source)); store.active = source.id; store.cache(source, Guide(channels, emptyMap())); store.markPlaylistRefreshed(source)
             store.setLast(source, channels[0])
             fun focused(activity: MainActivity) = channelList(activity)?.let { list -> list.findFocus()?.let { list.findContainingViewHolder(it)?.bindingAdapterPosition } } ?: -1
             try { ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.let { p -> p.repeatMode = Player.REPEAT_MODE_ONE; p.isPlaying } == true }
                 device.pressBack(); waitFor(scenario) { channelList(it)?.hasFocus() == true && focused(it) == 0 }
-                // Hold Down for about 1.7 seconds: Android repeats the key about 20 times a second.
+                // Hold Down for about 2.5 seconds: Android repeats the key about 20 times a second.
                 val down = android.os.SystemClock.uptimeMillis()
                 instrumentation.sendKeySync(KeyEvent(down, down, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN, 0))
                 var labelSeen = false
-                repeat(34) { index ->
+                repeat(50) { index ->
                     Thread.sleep(50)
                     instrumentation.sendKeySync(KeyEvent(down, android.os.SystemClock.uptimeMillis(), KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN, index + 1))
                     scenario.onActivity { activity -> activity.window.decorView.findViewWithTag<TextView>("guide-fast-scroll")?.takeIf { it.isShown }?.let { label ->
-                        if (label.text.contains(" / 120\nHeld channel ")) labelSeen = true
+                        if (label.text.contains(" / 300\nHeld channel ")) labelSeen = true
                     } }
                 }
                 instrumentation.sendKeySync(KeyEvent(down, android.os.SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_DOWN, 0))
                 var moved = 0
                 waitFor(scenario) { activity -> focused(activity).also { moved = it } > 0 }
-                assertTrue("A held key speeds up past one row a step (moved $moved rows in 35 steps)", moved > 40)
+                assertTrue("A held key speeds up past one row a step (moved $moved rows in 51 steps)", moved > 55)
                 assertTrue("A still label says where the cursor is while the rows race past", labelSeen)
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("guide-fast-scroll")?.isShown != true }
                 // A single press still moves one row.
@@ -6831,7 +6954,7 @@ class SpareDeviceTest {
                 var start = 0; scenario.onActivity { start = focused(it) }
                 val down = android.os.SystemClock.uptimeMillis()
                 instrumentation.sendKeySync(KeyEvent(down, down, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN, 0))
-                repeat(34) { index -> Thread.sleep(50); instrumentation.sendKeySync(KeyEvent(down, android.os.SystemClock.uptimeMillis(), KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN, index + 1)) }
+                repeat(50) { index -> Thread.sleep(50); instrumentation.sendKeySync(KeyEvent(down, android.os.SystemClock.uptimeMillis(), KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN, index + 1)) }
                 instrumentation.sendKeySync(KeyEvent(down, android.os.SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_DOWN, 0))
                 Thread.sleep(400); var end = 0; scenario.onActivity { end = focused(it) }
                 return end - start
@@ -6844,17 +6967,17 @@ class SpareDeviceTest {
                 var label = ""
                 val fast = hold(scenario)
                 scenario.onActivity { label = it.window.decorView.findViewWithTag<TextView>("guide-fast-scroll")?.text?.toString().orEmpty() }
-                assertTrue("A held key speeds up through categories (moved $fast in 35 steps)", fast > 40)
+                assertTrue("A held key speeds up through categories (moved $fast in 51 steps)", fast > 55)
                 assertTrue("The still label names the category: $label", label.contains(" / ") && label.contains("Group "))
                 // Fast scrolling off: one category a step.
                 store.guideFastScroll = false
                 val slow = hold(scenario)
-                assertTrue("With Fast scrolling off a held key moves one category a step (moved $slow)", slow in 1..35)
+                assertTrue("With Fast scrolling off a held key moves one category a step (moved $slow)", slow in 1..51)
             } } finally { store.guideFastScroll = true; store.guideAutoCategories = true; store.saveSources(emptyList()); store.removeCache(source) }
         }
     }
 
-    @Test fun duringAGameChannelKeysStepThroughGamesAndArrowsOpenTheGamesBar() {
+    @Test fun duringAGameArrowsAndChannelKeysChangeGameAndOkOpensTheGamesBar() {
         FixtureServer().use { server ->
             val source = Source(name = "Game keys fixture", kind = "m3u", url = "${server.base}/playlist.m3u", allowHttp = true)
             val now = System.currentTimeMillis()
@@ -6874,9 +6997,12 @@ class SpareDeviceTest {
                     MainActivity::class.java.getDeclaredField("liveSports").apply { isAccessible = true }.set(activity, snapshot)
                     MainActivity::class.java.getDeclaredMethod("showGuide", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(activity, false)
                 }
-                // Live TV: the channel banner says what the key did (issue #11).
+                // Live TV: like a cable box, a channel change shows the channel's number and name (issue #11), and so does Left.
                 device.pressDPadDown()
-                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("channel-banner")?.isShown == true && device.hasObject(By.textContains("▼ Next channel")) }
+                waitFor(scenario) { path(it) == "/channel1.mp4" && it.window.decorView.findViewWithTag<View>("channel-banner")?.let { banner -> banner.isShown && banner.contentDescription.toString().startsWith("1 ") } == true }
+                assertTrue(device.hasObject(By.textContains("← Last channel"))); assertFalse(device.hasObject(By.textContains("Next channel")))
+                device.pressDPadLeft()
+                waitFor(scenario) { path(it) == "/channel3.mp4" && it.window.decorView.findViewWithTag<View>("channel-banner")?.let { banner -> banner.isShown && banner.contentDescription.toString().startsWith("3 ") } == true }
                 // A game picked in Sports.
                 scenario.onActivity { MainActivity::class.java.getDeclaredMethod("switchMode", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(it, true) }
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("NFL:one")?.isShown == true }
@@ -6892,13 +7018,19 @@ class SpareDeviceTest {
                 waitFor(scenario) { it.window.decorView.findViewWithTag<TextView>("channel-number-entry")?.text?.toString()?.let { it.startsWith("Next game  ·  ") && "Buffalo Bills" in it && "Kansas City Chiefs" in it } == true }
                 waitFor(scenario) { path(it) == "/channel2.mp4" }
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("channel-number-entry")?.isShown == false }
-                // Down opens the games bar at the bottom instead of changing channel (issue #12).
+                // Down changes game too, the way it changes channel, and the games bar stays closed (issues #12, #15).
                 device.pressDPadDown()
+                waitFor(scenario) { path(it) == "/channel1.mp4" }
+                scenario.onActivity { assertTrue("Changing game leaves the games bar closed", it.window.decorView.findViewWithTag<View>("sports-score-strip")?.isShown != true) }
+                // OK opens the games bar; Back closes it with the game still playing.
+                device.pressDPadCenter()
                 waitFor(scenario) { it.window.decorView.findViewWithTag<SportsScoreStrip>("sports-score-strip")?.interactive == true }
-                scenario.onActivity { assertEquals("The arrows leave the game playing", "/channel2.mp4", path(it)) }
+                scenario.onActivity { assertEquals("Opening the bar leaves the game playing", "/channel1.mp4", path(it)) }
                 device.pressBack()
                 waitFor(scenario) { it.window.decorView.findViewWithTag<SportsScoreStrip>("sports-score-strip")?.interactive != true }
-                // Channel - comes back to the first game.
+                // Up and Channel - step back.
+                device.pressDPadUp()
+                waitFor(scenario) { path(it) == "/channel2.mp4" }
                 device.pressKeyCode(KeyEvent.KEYCODE_CHANNEL_DOWN)
                 waitFor(scenario) { path(it) == "/channel1.mp4" }
             } } finally { store.sportsAutoPlay = false; store.scoreOverlayPinned = false; store.saveSources(emptyList()); store.removeCache(source) }
@@ -6972,7 +7104,7 @@ class SpareDeviceTest {
                     assertEquals("Visible score polling shares the minute budget", 1, polls.get())
                 }
                 device.takeScreenshot(File(context.getExternalFilesDir(null), "score-strip.png"))
-                device.pressDPadUp(); waitFor(scenario) { it.window.decorView.findViewWithTag<SportsScoreStrip>("sports-score-strip")?.interactive == true }
+                device.pressDPadCenter(); waitFor(scenario) { it.window.decorView.findViewWithTag<SportsScoreStrip>("sports-score-strip")?.interactive == true }
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("score-strip-close").performClick(); assertFalse(SecureStore(context).scoreOverlayPinned) }
                 device.pressBack(); waitFor(scenario) { channelList(it)?.isShown == true }
                 scenario.onActivity { activity -> assertFalse(activity.window.decorView.findViewWithTag<View>("sports-score-strip").isShown); assertEquals("Top", SecureStore(context).scoreOverlayPosition) }
@@ -7042,7 +7174,7 @@ class SpareDeviceTest {
                     worker.submit { blocked.countDown(); release.await(10, java.util.concurrent.TimeUnit.SECONDS) }
                 }
                 assertTrue(blocked.await(2, java.util.concurrent.TimeUnit.SECONDS))
-                device.pressDPadCenter()
+                holdCenter()
                 focusDetailsAction(scenario, "channel-game-streams")
                 device.pressDPadCenter()
                 scenario.onActivity { MainActivity::class.java.getDeclaredMethod("refreshSports").apply { isAccessible = true }.invoke(it) }
@@ -7065,7 +7197,7 @@ class SpareDeviceTest {
                     activity.window.decorView.findViewWithTag<View>("sports-stream:alternate").performClick()
                 }
                 waitFor(scenario) { player!!.currentMediaItem?.localConfiguration?.uri?.path == "/channel2.mp4" && player!!.isPlaying }
-                device.pressDPadCenter(); focusDetailsAction(scenario, "channel-game-streams"); device.pressDPadCenter()
+                holdCenter(); focusDetailsAction(scenario, "channel-game-streams"); device.pressDPadCenter()
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("sports-stream:watched")?.isShown == true && it.window.decorView.findViewWithTag<View>("sports-stream:alternate")?.isShown == true }
                 scenario.onActivity { assertSame(player, find<PlayerView>(it.window.decorView)!!.player); assertEquals("/channel2.mp4", player!!.currentMediaItem!!.localConfiguration!!.uri.path) }
             } } finally { release.countDown(); store.saveSources(emptyList()); store.removeCache(source) }
@@ -7166,7 +7298,7 @@ class SpareDeviceTest {
                     assertFalse(report, report.contains(second.base) || report.contains(a.password))
                     println("Sports trace cold fixture: " + summary.substringAfter("Sports #").replace("\n", " | "))
                 }
-                device.pressDPadCenter(); focusDetailsAction(scenario, "channel-game-streams"); device.pressDPadCenter()
+                holdCenter(); focusDetailsAction(scenario, "channel-game-streams"); device.pressDPadCenter()
                 val rowTag = "sports-stream:playlist:${b.id}:xc:9"
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>(rowTag)?.isShown == true }
                 scenario.onActivity { activity ->
@@ -7510,6 +7642,14 @@ class SpareDeviceTest {
         }
     }
 
+    /** Hold OK as a remote does: a press, a repeat after the long-press delay, then the release. */
+    private fun holdCenter() {
+        val down = android.os.SystemClock.uptimeMillis()
+        instrumentation.sendKeySync(KeyEvent(down, down, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER, 0))
+        Thread.sleep(600)
+        instrumentation.sendKeySync(KeyEvent(down, android.os.SystemClock.uptimeMillis(), KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER, 1))
+        instrumentation.sendKeySync(KeyEvent(down, android.os.SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_CENTER, 0))
+    }
     private fun focusDetailsAction(scenario: ActivityScenario<MainActivity>, tag: String) {
         waitFor(scenario) { it.window.decorView.findViewWithTag<View>(tag)?.isShown == true }
         scenario.onActivity { assertTrue(it.window.decorView.findViewWithTag<View>(tag).requestFocus()) }
@@ -7543,7 +7683,7 @@ class SpareDeviceTest {
                     scores.events.any { it.id == two.id } && player?.isPlaying == true && activity.window.decorView.findViewWithTag<View>("game-watch-panel")?.isShown != true
                 }
                 assertEquals("A reminder forces the full scoreboard refresh despite the minute cooldown", 1, polls.get())
-                device.pressDPadCenter(); waitFor(scenario) { it.window.decorView.findViewWithTag<View>("channel-scores")?.hasFocus() == true }
+                holdCenter(); waitFor(scenario) { it.window.decorView.findViewWithTag<View>("channel-scores")?.hasFocus() == true }
                 scenario.onActivity { activity ->
                     val row = activity.window.decorView.findViewWithTag<ViewGroup>("playback-actions")
                     assertTrue(row.childCount >= 8)
@@ -7584,7 +7724,7 @@ class SpareDeviceTest {
                     MainActivity::class.java.getDeclaredMethod("closeSportsManager").apply { isAccessible = true }.invoke(activity)
                 }
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("sports-score-strip")?.isShown == true }
-                device.pressDPadUp(); waitFor(scenario) { it.window.decorView.findViewWithTag<View>("score-game:NBA:overlay-final")?.hasFocus() == true }
+                device.pressDPadCenter(); waitFor(scenario) { it.window.decorView.findViewWithTag<View>("score-game:NBA:overlay-final")?.hasFocus() == true }
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("score-game:NBA:overlay-final").performClick() }
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("sports-actions")?.isShown == true && it.window.decorView.findViewWithTag<TextView>("sports-hero-badge")?.text.toString().contains("FINAL") }
                 scenario.onActivity { assertEquals("Overlay details open in the game's league", "NBA", store.sportsLastLeague) }

@@ -3,6 +3,18 @@
 # "New: …" for something added, "Fixed: …" for a bug fix. Plain words, no technical detail.
 # scripts/version.py fails if the current version has no entry here.
 
+## 0.62.0
+New: Playlists update by themselves: the channel list once a day and the TV guide every 6 hours.
+New: Settings › Playlists is simpler: pick a playlist to update it, change its schedule, edit it or switch it off.
+New: Races, golf and tennis in Sports: Formula 1, IndyCar, NASCAR, PGA Tour, LPGA, DP World Tour, ATP and WTA.
+New: Turn them on in Settings › Sports › Leagues. Each card shows the leaders or who won.
+Fixed: Updating a playlist that isn't your main one now shows its new channels without restarting Spare.
+New: Changing channel shows the channel number, name, what's on and what's next, like a cable box.
+New: While a game from Sports plays, Up and Down change game. OK opens the games bar, Hold OK its streams.
+Fixed: The games bar shows college and soccer team names instead of numbers.
+New: Fast scrolling is gentler, and chosen buttons are underlined instead of ticked.
+New: Four new theme presets: Slate, Lagoon, Forest and Cobalt.
+
 ## 0.61.1
 New: Fast scrolling can be turned off in Settings › Guide, and now works in the categories list too.
 

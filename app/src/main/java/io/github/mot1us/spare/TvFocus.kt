@@ -15,7 +15,8 @@ import kotlin.math.roundToInt
  * Android repeats a held key about 20 times a second.
  */
 object HeldScroll {
-    fun rows(heldMs: Long) = when { heldMs >= 2500 -> 8; heldMs >= 1000 -> 3; else -> 1 }
+    // Gentle on purpose: 0.61.0 jumped 3 then 8 rows a step and the list seemed to leap about on a TV (owner, 2026-11-30).
+    fun rows(heldMs: Long) = when { heldMs >= 3000 -> 4; heldMs >= 1200 -> 2; else -> 1 }
     /** "245 / 3,180" for the fast-scroll label. */
     fun position(index: Int, count: Int) = "%,d / %,d".format(index + 1, count)
 }

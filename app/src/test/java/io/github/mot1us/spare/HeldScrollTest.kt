@@ -5,9 +5,9 @@ import org.junit.Test
 
 class HeldScrollTest {
     @Test fun aHeldKeySpeedsUpAfterASecondAndAgainAfterTwoAndAHalf() {
-        assertEquals(1, HeldScroll.rows(0)); assertEquals(1, HeldScroll.rows(999))
-        assertEquals(3, HeldScroll.rows(1000)); assertEquals(3, HeldScroll.rows(2499))
-        assertEquals(8, HeldScroll.rows(2500)); assertEquals(8, HeldScroll.rows(60000))
+        assertEquals(1, HeldScroll.rows(0)); assertEquals(1, HeldScroll.rows(1199))
+        assertEquals(2, HeldScroll.rows(1200)); assertEquals(2, HeldScroll.rows(2999))
+        assertEquals(4, HeldScroll.rows(3000)); assertEquals(4, HeldScroll.rows(60000))
     }
     @Test fun theLabelCountsFromOne() {
         assertEquals("1 / 12", HeldScroll.position(0, 12))

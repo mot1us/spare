@@ -135,7 +135,11 @@ object GuideTheme {
     })
     val focusText get() = if (Color.luminance(current.accent) > .42f) Color.BLACK else Color.WHITE
     fun ink() = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()), intArrayOf(focusText, Color.WHITE))
-    fun background(density: Float, idle: Int = Color.TRANSPARENT, selected: Int = 0x553F4754): StateListDrawable {
+    /**
+     * [marker]: a chosen button shows a short accent line along its bottom edge instead of a tick in its label, so choosing
+     * it never changes its width (owner, 2026-11-30).
+     */
+    fun background(density: Float, idle: Int = Color.TRANSPARENT, selected: Int = 0x553F4754, marker: Boolean = false): StateListDrawable {
         fun shape(color: Int) = GradientDrawable().apply {
             setColor(color); cornerRadius = radius * density
             setStroke(stroke(density), when {
@@ -146,7 +150,11 @@ object GuideTheme {
             })
         }
         return FocusFade().apply { addState(intArrayOf(android.R.attr.state_focused), shape(GuideTheme.current.accent))
-            addState(intArrayOf(android.R.attr.state_selected), shape(selected))
+            addState(intArrayOf(android.R.attr.state_selected), if (!marker) shape(selected) else android.graphics.drawable.LayerDrawable(arrayOf(shape(selected),
+                GradientDrawable().apply { setColor(GuideTheme.current.accent); cornerRadius = density * 2 })).apply {
+                setLayerGravity(1, android.view.Gravity.BOTTOM or android.view.Gravity.FILL_HORIZONTAL); setLayerHeight(1, (3 * density).toInt())
+                setLayerInset(1, (10 * density).toInt(), 0, (10 * density).toInt(), (3 * density).toInt())
+            })
             addState(intArrayOf(), shape(idle))
         }
     }

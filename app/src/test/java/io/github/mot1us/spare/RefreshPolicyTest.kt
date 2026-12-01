@@ -15,6 +15,14 @@ class RefreshPolicyTest {
         assertFalse(timed.playlistDue(1000, 6 * 3600000L + 1000)); assertTrue(timed.epgDue(1000, 6 * 3600000L + 1000))
         assertTrue(timed.playlistDue(2000, 1000)); assertTrue(timed.epgDue(0, 1000))
     }
+    @Test fun channelListsUpdateDailyAndTheGuideEverySixHoursByDefault() {
+        assertEquals(24, RefreshPolicy.PLAYLIST_HOURS); assertEquals(6, RefreshPolicy.EPG_HOURS)
+        assertTrue(RefreshPolicy.PLAYLIST_HOURS in RefreshPolicy.intervals && RefreshPolicy.EPG_HOURS in RefreshPolicy.intervals)
+        assertEquals("Once a day", RefreshPolicy.label(24)); assertEquals("Every 6 hours", RefreshPolicy.label(6)); assertEquals("Every hour", RefreshPolicy.label(1))
+        assertEquals("Only when you choose Update now", RefreshPolicy.label(0))
+        // A month-old Halloween lineup is due on the next start or scheduled job.
+        assertTrue(RefreshPolicy(playlistHours = 24).playlistDue(1000, 1000 + 30 * 86400000L))
+    }
     @Test fun gameDatesKeepCalendarDateAndRespectMidnightAndClockPreference() {
         val zone = ZoneId.of("America/Los_Angeles"); val now = Instant.parse("2026-10-26T21:00:00Z").toEpochMilli()
         val game = Instant.parse("2026-10-27T00:15:00Z").toEpochMilli()

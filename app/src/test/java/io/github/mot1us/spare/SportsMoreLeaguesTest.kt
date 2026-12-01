@@ -7,7 +7,7 @@ import org.junit.Test
 /** The leagues added in 0.61.0 (issue #9): their teams resolve from scoreboard data, and they start switched off. */
 class SportsMoreLeaguesTest {
     @Test fun newLeaguesAreOfferedButNotOnByDefault() {
-        val more = SportsLeagues.all.filter { it.more }.map { it.id }
+        val more = SportsLeagues.all.filter { it.more && !it.field }.map { it.id }
         assertEquals(listOf("LALIGA", "SERIEA", "BUND", "LIGUE1", "LIGAMX", "UEL", "EFL", "NWSL", "WNBA", "PWHL", "CFL", "UFL", "AFL"), more)
         assertTrue(more.none { it in SportsLeagues.standard })
         assertTrue("NFL" in SportsLeagues.standard && "UFC" in SportsLeagues.standard)
@@ -23,7 +23,7 @@ class SportsMoreLeaguesTest {
         assertNull("A team from another league is not guessed", LiveSports.resolve("WNBA", "XYZ", "Nowhere Club", "999999"))
         val ids = SportsCatalog.teams.map { it.id }
         assertEquals("Each team is listed once", ids.size, ids.toSet().size)
-        SportsLeagues.all.filter { it.more }.forEach { league ->
+        SportsLeagues.all.filter { it.more && !it.field }.forEach { league ->
             assertTrue("${league.name} has its teams", SportsCatalog.teams.count { league.id in it.competitions } >= 8)
         }
     }

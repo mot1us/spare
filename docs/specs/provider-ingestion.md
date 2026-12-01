@@ -140,3 +140,9 @@ latency.
 
 - 2026-11-10: Established the ingestion and refresh contract from the existing
   Android implementation and regression tests.
+- 2026-11-30 (0.62.0): Default schedules are a daily channel list
+  (`RefreshPolicy.PLAYLIST_HOURS`) and a 6-hour EPG (`EPG_HOURS`). The playlist schedule moved
+  to the `playlist-update-hours-<id>` key; an old stored 0 (manual) reads as the daily default
+  and an old chosen interval is kept. `refreshCurrent` on a non-main playlist merges its result
+  with `receivePlaylist`. Settings › Playlists lists playlists; each has its own page
+  (`renderPlaylistPage`) and schedule pages (`renderUpdateSchedule`).
