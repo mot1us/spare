@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.65.1 — 2026-12-01
+
+- From start no longer seems to do nothing. On an onn whose Library was importing, From start on a 4K stream without catch-up gave no answer for over 40 seconds: its search for another stream's archive queued behind the import on a shared worker. It now has its own worker, says "Finding catch-up…" at once when another stream has to be found, and records what it found under Settings › Performance report.
+
 ## 0.65.0 — 2026-12-01
 
 - Watch from start: OK on a channel or game that started a few minutes ago offers From start, which plays it from the beginning through the provider's catch-up. It scrubs like a Library title (Start over, the timeline, 30-second skips) and shows how far behind live it is; Go live (or Back) returns to the live stream. When the stream being watched has no catch-up, the best other stream of the same game that has it plays instead (by resolution, then frame rate), e.g. a 1080p archive for a 4K live stream. Reaching the end asks for the rest up to live, and the live stream takes over once caught up.

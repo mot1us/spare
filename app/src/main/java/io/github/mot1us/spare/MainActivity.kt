@@ -253,6 +253,8 @@ class MainActivity : Activity() {
     private var startOverTask: java.util.concurrent.Future<*>? = null
     private var sportsPlaybackPlan: SportsPlaybackPlan? = null
     private val sportsLookupWorkers = workers.pool("sports-lookup", threads = 2)
+    // From start has its own worker: on the import pool it waited behind a Library import, which can run for minutes.
+    private val startOverWorker = workers.pool("start-over")
     private var sportsMatchTask: java.util.concurrent.Future<*>? = null
     private var pendingSportsTune: String? = null
     private var sportsManager: SettingsPanel? = null
@@ -4095,14 +4097,19 @@ class MainActivity : Activity() {
         val streams = playbackGame(immediate = true); val programme = guide.at(live, now)
         val snapshot = guide; val quality = HashMap(videoInfo)
         startOverTask?.cancel(true)
-        startOverTask = imports.submit {
-            val choice = runCatching { StartOvers.choose(live, programme, streams?.game, streams?.channels.orEmpty(), snapshot, quality, now) }.getOrNull()
+        Diagnostics.action("From start: ${streams?.game?.title ?: programme?.title ?: live.name}")
+        if (!Catchup.supported(live)) toast("Finding catch-up for this ${if (streams != null) "game" else "programme"}…")
+        startOverTask = startOverWorker.submit {
+            val choice = runCatching { StartOvers.choose(live, programme, streams?.game, streams?.channels.orEmpty(), snapshot, quality, now) }
+            choice.exceptionOrNull()?.let { Diagnostics.action("From start failed: ${it.javaClass.simpleName}") }
             handler.post {
                 if (closed || current?.id != live.id || onDemand != null) return@post
                 startOverTask = null
-                if (choice == null) { toast("No catch-up found for this ${if (streams != null) "game" else "programme"}"); return@post }
-                playStartOver(choice, streams, 0)
-                if (startOver != null && choice.archive.id != choice.live.id) toast("From start on ${choice.archive.name} · Go live returns to ${choice.live.name}")
+                val found = choice.getOrNull()
+                Diagnostics.action(found?.let { "From start: archive on ${it.archive.name}" } ?: "From start: no archive found")
+                if (found == null) { toast("No catch-up found for this ${if (streams != null) "game" else "programme"}"); return@post }
+                playStartOver(found, streams, 0)
+                if (startOver != null && found.archive.id != found.live.id) toast("From start on ${found.archive.name} · Go live returns to ${found.live.name}")
             }
         }
     }
