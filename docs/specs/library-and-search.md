@@ -80,11 +80,17 @@ voice input supplies editable text to the same flow. Episode results come from
 episodes already opened or retained in viewing history, not a provider-wide crawl
 of every series.
 
+Text matches when the whole normalized text is found, or when every word of it is
+found in any order (`ChannelSearch.Query`): "nba raptors" finds "NBA 05: Raptors vs.
+Rockets". The guide filter, live search, programme titles and Library titles share it.
+
 Catalog search returns at most 40 matches per kind per provider, then deduplicates
 by playlist and item ID with an overall 120-title cap. Live search has its own
-40-results-per-provider and 120-result total caps. It ranks exact current programme
-titles, exact upcoming titles, channel/category names, and partial programme
-matches in that order. Upcoming programme matching is limited to three hours.
+200-results-per-provider and 400-result total caps (40 and 120 until 0.65.5, which hid
+a third of a playlist's "BBC One" channels). It ranks exact current programme titles,
+exact upcoming titles, channel names, partial programme matches, then channels found
+only by their category (words may fall between name and category) in that order.
+Upcoming programme matching is limited to three hours.
 Identical provider-local IDs from different playlists remain distinct selections.
 
 The live programme's “Watch from beginning” action uses `VodStart` to match an

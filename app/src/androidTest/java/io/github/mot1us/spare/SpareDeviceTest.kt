@@ -4970,9 +4970,11 @@ class SpareDeviceTest {
                     activity.liveSportsLoader = { val now = System.currentTimeMillis(); LiveSportsSnapshot(listOf(LiveEvent("nfl-fixture", setOf("nfl:BUF", "nfl:KC"), now - 300000)), now, SportsLeagues.byId.keys) }
                     pollSportsFixture(activity)
                 }
-                // Top games: the live game, RedZone, then today's next game (the team setting applies to a league's day only);
-                // the banner shows the top card, the live game, even though the next game is a followed team's.
-                waitFor(scenario) { it.window.decorView.findViewWithTag<RecyclerView>("sports-games").adapter?.itemCount == 3 }
+                // Top games: the one live game, then RedZone; the banner shows the live game. Only this fixture's scores count:
+                // a third card here used to come from a schedule an earlier test had saved for one day, so this failed once
+                // the emulator's date moved on.
+                waitFor(scenario) { activity -> activity.window.decorView.findViewWithTag<RecyclerView>("sports-games").adapter?.itemCount == 2 &&
+                    @Suppress("UNCHECKED_CAST") (SportsPanel::class.java.getDeclaredField("games").apply { isAccessible = true }.get(activity.window.decorView.findViewWithTag<SportsPanel>("sports-panel")) as List<SportsGame>).map { it.eventId } == listOf("nfl-fixture") }
                 waitFor(scenario) { it.window.decorView.findViewWithTag<android.widget.TextView>("sports-hero-title").text.contains("Buffalo") }
                 scenario.onActivity { activity ->
                     val games = activity.window.decorView.findViewWithTag<RecyclerView>("sports-games")
@@ -7350,6 +7352,13 @@ class SpareDeviceTest {
             store.saveSources(listOf(source)); store.active = source.id; store.cache(source, Guide(channels, emptyMap())); store.markPlaylistRefreshed(source)
             store.setLast(source, channels[0]); store.scoreOverlayPinned = true
             fun path(activity: MainActivity) = find<PlayerView>(activity.window.decorView)?.player?.takeIf { it.isPlaying }?.currentMediaItem?.localConfiguration?.uri?.path
+            // The fixture's scores from the first fetch on: set after launch, a slow first fetch (the first run after an
+            // install) replaced them with an empty board and the bar had no game to put the cursor on.
+            val lifecycle = androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance()
+            val fixture = androidx.test.runner.lifecycle.ActivityLifecycleCallback { activity, stage ->
+                if (activity is MainActivity && stage == androidx.test.runner.lifecycle.Stage.PRE_ON_CREATE) activity.liveSportsLoader = { snapshot.copy(checked = System.currentTimeMillis()) }
+            }
+            lifecycle.addLifecycleCallback(fixture)
             try { ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.let { p -> p.repeatMode = Player.REPEAT_MODE_ONE; p.isPlaying } == true }
                 scenario.onActivity { activity ->
@@ -7400,7 +7409,7 @@ class SpareDeviceTest {
                 waitFor(scenario) { it.window.decorView.findViewWithTag<SportsScoreStrip>("sports-score-strip")?.interactive == true }
                 Thread.sleep(6500)
                 scenario.onActivity { assertFalse("After 5 seconds without a press the bar has tucked away", it.window.decorView.findViewWithTag<SportsScoreStrip>("sports-score-strip").interactive) }
-            } } finally { store.scoreOverlayPinned = false; store.gamesBarHideSeconds = 8; store.saveSources(emptyList()); store.removeCache(source) }
+            } } finally { lifecycle.removeLifecycleCallback(fixture); store.scoreOverlayPinned = false; store.gamesBarHideSeconds = 8; store.saveSources(emptyList()); store.removeCache(source) }
         }
     }
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.65.5 — 2026-12-01
+
+- Search finds every word in any order: "nba raptors" finds "NBA 05: Raptors vs. Rockets" and "main event sky" finds "Sky Sports Main Event", in the guide, Search's channels and programmes, and Library titles. A search used to match only when its words sat together in that order.
+- Search lists up to 200 live channels per playlist (400 in all), up from 40 (120): searching "BBC One" on an onn listed 40 of a playlist's 53. Channels named for the search come before channels found only by their category.
+- When the Sports overlay opens before its games arrive (or before their tiles are drawn), the cursor moves to the game once they do, until a key is pressed; it used to stay on Close.
+- The pinned games-bar device test now supplies its scores before the app starts: on the first run after an install, the app's own first fetch replaced them with an empty board.
+- A Sports device test expected a game that only a schedule saved by an earlier test supplied, so it failed once the emulator's date moved on; it now checks its own fixture's cards.
+
 ## 0.65.4 — 2026-12-01
 
 - Settings › About Spare › Performance report starts with what the playlist advertises for catch-up: how many live channels have an archive, for how many days, in which format and category, and whether a saved playlist predates archive details. Every provider differs; this shows what the one in use gives, on the TV, without sending anything anywhere.

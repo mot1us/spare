@@ -122,14 +122,24 @@ class SportsScoreStrip(context: Context, button: (String, () -> Unit) -> Button,
     }
     fun refreshScores() { for (i in 0 until rows.childCount) { val holder = rows.getChildViewHolder(rows.getChildAt(i)) as? Tile ?: continue; games.getOrNull(holder.bindingAdapterPosition)?.let { renderScore(holder, it) } } }
     override fun focusSearch(focused: View, direction: Int): View? = FocusFinder.getInstance().findNextFocus(this, focused, direction) ?: focused
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean { if (event.action == KeyEvent.ACTION_DOWN) armIdle(); return super.dispatchKeyEvent(event) }
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean { if (event.action == KeyEvent.ACTION_DOWN) { armIdle(); placing = false }; return super.dispatchKeyEvent(event) }
+    /**
+     * Entered and no key pressed since: the cursor still belongs on the game. On a busy TV the bar could open before its
+     * games arrived, or before their tiles were laid out, and the cursor stayed on Close.
+     */
+    private var placing = false
     private fun focusTile(position: Int) {
         val key = games.getOrNull(position)?.key ?: return; val token = ++focusEpoch
         rows.scrollToPosition(position)
-        rows.doOnLayout { if (interactive && isShown && token == focusEpoch && games.getOrNull(position)?.key == key) rows.findViewHolderForAdapterPosition(position)?.itemView?.requestFocus() }
+        fun place(retry: Boolean) {
+            if (!interactive || !isShown || token != focusEpoch || games.getOrNull(position)?.key != key) return
+            val tile = rows.findViewHolderForAdapterPosition(position)?.itemView
+            if (tile != null) tile.requestFocus() else if (retry) rows.post { place(false) }
+        }
+        rows.doOnLayout { place(true) }
     }
-    fun enter() { interactive = true; navigationHint.text = "← → Browse"; descendantFocusability = FOCUS_AFTER_DESCENDANTS; if (games.isEmpty()) hide.requestFocus() else focusTile(games.indexOfFirst { it.key == (selected ?: current) }.coerceAtLeast(0)); armIdle() }
-    fun releaseFocus() { ++focusEpoch; removeCallbacks(idle); interactive = false; descendantFocusability = FOCUS_BLOCK_DESCENDANTS; clearFocus(); leave() }
+    fun enter() { interactive = true; placing = true; navigationHint.text = "← → Browse"; descendantFocusability = FOCUS_AFTER_DESCENDANTS; if (games.isEmpty()) hide.requestFocus() else focusTile(games.indexOfFirst { it.key == (selected ?: current) }.coerceAtLeast(0)); armIdle() }
+    fun releaseFocus() { placing = false; ++focusEpoch; removeCallbacks(idle); interactive = false; descendantFocusability = FOCUS_BLOCK_DESCENDANTS; clearFocus(); leave() }
     fun present() { navigationHint.text = if (interactive) "← → Browse" else enterHint; if (visibility != VISIBLE) { visibility = VISIBLE; logos.resume(); rows.adapter?.notifyItemRangeChanged(0, games.size) } }
     fun suspend() { ++focusEpoch; removeCallbacks(idle); interactive = false; descendantFocusability = FOCUS_BLOCK_DESCENDANTS; clearFocus(); visibility = GONE; logos.pause() }
     fun submit(next: List<SportsGame>, currentGame: String?, checking: Boolean, hidden: SportsSpoilers = SportsSpoilers()) {
@@ -145,6 +155,7 @@ class SportsScoreStrip(context: Context, button: (String, () -> Unit) -> Button,
         rows.visibility = if (next.isEmpty()) GONE else VISIBLE; empty.visibility = if (next.isEmpty()) VISIBLE else GONE
         empty.text = if (checking) "Checking today’s games…" else "No live games in your enabled leagues"
         if (interactive && hadFocus && next.none { it.key == selected }) { selected = next.firstOrNull()?.key; rows.post { if (interactive) { if (next.isEmpty()) hide.requestFocus() else focusTile(0) } } }
+        else if (interactive && placing && !hadFocus && next.isNotEmpty()) focusTile(next.indexOfFirst { it.key == (selected ?: current) }.coerceAtLeast(0))
     }
     fun tuning(key: String?, text: String = "") { val previous = busy; busy = key; message = text; games.forEachIndexed { i, game -> if (game.key == key || game.key == previous) rows.adapter?.notifyItemChanged(i) }; armIdle() }
     fun appearance() { background = GuideTheme.glass(resources.displayMetrics.density); AppFont.apply(this); rows.adapter?.notifyItemRangeChanged(0, games.size) }

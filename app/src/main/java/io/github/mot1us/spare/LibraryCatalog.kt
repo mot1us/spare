@@ -659,11 +659,11 @@ class LibraryCatalog(private val store: SecureStore) {
     private fun queryWhole(snapshot: Snapshot, group: String?, query: String, cursor: Int, limit: Int): Page {
         val index = indexOf(snapshot) ?: return Page(emptyList(), snapshot.count, false)
         if (snapshot.source == null) return Page(emptyList(), snapshot.count, false)
-        val key = ChannelSearch.key(query)
+        val search = ChannelSearch.Query(query); val key = search.key
         val selected = (group ?: snapshot.scopeGroup)?.let { wanted -> if (wanted.startsWith("Category ")) wanted else snapshot.labels.entries.firstOrNull { it.value == wanted }?.let { "Category ${it.key}" } ?: wanted }
         val end = minOf(snapshot.count, index.size); val picked = ArrayList<Int>(limit); var pos = cursor.coerceAtLeast(0)
         // One version of each movie: a version is left out when an earlier one of the same movie also matches.
-        val accept: (Int) -> Boolean = { at -> (selected == null || index.cats[at] == selected) && (key.isEmpty() || index.keys[at].contains(key)) }
+        val accept: (Int) -> Boolean = { at -> (selected == null || index.cats[at] == selected) && (key.isEmpty() || search.matches(index.keys[at])) }
         while (pos < end && picked.size < limit) {
             if (accept(pos) && !index.hidden(pos, accept)) picked.add(pos)
             pos++
@@ -672,13 +672,13 @@ class LibraryCatalog(private val store: SecureStore) {
         return Page(listed(snapshot, index, picked, snapshot::label), pos, picked.size == limit && pos < end)
     }
     private fun queryStored(snapshot: Snapshot, query: String, cursor: Int, limit: Int): Page {
-        val source = snapshot.source!!; val key = ChannelSearch.key(query); val result = mutableListOf<OnDemand>(); var offset = cursor
+        val source = snapshot.source!!; val search = ChannelSearch.Query(query); val key = search.key; val result = mutableListOf<OnDemand>(); var offset = cursor
         while (true) {
             if (Thread.currentThread().isInterrupted) throw java.io.InterruptedIOException("Catalog query cancelled")
             val rows = store.catalogDb.titles(snapshot.dbScope!!, snapshot.dbGen!!, offset, 160)
             if (rows.isEmpty()) break
             rows.forEachIndexed { index, title ->
-                if (available(source, title.id) && (key.isEmpty() || title.key.contains(key))) {
+                if (available(source, title.id) && (key.isEmpty() || search.matches(title.key))) {
                     result.add(title.item(source).let { it.copy(category = snapshot.label(it.category)) })
                     if (result.size == limit) { val next = offset + index + 1; return Page(result, next, next < snapshot.count) }
                 }
@@ -700,19 +700,19 @@ class LibraryCatalog(private val store: SecureStore) {
         }
         if (snapshot.whole && snapshot.dbScope != null && snapshot.dbGen != null && snapshot.source != null) return queryWhole(snapshot, group, query, cursor, limit)
         if (snapshot.dbScope != null && snapshot.dbGen != null && snapshot.source != null) return queryStored(snapshot, query, cursor, limit)
-        val key = ChannelSearch.key(query); val result = mutableListOf<OnDemand>(); var offset = 0
+        val search = ChannelSearch.Query(query); val key = search.key; val result = mutableListOf<OnDemand>(); var offset = 0
         val selectedGroup = group ?: snapshot.scopeGroup
         for (chunk in snapshot.chunks) {
             if (Thread.currentThread().isInterrupted) throw java.io.InterruptedIOException("Catalog query cancelled")
             if (offset + chunk.count <= cursor || (selectedGroup != null && chunk.groups.none { it == selectedGroup || snapshot.label(it) == selectedGroup }) ||
-                (key.isNotEmpty() && chunk.keys.isNotEmpty() && chunk.keys.none { it.contains(key) })) { offset += chunk.count; continue }
+                (key.isNotEmpty() && chunk.keys.isNotEmpty() && chunk.keys.none { search.matches(it) })) { offset += chunk.count; continue }
             val items = if (chunk.titles.isNotEmpty() && snapshot.source != null) chunk.titles.map { it.item(snapshot.source) } else synchronized(memory) { memory[chunk.file] } ?: run {
                 val bytes = store.read(chunk.file) ?: error("Catalog page missing")
                 val array = JSONArray(bytes.toString(Charsets.UTF_8)); require(array.length() <= 512)
                 List(array.length()) { OnDemand.from(array.getJSONObject(it)) }.also { synchronized(memory) { memory[chunk.file] = it } }
             }
             items.forEachIndexed { index, item ->
-                if (offset + index >= cursor && (snapshot.source == null || available(snapshot.source, item.id)) && (selectedGroup == null || item.category == selectedGroup || snapshot.label(item.category) == selectedGroup) && (key.isEmpty() || (chunk.keys.getOrNull(index) ?: ChannelSearch.key(item.title)).contains(key))) {
+                if (offset + index >= cursor && (snapshot.source == null || available(snapshot.source, item.id)) && (selectedGroup == null || item.category == selectedGroup || snapshot.label(item.category) == selectedGroup) && (key.isEmpty() || search.matches(chunk.keys.getOrNull(index) ?: ChannelSearch.key(item.title)))) {
                     result.add(item.copy(category = snapshot.label(item.category)))
                     if (result.size == limit) { val next = offset + index + 1; return Page(result, next, next < snapshot.count) }
                 }

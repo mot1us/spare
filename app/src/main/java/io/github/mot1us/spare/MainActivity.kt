@@ -2388,13 +2388,13 @@ class MainActivity : Activity() {
         val now = System.currentTimeMillis()
         val anyUnavailable = !unavailable.isEmpty
         val hidden = if (!anyUnavailable) 0 else unavailable.snapshot().keys.count { unavailable.contains(it, now) && channelIndex.contains(guide.channels, it) }
-        val searchTerm = ChannelSearch.key(query)
+        val search = ChannelSearch.Query(query); val searchTerm = search.key
         // This runs over every channel (15,000+ on large playlists) when the guide opens, so each check is skipped when it cannot matter.
         val byPlaylist = browsePlaylist != null || playlistFilters.isNotEmpty()
         val filtered = channelIndex.candidates(guide.channels, browsePlaylist, group).filter { channel ->
             val playlist = if (byPlaylist) playlistId(channel) else ""
             val eligible = !channel.media && !(anyUnavailable && unavailable.contains(channel.id, now)) && (!localOnly || channel.id in localIds) && (!favoritesOnly || channel.id in favorites) && (browsePlaylist == null || playlist == browsePlaylist) && (group == null || channel.group == group) &&
-                (searchTerm.isEmpty() || channel.searchKey.contains(searchTerm))
+                (searchTerm.isEmpty() || search.matches(channel.searchKey))
             val selectedFilter = (if (byPlaylist) playlistFilters[playlist] else null) ?: filters
             eligible && (selectedFilter.groups.isEmpty() || channel.group in selectedFilter.groups)
         }
@@ -2659,7 +2659,7 @@ class MainActivity : Activity() {
         renderPlaylistSearch()
         if (term.isBlank()) return
         liveSearchTask = liveSearchWorker.submit {
-            val matches = PlaylistLiveSearch.find(snapshot, index, term, System.currentTimeMillis(), legacy)
+            val matches = PlaylistLiveSearch.find(snapshot, index, ChannelSearch.Query(query), System.currentTimeMillis(), legacy)
             val (media, live) = matches.partition { it.channel.media }
             val movies = media.map { (channel) -> OnDemand("m3u:${channel.id}", channel.name, channel.group, channel.url, playlistId = channel.playlistId.ifBlank { legacy }) }
             handler.post {

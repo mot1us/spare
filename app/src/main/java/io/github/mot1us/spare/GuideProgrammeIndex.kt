@@ -38,7 +38,8 @@ class GuideProgrammeIndex private constructor(
     internal fun video(key: String) = shape.videoByKey[key].orEmpty()
     internal val sportsKeys get() = shape.videoByKey.keys
     internal val searchChannels get() = shape.searchChannels
-    internal fun matchingTitles(term: String) = titles.matching(term)
+    internal fun matchingTitles(term: String) = matchingTitles(ChannelSearch.Query(term))
+    internal fun matchingTitles(query: ChannelSearch.Query) = titles.matching(query.anchor).filter { query.matches(it.titleKey) }
 
     internal fun sportsChannels(teamHints: List<List<String>>, networkHints: List<String>): List<Channel> {
         fun positions(hints: List<String>): BitSet {
