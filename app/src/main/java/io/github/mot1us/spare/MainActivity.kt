@@ -4473,7 +4473,8 @@ class MainActivity : Activity() {
                 val videoOutput = debugVideoOutput?.lines().orEmpty()
                 val videoSummary = if (videoOutput.isEmpty()) "" else videoOutput.joinToString("\n", prefix = "Video output by screen (decoder counters)\n", postfix = "\n\n")
                 val loads = loadTimes().takeIf { it.isNotBlank() }?.let { "Loading times\n$it\n\n" }.orEmpty()
-                panel.scrollingNote(videoSummary + loads + Diagnostics.report() + "\n\nDown scrolls this report.", "performance-report")
+                val catchup = Catchup.report(guide.channels).takeIf { it.isNotBlank() }?.let { "$it\n\n" }.orEmpty()
+                panel.scrollingNote(videoSummary + loads + catchup + Diagnostics.report() + "\n\nDown scrolls this report.", "performance-report")
             }
             "Open-source licenses" -> { panel.page(page, ""); panel.note(listOf("NOTICES.txt", "MIT.txt", "Apache-2.0.txt", "LGPL-2.1.txt").joinToString("\n\n") { assets.open("licenses/$it").bufferedReader().use { reader -> reader.readText() } }) }
             "Exit Spare" -> { panel.page(page, "Close the player."); panel.action("Exit Spare") { finish() } }

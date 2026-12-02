@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.65.4 — 2026-12-01
+
+- Settings › About Spare › Performance report starts with what the playlist advertises for catch-up: how many live channels have an archive, for how many days, in which format and category, and whether a saved playlist predates archive details. Every provider differs; this shows what the one in use gives, on the TV, without sending anything anywhere.
+- Checked on an onn: From start on a US channel with catch-up played the programme from its start with the scrub bar, "behind live" time and Go live, and Go live returned to the live channel.
+
 ## 0.65.3 — 2026-12-01
 
 - From start also uses another quality version of the playing channel that keeps catch-up ("Sky Sports Main Event HD" for "4K: Sky Sports Main Event UHD", low-latency copies included). On an onn the provider archives only the HD copies, which have no guide listing, so a game on the 4K channel found no catch-up. A version is used only if its own listing, or the provider's archive listing, shows the same programme at the start; with no listing at all, the shared name stands. The Performance report counts these versions.

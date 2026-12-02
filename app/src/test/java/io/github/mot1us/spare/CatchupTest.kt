@@ -37,4 +37,15 @@ class CatchupTest {
         }
         assertEquals(1, calls); assertEquals("Past", found.single().title)
     }
+    @Test fun theReportSaysWhatThePlaylistAdvertisesForCatchUp() {
+        val channels = listOf(channel, channel.copy(id = "xc:2", group = "US | Entertainment", catchupDays = 7), channel.copy(id = "xc:3", group = "US | Entertainment", catchupDays = 7),
+            channel.copy(id = "xc:4", catchupDays = 0), channel.copy(id = "xc:5", media = true), channel.copy(id = "xc:6", archiveMetadataKnown = false))
+        val report = Catchup.report(channels)
+        assertTrue(report, report.contains("3 of 5 live channels advertise an archive"))
+        assertTrue(report, report.contains("2 days: 1 · 7 days: 2"))
+        assertTrue(report, report.contains("Format: Xtream 3"))
+        assertTrue(report, report.contains("By category: US | Entertainment 2 · Other 1"))
+        assertTrue(report, report.contains("1 channels come from a playlist saved before"))
+        assertEquals("", Catchup.report(emptyList()))
+    }
 }

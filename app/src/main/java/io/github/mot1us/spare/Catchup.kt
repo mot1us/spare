@@ -15,6 +15,27 @@ object Catchup {
         (channel.catchupMode !in templates || channel.catchupTemplate.isNotBlank())
     /** Capabilities come from every playlist entry, independent of guide/category filters. */
     fun channels(guide: Guide) = guide.channels.filter { !it.media && supported(it) }.distinctBy { it.id }
+    /**
+     * What the playlist says about catch-up, for Settings › About Spare › Performance report: how many channels advertise
+     * an archive, for how long, in which format and category. Every provider differs, so this shows what this one gives.
+     */
+    fun report(channels: List<Channel>): String {
+        val live = channels.filter { !it.media }.distinctBy { it.id }
+        if (live.isEmpty()) return ""
+        val archived = live.filter(::supported)
+        fun label(mode: String) = when (mode) { "xc" -> "Xtream"; "shift" -> "M3U timeshift"; "append" -> "M3U append"; "default" -> "M3U template"; else -> mode }
+        return buildString {
+            append("Catch-up from the playlist\n${archived.size} of ${live.size} live channels advertise an archive")
+            if (archived.isNotEmpty()) {
+                append("\n" + archived.groupingBy { it.catchupDays }.eachCount().toSortedMap().entries.joinToString(" · ") { "${it.key} ${if (it.key == 1) "day" else "days"}: ${it.value}" })
+                append("\nFormat: " + archived.groupingBy { it.catchupMode }.eachCount().entries.sortedByDescending { it.value }.joinToString(" · ") { "${label(it.key)} ${it.value}" })
+                val groups = archived.groupingBy { it.group.ifBlank { "No category" } }.eachCount().entries.sortedByDescending { it.value }
+                append("\nBy category: " + groups.take(20).joinToString(" · ") { "${it.key} ${it.value}" } + if (groups.size > 20) " · ${groups.size - 20} more" else "")
+            }
+            live.count { !it.archiveMetadataKnown }.takeIf { it > 0 }?.let { append("\n$it channels come from a playlist saved before archive details were kept; refresh the playlist to read them.") }
+            append("\nA channel counts when the provider marks an archive and gives its length in days; From start and replays use only these.")
+        }
+    }
     fun available(channel: Channel, programme: Programme, now: Long = System.currentTimeMillis()) = supported(channel) &&
         programme.start >= now - channel.catchupDays * DAY && programme.start > 0 && programme.end <= now && programme.end > programme.start && programme.end - programme.start <= DAY
     fun url(channel: Channel, programme: Programme, http: Boolean, now: Long = System.currentTimeMillis()): String? {
