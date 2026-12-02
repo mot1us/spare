@@ -139,8 +139,9 @@ Watch from start (`StartOver`, the player menu's From start) requests the same a
 for something still on air: from a live game's start, or the programme's, up to 30
 seconds before now. It is offered two minutes in and up to a day back. The playing
 channel's archive is used when it has one; otherwise, for a game, the best-quality
-other stream of that game that advertises an archive, then any archived channel whose
-guide lists the game now. It plays with the Library controls (Start over, seeking where
+stream of that game that advertises an archive among those Other streams offers with a
+listing or channel-name match (never unconfirmed coverage), then any archived channel
+whose guide lists the game now. It plays with the Library controls (Start over, seeking where
 the media allows, 30-second skips) and shows how far behind live it is. When playback
 reaches the end of the request it asks again up to the new live edge (from the same
 start at the reached position when seekable, otherwise from where it ended), and within

@@ -4096,33 +4096,41 @@ class MainActivity : Activity() {
         val live = current ?: return; val now = System.currentTimeMillis()
         val streams = playbackGame(immediate = true); val programme = guide.at(live, now)
         val snapshot = guide; val quality = HashMap(videoInfo)
+        // Every stream Other streams would offer for this game, confirmed by its listing or channel name (never a guess):
+        // a game opened from the guide otherwise knows only the channel playing, and listings alone missed event channels.
+        val confirmed = streams?.game?.let { game ->
+            val lineup = snapshot.channels.associateBy { it.id }
+            SportsStreams.results(game, sportsStreamFilters().copy(minHeight = 0, excludedFps = emptySet()), videoInfo, snapshot, now) { !unavailable.contains(it.id, now) && allowed(it) }
+                .filter { SportsStreams.coverage(game, it, snapshot, now) != SportsStreams.Coverage.UNCONFIRMED }.mapNotNull { lineup[it.id] }
+        }.orEmpty()
+        val candidates = (streams?.channels.orEmpty() + confirmed).distinctBy { it.id }
         startOverTask?.cancel(true)
-        Diagnostics.action("From start: ${streams?.game?.title ?: programme?.title ?: live.name}")
-        if (!Catchup.supported(live)) toast("Finding catch-up for this ${if (streams != null) "game" else "programme"}…")
+        Diagnostics.action("From start: ${streams?.game?.title ?: programme?.title ?: live.name} · ${candidates.size} streams, ${candidates.count(Catchup::supported)} with catch-up")
+        if (!Catchup.supported(live)) briefNotice("Finding catch-up for this ${if (streams != null) "game" else "programme"}…")
         startOverTask = startOverWorker.submit {
-            val choice = runCatching { StartOvers.choose(live, programme, streams?.game, streams?.channels.orEmpty(), snapshot, quality, now) }
+            val choice = runCatching { StartOvers.choose(live, programme, streams?.game, candidates, snapshot, quality, now) }
             choice.exceptionOrNull()?.let { Diagnostics.action("From start failed: ${it.javaClass.simpleName}") }
             handler.post {
                 if (closed || current?.id != live.id || onDemand != null) return@post
                 startOverTask = null
                 val found = choice.getOrNull()
                 Diagnostics.action(found?.let { "From start: archive on ${it.archive.name}" } ?: "From start: no archive found")
-                if (found == null) { toast("No catch-up found for this ${if (streams != null) "game" else "programme"}"); return@post }
+                if (found == null) { briefNotice("No catch-up found for this ${if (streams != null) "game" else "programme"}"); return@post }
                 playStartOver(found, streams, 0)
-                if (startOver != null && found.archive.id != found.live.id) toast("From start on ${found.archive.name} · Go live returns to ${found.live.name}")
+                if (startOver != null && found.archive.id != found.live.id) briefNotice("From start on ${found.archive.name} · Go live returns to ${found.live.name}")
             }
         }
     }
     private fun playStartOver(choice: StartOver, streams: GameStreams?, position: Long) {
         val selected = owner(choice.archive) ?: return
-        val item = choice.item(selected.allowHttp, System.currentTimeMillis()) ?: run { toast("Catch-up is unavailable for this channel"); return }
+        val item = choice.item(selected.allowHttp, System.currentTimeMillis()) ?: run { briefNotice("Catch-up is unavailable for this channel"); return }
         startOverStreams = streams
         closeDetails(); playOnDemand(item.copy(playlistId = selected.id), position, choice)
     }
     /** The archive ran out: ask for the rest up to the new live edge, or go live once nearly caught up. */
     private fun continueStartOver() {
         val playing = startOver ?: return; val now = System.currentTimeMillis()
-        if (now - playing.end < StartOvers.CAUGHT_UP_MS) { goLive(); toast("Caught up · Live"); return }
+        if (now - playing.end < StartOvers.CAUGHT_UP_MS) { goLive(); briefNotice("Caught up · Live"); return }
         val reached = (playing.end - playing.start).coerceAtLeast(0)
         // An archive the player cannot seek in starts over where the last one ended instead.
         val next = if (player.isCurrentMediaItemSeekable) playing.extended(now) else playing.copy(start = playing.end, end = StartOvers.edge(now))

@@ -8036,7 +8036,10 @@ class SpareDeviceTest {
                 // OK: the channel's menu offers From start once the game on air is known.
                 device.pressDPadCenter()
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("channel-start-over")?.isShown == true }
-                scenario.onActivity { it.window.decorView.findViewWithTag<View>("channel-start-over").performClick() }
+                // With the remote, as on a TV: Right to From start, then OK.
+                device.pressDPadRight(); device.pressDPadRight()
+                scenario.onActivity { assertTrue("From start has the cursor: ${it.currentFocus?.tag}", it.window.decorView.findViewWithTag<View>("channel-start-over").hasFocus()) }
+                device.pressDPadCenter()
                 waitFor(scenario) { path().startsWith("/timeshift/test/test-secret/") && path().endsWith("/2.ts") }
                 fun texts(view: View): List<String> = if (view is TextView) listOf(view.text.toString()) else (view as? ViewGroup)?.let { group -> (0 until group.childCount).flatMap { texts(group.getChildAt(it)) } }.orEmpty()
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("on-demand-controls")?.isShown == true && texts(it.window.decorView.findViewWithTag("on-demand-controls")).any { line -> line.contains("behind live") } }

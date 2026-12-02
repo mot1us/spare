@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.65.2 — 2026-12-01
+
+- From start looks for catch-up on every stream of the game that Other streams would offer (confirmed by its listing or channel name, never a guess), not only channels whose listing names both teams. On an onn, a game opened from the guide on a 4K channel without catch-up found nothing, as only that channel was known.
+- From start's messages ("Finding catch-up…", "No catch-up found…", "Caught up · Live") use Spare's own notice; the system pop-up they used does not show on that TV. The Performance report counts the game's streams and how many have catch-up. The device test now presses Right and OK as a remote does.
+
 ## 0.65.1 — 2026-12-01
 
 - From start no longer seems to do nothing. On an onn whose Library was importing, From start on a 4K stream without catch-up gave no answer for over 40 seconds: its search for another stream's archive queued behind the import on a shared worker. It now has its own worker, says "Finding catch-up…" at once when another stream has to be found, and records what it found under Settings › Performance report.
