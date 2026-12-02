@@ -113,7 +113,20 @@ object SportsReplays {
     }
 }
 
+/** Which scores the viewer keeps hidden: finished games, games still being played, or both. */
+data class SportsSpoilers(val completed: Boolean = false, val live: Boolean = false) {
+    fun hides(game: SportsGame) = completed && game.state == "post" || live && (game.state == "in" || game.state == "hold")
+}
+
+/** [hidden] is the result of [SportsSpoilers.hides] for the game shown. */
 object SportsText {
-    fun score(game: SportsGame, hidden: Boolean) = if (hidden && game.state == "post") game.title else game.scoreLine
-    fun status(game: SportsGame, hidden: Boolean, now: Long) = if (hidden && game.state == "post") "Completed" else game.statusLine(now)
+    fun score(game: SportsGame, hidden: Boolean) = if (hidden) game.title else game.scoreLine
+    // A race, tournament or fight night's live status names its leaders, so a hidden one only says it is on.
+    // A team game's clock ("Q3 5:12") stays: it gives away nothing.
+    fun clock(game: SportsGame, hidden: Boolean) = if (hidden && (SportsLeagues.field(game.leagueId) || SportsLeagues.fights(game.leagueId))) "" else game.status
+    fun status(game: SportsGame, hidden: Boolean, now: Long) = when {
+        !hidden -> game.statusLine(now)
+        game.state == "post" -> "Completed"
+        else -> game.copy(status = clock(game, true)).statusLine(now)
+    }
 }

@@ -28,7 +28,7 @@ internal object SportsCardContent {
         val leader = scores.takeIf { it.size == 2 && it.all { value -> value != null } && it[0] != it[1] }?.maxOf { it!! }
         return display.teams.map { team ->
             val score = display.scores[team.id].takeIf { showScore }
-            SportsCardTeamLine(team.name, display.records[team.id].takeUnless { hidden }, score,
+            SportsCardTeamLine(team.name, display.records[team.id].takeUnless { hidden && display.state == "post" }, score,
                 !hidden && display.state == "in" && display.possession == team.id,
                 leader != null && score?.toIntOrNull() == leader)
         }

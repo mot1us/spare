@@ -39,7 +39,7 @@ class SportsCalendarPanel(context: Context, button: (String, () -> Unit) -> Butt
     private var focusEpoch = 0
     private var pendingGames: Int? = null
     private var games = emptyList<SportsGame>()
-    private var hideScores = false
+    private var spoilers = SportsSpoilers()
     var scorePresentation: (SportsGame) -> SportsGame = { it }
     private val counts = linkedMapOf<LocalDate, Int>()
     /** A month went on screen: its days, for loading their games in the background (issue #16). */
@@ -86,10 +86,10 @@ class SportsCalendarPanel(context: Context, button: (String, () -> Unit) -> Butt
     private val logos = LogoLoader(96, 2 * 1024 * 1024, ArtworkFiles(context))
     fun closeImages() = logos.close()
     private fun renderScore(holder: GameRow, game: SportsGame) {
-        val display = scorePresentation(game); val hidden = hideScores && display.state == "post"
+        val display = scorePresentation(game); val hidden = spoilers.hides(display)
         holder.title.text = if (hidden) game.title else SportsText.score(display, false)
         val now = System.currentTimeMillis()
-        holder.detail.text = SportsLeagues.label(game.leagueId) + " · " + when { hidden -> "Completed"; display.status == SportsScoreDelay.WAITING -> display.status; display.live(now) -> "● LIVE · ${display.status.ifBlank { GuideClock.time(game.start) }}"; display.state == "pre" -> GuideClock.time(game.start); else -> SportsText.status(display, false, now) }
+        holder.detail.text = SportsLeagues.label(game.leagueId) + " · " + when { hidden && display.state == "post" -> "Completed"; display.status == SportsScoreDelay.WAITING -> display.status; display.live(now) -> "● LIVE · ${SportsText.clock(display, hidden).ifBlank { GuideClock.time(game.start) }}"; display.state == "pre" -> GuideClock.time(game.start); else -> SportsText.status(display, hidden, now) }
         holder.box.contentDescription = holder.title.text.toString() + ". " + holder.detail.text
     }
     fun refreshScores() { for (i in 0 until agenda.childCount) { val holder = agenda.getChildViewHolder(agenda.getChildAt(i)) as? GameRow ?: continue; games.getOrNull(holder.bindingAdapterPosition)?.let { renderScore(holder, it) } } }
@@ -262,15 +262,15 @@ class SportsCalendarPanel(context: Context, button: (String, () -> Unit) -> Butt
         activeDate = day; agendaTitle.text = day.format(DateTimeFormatter.ofPattern("EEE, MMM d"))
         preview(day, false)
     }
-    fun submit(day: LocalDate, next: List<SportsGame>, loading: Boolean, failed: Boolean, spoilers: Boolean) {
+    fun submit(day: LocalDate, next: List<SportsGame>, loading: Boolean, failed: Boolean, hidden: SportsSpoilers) {
         if (!opened || day != activeDate) return
-        val before = games; val previousSpoilers = hideScores; val changed = before != next || previousSpoilers != spoilers; hideScores = spoilers
+        val before = games; val previousSpoilers = spoilers; val changed = before != next || previousSpoilers != hidden; spoilers = hidden
         if (changed) {
             val diff = androidx.recyclerview.widget.DiffUtil.calculateDiff(object : androidx.recyclerview.widget.DiffUtil.Callback() {
                 override fun getOldListSize() = before.size
                 override fun getNewListSize() = next.size
                 override fun areItemsTheSame(a: Int, b: Int) = before[a].key == next[b].key
-                override fun areContentsTheSame(a: Int, b: Int) = before[a] == next[b] && previousSpoilers == spoilers
+                override fun areContentsTheSame(a: Int, b: Int) = before[a] == next[b] && previousSpoilers == hidden
             })
             games = next; diff.dispatchUpdatesTo(gameAdapter)
         }

@@ -150,8 +150,11 @@ insufficient history displays a waiting state rather than leaking current
 scores. Delay does not change schedule matching, reminders, or video timing;
 upcoming events and finals more than twelve hours after their start bypass it.
 History is bounded to 1,024 games and twelve frames per game and clears if its
-monotonic clock moves backward. Completed-score hiding is a separate presentation
-preference.
+monotonic clock moves backward. Completed-score hiding and live-score hiding are
+separate presentation preferences (on and off by default). Hidden live games keep
+a team game's clock but drop the score, situation, and possession; a field event
+or fight night drops its leader status too. Pre-game records stay; only a final
+hides them.
 
 Reminders are encrypted, app-local state for at most 64 upcoming events. They
 use league/event identity, accept schedule corrections, avoid known postponed,

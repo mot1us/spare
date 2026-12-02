@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.64.2 — 2026-12-01
+
+- New Sports setting, Hide live scores, separate from Hide completed-game scores (off by default). Games in progress show "Score hidden" on the Sports cards, the banner, the games bar and the calendar, and drop the game situation and possession. A team game keeps its clock ("Q3 5:12"); a race, tournament or fight night shows only that it is live, since its status lists the leaders. Reset Sports settings turns it off.
+
 ## 0.64.1 — 2026-12-01
 
 - A league with no games on the day says so once: the Sports banner no longer repeats the "No games on this date" line shown right under it.

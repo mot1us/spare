@@ -97,7 +97,20 @@ class SportsReplaysTest {
     @Test fun spoilerTextRemovesFinalScoresAndWinnerStatusButKeepsLiveScores() {
         assertEquals(game.title, SportsText.score(game, true)); assertEquals("Completed", SportsText.status(game, true, now))
         assertTrue(SportsText.score(game, false).contains("24")); assertTrue(SportsText.status(game, false, now).contains("win"))
-        assertTrue(SportsText.score(game.copy(state = "in"), true).contains("24"))
+        val completedOnly = SportsSpoilers(completed = true)
+        assertTrue(completedOnly.hides(game)); assertFalse(completedOnly.hides(game.copy(state = "in"))); assertFalse(completedOnly.hides(game.copy(state = "pre")))
+    }
+    @Test fun hidingLiveScoresKeepsTheClockButNotTheScoreOrALeaderboard() {
+        val live = game.copy(state = "in", start = now - 3600000, end = now + 3600000, status = "Q3 5:12")
+        val liveOnly = SportsSpoilers(live = true)
+        assertTrue(liveOnly.hides(live)); assertTrue(liveOnly.hides(live.copy(state = "hold"))); assertFalse(liveOnly.hides(game)); assertFalse(liveOnly.hides(live.copy(state = "pre")))
+        assertTrue(SportsSpoilers(completed = true, live = true).let { it.hides(live) && it.hides(game) })
+        assertEquals(live.title, SportsText.score(live, true)); assertFalse(SportsText.score(live, true).contains("24"))
+        assertEquals("LIVE · Q3 5:12", SportsText.status(live, true, now)); assertEquals("Q3 5:12", SportsText.clock(live, true))
+        // A tournament's live status is its leaderboard: hidden, it only says the event is on.
+        val golf = live.copy(competition = "PGA", status = "Round 2 · S. Kim -8")
+        assertEquals("", SportsText.clock(golf, true)); assertEquals("LIVE · In progress", SportsText.status(golf, true, now))
+        assertEquals("Round 2 · S. Kim -8", SportsText.clock(golf, false))
     }
     @Test fun unnamedBroadcastersAndArchivesBeyondTwentyFourRemainSearchableForYesterday() {
         val yesterday = game.copy(eventId = "yesterday", start = game.start - 86400000, end = game.end - 86400000)

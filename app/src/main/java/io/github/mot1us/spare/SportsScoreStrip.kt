@@ -36,7 +36,7 @@ class SportsScoreStrip(context: Context, button: (String, () -> Unit) -> Button,
     private var busy: String? = null
     private var message = ""
     private var selected: String? = null
-    private var hideFinalScores = false
+    private var spoilers = SportsSpoilers()
     var scorePresentation: (SportsGame) -> SportsGame = { it }
     private var focusEpoch = 0
     private val checking = ProgressBar(context).apply { isIndeterminate = true; tag = "sports-overlay-loading"; visibility = INVISIBLE }
@@ -108,14 +108,14 @@ class SportsScoreStrip(context: Context, button: (String, () -> Unit) -> Button,
     }
     private class Tile(val box: LinearLayout, val icons: List<ImageView>, val scores: List<TextView>, val status: TextView) : RecyclerView.ViewHolder(box)
     private fun renderScore(holder: Tile, game: SportsGame) {
-        val display = scorePresentation(game); val hidden = display.state == "post" && hideFinalScores
+        val display = scorePresentation(game); val hidden = spoilers.hides(display)
         // A race or tournament fills the tile with its name; its status line carries the leaders.
         if (SportsLeagues.field(game.leagueId)) holder.scores.forEachIndexed { index, view -> view.text = if (index == 0) display.teams.firstOrNull()?.name.orEmpty() else "" }
         else display.teams.forEachIndexed { index, team -> holder.scores[index].text = "${team.code} ${if (hidden) "–" else display.scores[team.id] ?: "–"}" }
         holder.status.text = if (game.key == busy) message.ifBlank { "Finding stream…" } else if (display.status == SportsScoreDelay.WAITING) "Score delayed · syncing…" else when (display.state) {
             "post" -> "FINAL · ${SportsLeagues.label(game.leagueId)}" + if (hidden) " · Scores hidden" else ""
             "hold" -> "${SportsLeagues.label(game.leagueId)} · Checking live status"
-            else -> "● ${SportsLeagues.label(game.leagueId)} · ${display.status.ifBlank { "Live" }}"
+            else -> "● ${SportsLeagues.label(game.leagueId)} · ${SportsText.clock(display, hidden).ifBlank { "Live" }}"
         }
         holder.box.contentDescription = "${game.title}. ${if (hidden) "Scores hidden" else display.scoreLine}. ${holder.status.text}"
     }
@@ -131,9 +131,9 @@ class SportsScoreStrip(context: Context, button: (String, () -> Unit) -> Button,
     fun releaseFocus() { ++focusEpoch; removeCallbacks(idle); interactive = false; descendantFocusability = FOCUS_BLOCK_DESCENDANTS; clearFocus(); leave() }
     fun present() { navigationHint.text = if (interactive) "← → Browse" else enterHint; if (visibility != VISIBLE) { visibility = VISIBLE; logos.resume(); rows.adapter?.notifyItemRangeChanged(0, games.size) } }
     fun suspend() { ++focusEpoch; removeCallbacks(idle); interactive = false; descendantFocusability = FOCUS_BLOCK_DESCENDANTS; clearFocus(); visibility = GONE; logos.pause() }
-    fun submit(next: List<SportsGame>, currentGame: String?, checking: Boolean, hideCompletedScores: Boolean = false) {
+    fun submit(next: List<SportsGame>, currentGame: String?, checking: Boolean, hidden: SportsSpoilers = SportsSpoilers()) {
         this.checking.visibility = if (checking) VISIBLE else INVISIBLE
-        val before = games; val currentChanged = current != currentGame || hideFinalScores != hideCompletedScores; current = currentGame; hideFinalScores = hideCompletedScores
+        val before = games; val currentChanged = current != currentGame || spoilers != hidden; current = currentGame; spoilers = hidden
         val diff = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
             override fun getOldListSize() = before.size
             override fun getNewListSize() = next.size

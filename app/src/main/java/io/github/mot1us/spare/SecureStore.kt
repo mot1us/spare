@@ -355,6 +355,9 @@ class SecureStore(private val context: Context) {
     var hideCompletedScores: Boolean
         get() = preferences.getBoolean("sports-hide-completed-scores", true)
         set(value) { preferences.edit { putBoolean("sports-hide-completed-scores", value) } }
+    var hideLiveScores: Boolean
+        get() = preferences.getBoolean("sports-hide-live-scores", false)
+        set(value) { preferences.edit { putBoolean("sports-hide-live-scores", value) } }
     var sportsFollowedOnly: Boolean
         get() = preferences.getBoolean("sports-followed-only", false)
         set(value) { preferences.edit { putBoolean("sports-followed-only", value) } }

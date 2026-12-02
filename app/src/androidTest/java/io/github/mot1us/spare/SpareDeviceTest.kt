@@ -50,7 +50,7 @@ class SpareDeviceTest {
     private val device = UiDevice.getInstance(instrumentation)
     private val store = SecureStore(context)
 
-    @Before fun resetGuideStyle() { store.gamesBarAutoHide = true; store.onboarded = true; store.guideFastScroll = true; store.whatsNewSeen = BuildConfig.VERSION_NAME; store.navigationAnimation = "Instant"; store.navigationSpeed = "Normal"; Motion.use("Instant", "Normal"); store.resetScoreDelays(); store.guideAutoCategories = true; store.guideOpenFullscreen = true; store.guideLoopChannels = true; store.scoreOverlayPinned = false; store.scoreOverlayPosition = "Bottom"; store.sportsAutoFailover = false; store.sportsFailoverSeconds = 15; store.localLocation = ""; store.guideOpacity = -1; store.hideCompletedScores = false; store.sportsFollowedOnly = false; store.sportsAutoPlay = false; store.sportsLeagues = SportsLeagues.standard; store.sportsLastLeague = "NFL"; store.frameRateMatching = true; store.smallPreview = false; store.hiddenDock = false; store.theme = "Monochrome"; store.themeStyle = "Glass"; store.customAccent = 0; store.customBackground = -1; store.cornerRadius = -1; store.borderWidth = -1; store.guideTextScale = 100; store.guideRowHeight = 32; store.guideRowGap = 3; store.subtitleSize = "Small"; store.subtitleStyle = "Outline"; store.captions = false; store.followedTeams = emptySet(); store.sportsTeam = ""; store.clock24 = false; store.font = "Default"; store.librarySort = LibraryCatalog.SORT_PROVIDER; SportsDestinations.redZoneDay = { true } }
+    @Before fun resetGuideStyle() { store.gamesBarAutoHide = true; store.onboarded = true; store.guideFastScroll = true; store.whatsNewSeen = BuildConfig.VERSION_NAME; store.navigationAnimation = "Instant"; store.navigationSpeed = "Normal"; Motion.use("Instant", "Normal"); store.resetScoreDelays(); store.guideAutoCategories = true; store.guideOpenFullscreen = true; store.guideLoopChannels = true; store.scoreOverlayPinned = false; store.scoreOverlayPosition = "Bottom"; store.sportsAutoFailover = false; store.sportsFailoverSeconds = 15; store.localLocation = ""; store.guideOpacity = -1; store.hideCompletedScores = false; store.hideLiveScores = false; store.sportsFollowedOnly = false; store.sportsAutoPlay = false; store.sportsLeagues = SportsLeagues.standard; store.sportsLastLeague = "NFL"; store.frameRateMatching = true; store.smallPreview = false; store.hiddenDock = false; store.theme = "Monochrome"; store.themeStyle = "Glass"; store.customAccent = 0; store.customBackground = -1; store.cornerRadius = -1; store.borderWidth = -1; store.guideTextScale = 100; store.guideRowHeight = 32; store.guideRowGap = 3; store.subtitleSize = "Small"; store.subtitleStyle = "Outline"; store.captions = false; store.followedTeams = emptySet(); store.sportsTeam = ""; store.clock24 = false; store.font = "Default"; store.librarySort = LibraryCatalog.SORT_PROVIDER; SportsDestinations.redZoneDay = { true } }
     // RedZone is offered only on Sundays; these tests treat every day as one unless they say otherwise.
     @org.junit.After fun restoreRedZoneDay() { SportsDestinations.redZoneDay = SportsDestinations::sunday }
 
@@ -3625,7 +3625,7 @@ class SpareDeviceTest {
                             LiveEvent("done-nfl", setOf("nfl:BUF", "nfl:KC"), minOf(morning, now - 60000), "post", league = "NFL", scores = mapOf("nfl:BUF" to "21", "nfl:KC" to "24")),
                             // A college game that started first and an NBA game that started later, both live.
                             LiveEvent("live-college", college, now - 3600000, league = "NCAAM"),
-                            LiveEvent("live-nba", setOf("nba:POR", "nba:LAL"), now - 600000, league = "NBA")), now, setOf("NFL", "NBA", "NCAAM")) }
+                            LiveEvent("live-nba", setOf("nba:POR", "nba:LAL"), now - 600000, league = "NBA", scores = mapOf("nba:POR" to "57", "nba:LAL" to "49"), status = "Q3 5:12")), now, setOf("NFL", "NBA", "NCAAM")) }
                 }
             }
             lifecycle.addLifecycleCallback(fixture)
@@ -3642,9 +3642,20 @@ class SpareDeviceTest {
                         assertTrue("Live games lead, the NBA before college", at("NBA:live-nba") < at("NCAAM:live-college") && at("NCAAM:live-college") < at("NBA:next-nba"))
                         assertFalse("No empty-page message over the games", root.findViewWithTag<View>("sports-empty")?.isShown == true)
                     }
+                    fun texts(view: View): List<String> = if (view is TextView) listOf(view.text.toString()) else (view as? ViewGroup)?.let { group -> (0 until group.childCount).flatMap { texts(group.getChildAt(it)) } }.orEmpty()
+                    fun card(activity: MainActivity, key: String) = activity.window.decorView.findViewWithTag<RecyclerView>("sports-games").let { grid -> texts(grid.findContainingItemView(activity.window.decorView.findViewWithTag(key))!!) }
+                    waitFor(scenario) { card(it, "NBA:live-nba").contains("57") && it.window.decorView.findViewWithTag<TextView>("sports-hero-score").text.contains("57") }
+                    // Hide live scores: the live card and the hero keep the clock but drop the score; the result keeps its score.
+                    scenario.onActivity { activity -> store.hideLiveScores = true; MainActivity::class.java.getDeclaredMethod("spoilersChanged").apply { isAccessible = true }.invoke(activity) }
+                    waitFor(scenario) { it.window.decorView.findViewWithTag<TextView>("sports-hero-score").text.toString() == "Score hidden" }
+                    scenario.onActivity { activity ->
+                        val live = card(activity, "NBA:live-nba")
+                        assertTrue(live.toString(), "Score hidden" in live && live.none { it.contains("57") || it.contains("49") } && live.any { it.contains("Q3 5:12") })
+                        assertTrue("A finished game's score stays when only live scores are hidden", "24" in card(activity, "NFL:done-nfl"))
+                    }
                 }
             } finally {
-                lifecycle.removeLifecycleCallback(fixture)
+                lifecycle.removeLifecycleCallback(fixture); store.hideLiveScores = false
                 store.saveSources(emptyList()); store.removeCache(source)
             }
         }
@@ -5325,7 +5336,7 @@ class SpareDeviceTest {
                     waitFor(scenario) { it.window.decorView.findViewWithTag<View>("calendar-game:NFL:calendar-${calendarToday.plusDays(1)}")?.hasFocus() == true }
                     scenario.onActivity { activity ->
                         val panel = activity.window.decorView.findViewWithTag<SportsCalendarPanel>("sports-calendar")
-                        panel.submit(calendarToday, emptyList(), false, false, false)
+                        panel.submit(calendarToday, emptyList(), false, false, SportsSpoilers())
                         assertEquals("A stale date response cannot clear the current games", 1, activity.window.decorView.findViewWithTag<RecyclerView>("calendar-games").adapter!!.itemCount)
                         activity.window.decorView.findViewWithTag<View>("calendar-open-date").performClick()
                     }
@@ -5591,6 +5602,11 @@ class SpareDeviceTest {
                         activity.window.decorView.findViewWithTag<View>("settings-option:Preferences").performClick()
                         activity.window.decorView.findViewWithTag<View>("sports-manager").findViewWithTag<View>("settings-option:Hide completed-game scores").performClick()
                         assertFalse(SecureStore(context).hideCompletedScores)
+                        activity.window.decorView.findViewWithTag<View>("sports-manager").findViewWithTag<View>("settings-option:Hide live scores").performClick()
+                        assertTrue(SecureStore(context).hideLiveScores)
+                        // The hero is a finished game, so hiding live scores alone leaves its score showing.
+                        activity.window.decorView.findViewWithTag<View>("sports-manager").findViewWithTag<View>("settings-option:Hide live scores").performClick()
+                        assertFalse(SecureStore(context).hideLiveScores)
                         MainActivity::class.java.getDeclaredMethod("closeSportsManager").apply { isAccessible = true }.invoke(activity)
                         MainActivity::class.java.getDeclaredMethod("closeSettings").apply { isAccessible = true }.invoke(activity)
                     }
@@ -8007,7 +8023,7 @@ class SpareDeviceTest {
             val source = Source(name = "Overlay menu fixture", kind = "m3u", url = "${server.base}/playlist.m3u", allowHttp = true)
             val now = System.currentTimeMillis()
             val channel = Channel("overlay", "Sports feed", "Sports", "${server.base}/channel1.mp4")
-            val one = LiveEvent("overlay-live", setOf("nfl:SEA", "nfl:SF"), now - 1000, league = "NFL")
+            val one = LiveEvent("overlay-live", setOf("nfl:SEA", "nfl:SF"), now - 1000, scores = mapOf("nfl:SEA" to "17", "nfl:SF" to "10"), status = "Q2 4:00", league = "NFL")
             val two = LiveEvent("overlay-other", setOf("nfl:BUF", "nfl:KC"), now - 1000, league = "NFL")
             val finalStart = maxOf(now - 7200000, java.time.LocalDate.now().atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli())
             val final = LiveEvent("overlay-final", setOf("nba:BOS", "nba:MIL"), finalStart, "post", scores = mapOf("nba:BOS" to "123", "nba:MIL" to "112"), league = "NBA")
@@ -8057,6 +8073,17 @@ class SpareDeviceTest {
                     assertFalse(activity.window.decorView.findViewWithTag<View>("score-game:NBA:overlay-final").contentDescription.toString().contains("123"))
                     store.hideCompletedScores = false; MainActivity::class.java.getDeclaredMethod("updateScoreStrip").apply { isAccessible = true }.invoke(activity)
                 }
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("score-game:NBA:overlay-final")?.contentDescription.toString().contains("123") }
+                scenario.onActivity { assertTrue(it.window.decorView.findViewWithTag<View>("score-game:NFL:overlay-live").contentDescription.toString().contains("17")) }
+                // Hide live scores is its own switch: the live game keeps its clock but loses its score; the final keeps its score.
+                scenario.onActivity { activity -> store.hideLiveScores = true; MainActivity::class.java.getDeclaredMethod("updateScoreStrip").apply { isAccessible = true }.invoke(activity) }
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("score-game:NFL:overlay-live")?.contentDescription.toString().contains("Scores hidden") }
+                scenario.onActivity { activity ->
+                    val live = activity.window.decorView.findViewWithTag<View>("score-game:NFL:overlay-live").contentDescription.toString()
+                    assertFalse(live, live.contains("17")); assertTrue(live, live.contains("Q2 4:00"))
+                    assertTrue(activity.window.decorView.findViewWithTag<View>("score-game:NBA:overlay-final").contentDescription.toString().contains("123"))
+                    store.hideLiveScores = false; MainActivity::class.java.getDeclaredMethod("updateScoreStrip").apply { isAccessible = true }.invoke(activity)
+                }
                 device.pressDPadRight(); repeat(4) { device.pressDPadRight() }
                 scenario.onActivity { assertTrue("The right edge stops at Close instead of wrapping", it.window.decorView.findViewWithTag<View>("score-strip-close").hasFocus()) }
                 device.pressDPadLeft(); device.pressBack()
@@ -8077,7 +8104,7 @@ class SpareDeviceTest {
                 scenario.onActivity { assertEquals("Overlay details open in the game's league", "NBA", store.sportsLastLeague) }
                 scenario.onActivity { assertSame(player, find<PlayerView>(it.window.decorView)!!.player); assertTrue(player!!.isPlaying) }
                 device.takeScreenshot(File(context.getExternalFilesDir(null), "sports-overlay-final.png"))
-            } } finally { store.scoreOverlayPinned = false; store.saveSources(emptyList()); store.removeCache(source) }
+            } } finally { store.scoreOverlayPinned = false; store.hideLiveScores = false; store.saveSources(emptyList()); store.removeCache(source) }
         }
     }
 

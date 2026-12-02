@@ -3,6 +3,9 @@
 # "New: …" for something added, "Fixed: …" for a bug fix. Plain words, no technical detail.
 # scripts/version.py fails if the current version has no entry here.
 
+## 0.64.2
+New: Sports settings can hide live scores too, so games in progress show only the clock.
+
 ## 0.64.1
 Fixed: A league with no games that day no longer shows its message twice.
 Fixed: Top games shows live NBA, NHL and other pro games before college games.

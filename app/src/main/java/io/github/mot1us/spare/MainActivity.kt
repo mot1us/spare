@@ -1287,7 +1287,7 @@ class MainActivity : Activity() {
         sportsPanel.watchCoverage = ::playCoverage
         sportsPanel.chooseCoverage = { item -> sportsPanel.showCoverageStreams(item, coverageChoices(item)) { channelLabel(it) + " · " + it.qualityLabel(videoInfo[it.id]) } }
         sportsPanel.watchRedZone = { findRedZone(true) }
-        sportsPanel.setSpoilers(store.hideCompletedScores)
+        sportsPanel.setSpoilers(spoilers())
         sportsPanel.watchReplay = ::playSportsReplay
         sportsPanel.presentationChanged = { if (guideVisible && sportsVisible) layoutGuideSurface() }
         content.addView(sportsPanel, LinearLayout.LayoutParams(-1, 0, 1f))
@@ -1539,11 +1539,11 @@ class MainActivity : Activity() {
         if (!::scoreStrip.isInitialized || !scoreStrip.isVisible) return
         rememberScores(liveSports)
         val now = System.currentTimeMillis(); val leagues = store.sportsLeagues; val followed = store.followedTeams
-        val preferences = leagues.sorted().joinToString() + followed.sorted().joinToString() + watchingSports?.game?.key.orEmpty() + liveSportsChecking + liveSportsDay + store.hideCompletedScores
+        val preferences = leagues.sorted().joinToString() + followed.sorted().joinToString() + watchingSports?.game?.key.orEmpty() + liveSportsChecking + liveSportsDay + spoilers()
         if (scoreStripSnapshot === liveSports && scoreStripPreferences == preferences && now < scoreStripRefreshAt) return
         scoreStripSnapshot = liveSports; scoreStripPreferences = preferences; scoreStripRefreshAt = now + 30000
         val games = if (liveSportsDay == null) SportsScoreStrip.todayGames(liveSports, leagues, followed, now) else emptyList()
-        scoreStrip.submit(games, watchingSports?.game?.key, liveSportsChecking || liveSportsDay != null, store.hideCompletedScores)
+        scoreStrip.submit(games, watchingSports?.game?.key, liveSportsChecking || liveSportsDay != null, spoilers())
     }
     private fun switchMode(sports: Boolean) {
         clearGuideSearch(); sportsVisible = sports
@@ -2930,7 +2930,7 @@ class MainActivity : Activity() {
                     !liveSports.fresh(now) || liveSports.leagues.isEmpty() -> "Schedule unavailable · Saved games are shown · Retrying automatically"
                     else -> "${when (selectedTeam) { "today" -> "Today · Your leagues"; "live" -> "Top games · Your leagues"; "followed" -> "My teams · This week"; null -> "All games"; else -> "Team / league scoreboard" }} · ${games.size} ${if (games.size == 1) "game" else "games"} · ESPN schedule"
                 }
-                sportsPanel.setSpoilers(store.hideCompletedScores); sportsPanel.setLeagues(selectedLeague?.let { setOf(it) } ?: leagues); sportsPanel.setLeagueFilter(selectedLeague); sportsPanel.submit(games, followed, selectedTeam, progress, scanning, hiddenByTeams, coverage, ended); scheduleScoreDelay()
+                sportsPanel.setSpoilers(spoilers()); sportsPanel.setLeagues(selectedLeague?.let { setOf(it) } ?: leagues); sportsPanel.setLeagueFilter(selectedLeague); sportsPanel.submit(games, followed, selectedTeam, progress, scanning, hiddenByTeams, coverage, ended); scheduleScoreDelay()
                 if (browsing) selectedGame?.let(::showGameInfo) ?: run {
                     channelInfo.text = "Sports"; programmeInfo.text = "Today shows games across every supported league, whether or not you follow the teams. Select a poster to find playlist coverage. Live, upcoming and final status come from the scoreboard."
                 }
@@ -3134,7 +3134,7 @@ class MainActivity : Activity() {
         if (calendarSchedule == null) calendarSchedule = SportsCalendarLoader(store, { day, leagues -> calendarSportsLoader(day, leagues) }) { day, snapshot, loading, failed ->
             if (started && sportsCalendar?.opened == true && sportsCalendar?.activeDate == day) {
                 calendarSnapshot = snapshot; rememberScores(snapshot)
-                sportsCalendar?.submit(day, calendarGames(snapshot, day), loading, failed, store.hideCompletedScores)
+                sportsCalendar?.submit(day, calendarGames(snapshot, day), loading, failed, spoilers())
             }
         }
         if (panel.opened) { panel.focusDay(); return }
@@ -3214,6 +3214,9 @@ class MainActivity : Activity() {
         sportsManager?.selectSetting("Stream quality")
     }
     private fun delayLabel(seconds: Int) = if (seconds == 0) "Off · immediate scores" else "$seconds seconds"
+    private fun spoilers() = SportsSpoilers(store.hideCompletedScores, store.hideLiveScores)
+    // The games bar and calendar pick up the change on their next refresh (the bar's preferences key includes it).
+    private fun spoilersChanged() { sportsPanel.setSpoilers(spoilers()); updateScoreStrip() }
     private fun openSportsScoreDelay() { if (sportsManager?.opened != true) sportsTeams(); sportsManager?.selectSetting("Score delay") }
     private fun renderScoreDelay(panel: SettingsPanel, channel: Channel? = null) {
         val chosen = channel?.let { store.channelScoreDelay(scoreDelayKey(it)) } ?: store.sportsScoreDelay
@@ -3253,7 +3256,8 @@ class MainActivity : Activity() {
             panel.page("Your sports", "Choose leagues and teams on the left. Enable automatic playback to watch a live game directly from its card. Upcoming and completed games keep their reminder and replay options.")
             panel.action("Play best stream on selection", "Play the highest-resolution matching stream. Known FPS breaks resolution ties. Failed starts can try another match, up to three attempts.", selected = store.sportsAutoPlay) { store.sportsAutoPlay = !store.sportsAutoPlay; panel.refresh("Play best stream on selection") }
             panel.action("Show only my teams", selected = store.sportsFollowedOnly) { store.sportsFollowedOnly = !store.sportsFollowedOnly; sportsPreferencesChanged = true; panel.refresh("Show only my teams") }
-            panel.action("Hide completed-game scores", selected = store.hideCompletedScores) { store.hideCompletedScores = !store.hideCompletedScores; sportsPanel.setSpoilers(store.hideCompletedScores); panel.refresh("Hide completed-game scores") }
+            panel.action("Hide completed-game scores", selected = store.hideCompletedScores) { store.hideCompletedScores = !store.hideCompletedScores; spoilersChanged(); panel.refresh("Hide completed-game scores") }
+            panel.action("Hide live scores", "Games in progress show their clock but not the score", selected = store.hideLiveScores) { store.hideLiveScores = !store.hideLiveScores; spoilersChanged(); panel.refresh("Hide live scores") }
             panel.action("Score delay", delayLabel(store.sportsScoreDelay) + " default · Optional current-channel override") { panel.selectSetting("Score delay") }
             panel.note("NFL RedZone appears whenever NFL is enabled. Its availability follows your playlist provider; it is not a scheduled matchup.")
             panel.action("Reset Sports settings", "Clear teams and reminders, choose leagues again and restore Sports defaults") { confirmSportsReset() }
@@ -3288,15 +3292,15 @@ class MainActivity : Activity() {
     }
     private fun confirmSportsReset() {
         val panel = sportsManager ?: return
-        panel.page("Reset Sports settings?", "This clears followed teams and saved reminders, returns to the main leagues, turns off My teams only and automatic playback, resets this playlist’s stream quality, and hides completed scores. Sports will open on Today.")
+        panel.page("Reset Sports settings?", "This clears followed teams and saved reminders, returns to the main leagues, turns off My teams only and automatic playback, resets this playlist’s stream quality, hides completed scores and shows live ones. Sports will open on Today.")
         panel.action("Cancel") { panel.refresh("Reset Sports settings") }
         panel.action("Reset Sports") {
             store.scoreOverlayPinned = false; store.scoreOverlayPosition = "Bottom"; scoreStripOpen = false; cancelScoreTune(); scoreStrip.suspend()
-            store.followedTeams = emptySet(); store.sportsLeagues = SportsLeagues.standard; store.sportsFollowedOnly = false; store.sportsAutoPlay = true; store.hideCompletedScores = true; store.sportsTeam = "today"; store.resetScoreDelays(); scoreDelayChanged()
+            store.followedTeams = emptySet(); store.sportsLeagues = SportsLeagues.standard; store.sportsFollowedOnly = false; store.sportsAutoPlay = true; store.hideCompletedScores = true; store.hideLiveScores = false; store.sportsTeam = "today"; store.resetScoreDelays(); scoreDelayChanged()
             saveSportsFilters(GuideFilters())
             store.resetSportsLeagues(); sportsBrowseLeague = null
             sportsTeam = "today"; reminders = GameReminders(); saveGameReminders(); reminderPending = null; dismissGameReminder()
-            sportsPanel.setSpoilers(true); sportsPanel.resetLeagueBrowse(); sportsPanel.home(); sportsPreferencesChanged = true
+            sportsPanel.setSpoilers(spoilers()); sportsPanel.resetLeagueBrowse(); sportsPanel.home(); sportsPreferencesChanged = true
             panel.refresh("Reset Sports settings"); toast("Sports settings reset")
         }
         panel.focusOption("Cancel")

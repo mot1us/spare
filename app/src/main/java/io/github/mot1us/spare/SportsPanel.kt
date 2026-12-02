@@ -229,12 +229,13 @@ class SportsPanel(context: Context, private val button: (String, () -> Unit) -> 
     private val artwork = SportsArtwork(context) { key, url, attribution -> showArtwork(key, url, attribution) }
     var archiveWindowDays = 0
         set(value) { if (field != value) { field = value; refreshCardStreams() } }
-    private var hideScores = false
+    private var spoilers = SportsSpoilers()
     var scorePresentation: (SportsGame) -> SportsGame = { it }
-    private fun artworkHidden(game: SportsGame) = hideScores && game.state == "post"
-    fun scoresHidden(game: SportsGame) = hideScores && scorePresentation(game).state == "post"
+    // Only a finished game's picture can give the result away; a live game's is its preview.
+    private fun artworkHidden(game: SportsGame) = spoilers.completed && game.state == "post"
+    fun scoresHidden(game: SportsGame) = spoilers.hides(scorePresentation(game))
     fun scoreText(game: SportsGame) = if (scoresHidden(game)) game.title else SportsText.score(scorePresentation(game), false)
-    fun statusText(game: SportsGame) = if (scoresHidden(game)) "Completed" else SportsText.status(scorePresentation(game), false, System.currentTimeMillis())
+    fun statusText(game: SportsGame) = SportsText.status(scorePresentation(game), scoresHidden(game), System.currentTimeMillis())
     fun refreshScores() {
         for (i in 0 until rows.childCount) {
             val holder = rows.getChildViewHolder(rows.getChildAt(i)) as? GameCard ?: continue
@@ -243,9 +244,9 @@ class SportsPanel(context: Context, private val button: (String, () -> Unit) -> 
         }
         featured?.let(::refreshHeroScores)
     }
-    fun setSpoilers(hidden: Boolean) {
-        if (hideScores == hidden) return
-        hideScores = hidden; cards.notifyItemRangeChanged(0, cards.itemCount); featured?.let { showHero(it); if (!artworkHidden(it)) artwork.request(it) }
+    fun setSpoilers(hidden: SportsSpoilers) {
+        if (spoilers == hidden) return
+        spoilers = hidden; cards.notifyItemRangeChanged(0, cards.itemCount); featured?.let { showHero(it); if (!artworkHidden(it)) artwork.request(it) }
     }
     private var replayMode = false
     private var replays = emptyList<SportsReplay>()
@@ -720,7 +721,7 @@ class SportsPanel(context: Context, private val button: (String, () -> Unit) -> 
     }
     private fun refreshHeroScores(game: SportsGame) {
         val display = scorePresentation(game)
-        val hidden = hideScores && display.state == "post"
+        val hidden = spoilers.hides(display)
         refreshHeroBadge(game)
         val teams = SportsCardContent.teams(display, hidden)
         setTextChanged(heroTitle, styledTeams(teams, false, false, if (actionsOpen) "  vs  " else "\n"))
@@ -1187,7 +1188,7 @@ class SportsPanel(context: Context, private val button: (String, () -> Unit) -> 
         return text
     }
     private fun renderCardText(holder: GameCard, game: SportsGame, active: Boolean) {
-        val display = scorePresentation(game); val hidden = hideScores && display.state == "post"
+        val display = scorePresentation(game); val hidden = spoilers.hides(display)
         val teams = SportsCardContent.teams(display, hidden)
         val textState = teams to active
         if (holder.textState != textState) {
