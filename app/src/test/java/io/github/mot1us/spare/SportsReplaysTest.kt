@@ -123,4 +123,32 @@ class SportsReplaysTest {
         assertEquals(last, replay.channel); assertEquals(yesterday.start, replay.programme.start)
         assertTrue(SportsReplays.findListings(yesterday, guide, mapOf(last.id to entries), yesterday.start + 2 * 86400000L + 1).isEmpty())
     }
+    @Test fun withoutAListingAStreamThatCarriedTheGameLivePlaysItByTheGamesOwnTimes() {
+        val event = channel.copy(id = "xc:30", name = "NFL 05: Seahawks vs 49ers", reportedQuality = VideoInfo(1280, 720, 60f))
+        val unrelated = channel.copy(id = "xc:31", name = "NFL 06: Rams vs Saints")
+        val lineup = listOf(event, unrelated)
+        val none = { _: Channel -> emptyList<Programme>() }
+        val replay = SportsReplays.fromFeeds(game, lineup, setOf(event.id), none, null, now).single()
+        assertSame(event, replay.channel); assertEquals(game.start, replay.programme.start)
+        assertEquals("A long game of its sport, up to just behind now", now - StartOvers.EDGE_MS, replay.programme.end)
+        assertTrue(replay.item(game, false, now)!!.url.contains("/timeshift/user/pass/"))
+        val seen = SportsReplays.fromFeeds(game, lineup, setOf(event.id), none, now - 40 * 60000L, now).single()
+        assertEquals("Seen to finish: ten minutes past the end", now - 30 * 60000L, seen.programme.end)
+        assertTrue("Just finished: the archive may not hold the end yet", SportsReplays.fromFeeds(game, lineup, setOf(event.id), none, now - 5 * 60000L, now).isEmpty())
+        assertTrue("No stream was seen carrying the game", SportsReplays.fromFeeds(game, lineup, emptySet(), none, null, now).isEmpty())
+        assertTrue("A feed without catch-up has nothing to replay", SportsReplays.fromFeeds(game, listOf(event.copy(catchupDays = 0)), setOf(event.id), none, null, now).isEmpty())
+        val soccer = game.copy(competition = "EPL", start = now - 5 * 3600000L)
+        assertEquals("Soccer is shorter", soccer.start + 165 * 60000L, SportsReplays.window(soccer, null, now)!!.end)
+    }
+    @Test fun aLowerQualityCopyWithCatchUpStandsInForA4kFeedWithout() {
+        val uhd = Channel("xc:40", "4K: ESPN UHD", "4K", "https://example.com/live/user/pass/40.ts", reportedQuality = VideoInfo(3840, 2160, 60f))
+        val hd = channel.copy(id = "xc:41", name = "ESPN HD", reportedQuality = VideoInfo(1280, 720, 60f))
+        val sd = channel.copy(id = "xc:42", name = "ESPN SD", reportedQuality = VideoInfo(854, 480, 30f))
+        val other = channel.copy(id = "xc:43", name = "ESPN 2 HD")
+        val none = { _: Channel -> emptyList<Programme>() }
+        val replays = SportsReplays.fromFeeds(game, listOf(uhd, hd, sd, other), setOf(uhd.id), none, null, now)
+        assertEquals("Other quality versions with catch-up, best first; not another channel", listOf(hd.id, sd.id), replays.map { it.channel.id })
+        val busy = { candidate: Channel -> if (candidate.id == hd.id) listOf(Programme(hd.id, "College Football: Ohio State at Michigan", game.start - 600000L, game.end)) else emptyList() }
+        assertEquals("A version whose listing shows another game is left out", listOf(sd.id), SportsReplays.fromFeeds(game, listOf(uhd, hd, sd), setOf(uhd.id), busy, null, now).map { it.channel.id })
+    }
 }

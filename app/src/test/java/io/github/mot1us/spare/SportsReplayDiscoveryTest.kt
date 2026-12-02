@@ -232,4 +232,17 @@ class SportsReplayDiscoveryTest {
         } finally { discovery.close() }
     }
 
+    @Test fun withNoListingAnywhereTheStreamThatCarriedTheGameLiveIsItsReplay() {
+        val main = MainQueue(); val results = mutableListOf<Result>()
+        val event = channel.copy(id = "xc:7", name = "NFL 05: Seahawks vs 49ers")
+        val discovery = SportsReplayDiscovery({ _, generation, game, replay, checked -> results.add(Result(generation, game, replay, checked)) }, {},
+            main::post, { initial }, { _, _, _ -> emptyList() }, knownFeeds = { setOf(event.id) }, finished = { initial - 40 * 60000L })
+        try {
+            discovery.update(source, 1, Guide(listOf(channel, event), emptyMap()), listOf(game), game, true)
+            main.await { results.size == 1 }
+            val replay = results.single().replays.single()
+            assertEquals(event.id, replay.channel.id); assertEquals(game.start, replay.programme.start); assertEquals(initial - 30 * 60000L, replay.programme.end)
+            assertTrue(results.single().checked)
+        } finally { discovery.close() }
+    }
 }

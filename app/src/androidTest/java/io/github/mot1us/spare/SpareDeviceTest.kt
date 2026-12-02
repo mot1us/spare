@@ -5626,6 +5626,57 @@ class SpareDeviceTest {
         }
     }
 
+    @Test fun aGameWithoutAnArchiveListingGetsItsReplayFromTheStreamThatCarriedItLive() {
+        FixtureServer().use { server ->
+            val source = Source(name = "Replay by game times fixture", kind = "xtream", url = server.base, username = "test", password = "test-secret", allowHttp = true)
+            val live = Channel("xc:1", "ESPN HD", "Sports", "${server.base}/live/test/test-secret/1.mp4")
+            // An event channel named for the game: catch-up, but no listing anywhere shows the game.
+            val event = Channel("xc:5", "NFL 05: Seahawks vs 49ers", "NFL", "${server.base}/live/test/test-secret/5.mp4", catchupDays = 2, catchupMode = "xc")
+            store.saveSources(listOf(source)); store.active = source.id
+            store.cache(source, Guide(listOf(live, event), emptyMap())); store.markPlaylistRefreshed(source)
+            try {
+                ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                    var player: Player? = null
+                    waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.let { p -> player = p; p.repeatMode = Player.REPEAT_MODE_ONE; p.isPlaying } == true }
+                    device.pressBack()
+                    val now = System.currentTimeMillis()
+                    val playing = LiveSportsSnapshot(listOf(LiveEvent("sports-feed", setOf("nfl:SEA", "nfl:SF"), now - 7200000, "in", networks = listOf("ESPN"), league = "NFL")), now - 60000, setOf("NFL"))
+                    val finals = playing.copy(events = playing.events.map { it.copy(state = "post", status = "Final") }, checked = now)
+                    scenario.onActivity { activity ->
+                        activity.liveSportsLoader = { finals }
+                        MainActivity::class.java.getDeclaredField("liveSports").apply { isAccessible = true }.set(activity, finals)
+                        // The scores showed the game end: the moment is kept for the replay's end.
+                        MainActivity::class.java.getDeclaredMethod("noteFinishedGames", LiveSportsSnapshot::class.java, LiveSportsSnapshot::class.java).apply { isAccessible = true }.invoke(activity, playing, finals)
+                        @Suppress("UNCHECKED_CAST") val finished = MainActivity::class.java.getDeclaredField("sportsFinishedAt").apply { isAccessible = true }.get(activity) as MutableMap<String, Long>
+                        assertEquals(now, finished["NFL:sports-feed"])
+                        // As the live search would have found it while the game was on: the channel named for it.
+                        finished["NFL:sports-feed"] = now - 40 * 60000L
+                        val generation = MainActivity::class.java.getDeclaredField("generation").apply { isAccessible = true }.getInt(activity)
+                        @Suppress("UNCHECKED_CAST") val feeds = MainActivity::class.java.getDeclaredField("sportsFinishedFeeds").apply { isAccessible = true }.get(activity) as MutableMap<String, Pair<String, Set<String>>>
+                        feeds["NFL:sports-feed"] = "${source.id}:$generation" to setOf(event.id)
+                        (MainActivity::class.java.getDeclaredField("keepFinishedReplays").apply { isAccessible = true }.get(activity) as Runnable).run()
+                    }
+                    waitFor(scenario) { activity ->
+                        @Suppress("UNCHECKED_CAST") val cache = MainActivity::class.java.getDeclaredField("replayCache").apply { isAccessible = true }.get(activity) as Map<String, Pair<Long, List<SportsReplay>>>
+                        cache.entries.any { it.key.endsWith(":NFL:sports-feed") && it.value.second.singleOrNull()?.channel?.id == event.id }
+                    }
+                    waitFor(scenario) { store.read("sports-replays-${source.id}.enc") != null }
+                    scenario.onActivity { activity ->
+                        activity.window.decorView.findViewWithTag<View>("sports-mode").performClick()
+                        MainActivity::class.java.getDeclaredField("sportsTeam").apply { isAccessible = true }.set(activity, "date:${java.time.Instant.ofEpochMilli(now - 7200000).atZone(java.time.ZoneId.systemDefault()).toLocalDate()}")
+                        MainActivity::class.java.getDeclaredMethod("ensureSportsLeague").apply { isAccessible = true }.invoke(activity)
+                        activity.window.decorView.findViewWithTag<SportsPanel>("sports-panel").home()
+                    }
+                    waitFor(scenario) { it.window.decorView.findViewWithTag<TextView>("sports-coverage:NFL:sports-feed")?.text?.contains("Play replay") == true && it.window.decorView.findViewWithTag<RecyclerView>("sports-games").hasFocus() }
+                    scenario.onActivity { activity -> activity.window.decorView.findViewWithTag<RecyclerView>("sports-games").findFocus().performClick() }
+                    // From the game's start to ten minutes after it was seen to end: 90 minutes of the event channel's archive.
+                    waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.currentMediaItem?.localConfiguration?.uri?.path?.let { path -> Regex("/timeshift/test/test-secret/(89|90|91)/.*/5\\.ts").matches(path) } == true }
+                    scenario.onActivity { assertSame("The replay plays in the same player", player, find<PlayerView>(it.window.decorView)!!.player) }
+                }
+            } finally { store.saveSources(emptyList()); store.removeCache(source) }
+        }
+    }
+
     @Test fun aStreamThatFailsBehindSportsNeverCoversThePage() {
         FixtureServer().use { server ->
             val source = Source(name = "Failure behind page fixture", kind = "xtream", url = server.base, username = "test", password = "test-secret", allowHttp = true)

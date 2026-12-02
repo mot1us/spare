@@ -18,6 +18,8 @@ class SportsReplayDiscovery internal constructor(
     private val budgetMs: Long = 3500,
     private val canLoad: (Source, Channel) -> Boolean = { selected, channel -> selected.kind == "xtream" && channel.nativeId.matches(XTREAM_ID) },
     private val knownFeeds: (SportsGame) -> Set<String> = { emptySet() },
+    /** When the scores showed the game end, if this session saw it. */
+    private val finished: (SportsGame) -> Long? = { null },
 ) {
     private val handler = if (post == null) Handler(Looper.getMainLooper()) else null
     private fun main(block: () -> Unit) { if (post != null) post.invoke(block) else handler!!.post(block) }
@@ -169,10 +171,14 @@ class SportsReplayDiscovery internal constructor(
         if (Thread.currentThread().isInterrupted) throw InterruptedException()
         // Two variants sharing an XMLTV key can have different provider archives.
         // Match each response only against the exact channel that supplied it.
-        val found = listings.flatMap { (channel, entries) ->
+        val found = SportsReplays.rank(listings.flatMap { (channel, entries) ->
             SportsReplays.find(game, Guide(listOf(channel), mapOf(guide.key(channel) to entries)), at)
+        }).ifEmpty {
+            // No listing shows the game: a stream that carried it live, with catch-up, plays it by the game's own times.
+            val loaded = listings.mapKeys { it.key.id }
+            SportsReplays.fromFeeds(game, guide.channels, known, { loaded[it.id] ?: guide.programmes[guide.key(it)].orEmpty() }, finished(game), at)
         }
-        return Outcome(SportsReplays.rank(found), complete || found.isNotEmpty(), fresh,
+        return Outcome(found, complete || found.isNotEmpty(), fresh,
             found.isEmpty() && missing.size > jobs.size && fresh.isNotEmpty(), seen + listings.keys.map { it.id }, inventory)
     }
     fun remember(selected: Source, sourceGeneration: Int, snapshot: Guide, listings: Map<String, List<Programme>>) {

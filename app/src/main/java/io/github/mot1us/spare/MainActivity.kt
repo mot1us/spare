@@ -297,7 +297,7 @@ class MainActivity : Activity() {
                 replayDiscovery?.let { sportsPanel.updateReplayDiscovery(it.checkingKey, it.checkedKeys) }
                 if (choices.isNotEmpty()) scheduleSports()
             }
-        }, { checking -> if (!closed) sportsPanel.updateReplayDiscovery(checking, replayDiscovery?.checkedKeys.orEmpty()) }, load = { fallback, channel, timeout -> Catchup.load(owner(channel) ?: fallback, channel, timeout) }, canLoad = { _, channel -> owner(channel)?.let { it.enabled && it.kind == "xtream" } == true }, knownFeeds = { game -> source?.let { sportsStreamCache.replayFeeds(it.id, generation, game) }.orEmpty() }).also { replayDiscovery = it }
+        }, { checking -> if (!closed) sportsPanel.updateReplayDiscovery(checking, replayDiscovery?.checkedKeys.orEmpty()) }, load = { fallback, channel, timeout -> Catchup.load(owner(channel) ?: fallback, channel, timeout) }, canLoad = { _, channel -> owner(channel)?.let { it.enabled && it.kind == "xtream" } == true }, knownFeeds = { game -> source?.let { liveFeeds(it.id, generation, game) }.orEmpty() }, finished = { sportsFinishedAt[it.key] }).also { replayDiscovery = it }
         discovery.update(source, generation, guide, SportsBrowseWork.plan(replayGames, sportsPanel.visibleGameKeys(), selectedGame, store.followedTeams).near, selectedGame, active)
     }
 
@@ -333,8 +333,54 @@ class MainActivity : Activity() {
     private val delayedScores = SportsScoreDelay()
     private var observedScores: LiveSportsSnapshot? = null
     private var scoreDelayPlayingKey: String? = null
+    /** When a game in play was next seen finished: a replay without a listing ends there instead of at a long guess. */
+    private val sportsFinishedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private fun noteFinishedGames(before: LiveSportsSnapshot?, after: LiveSportsSnapshot) {
+        fun key(event: LiveEvent) = if (event.league.isNotBlank() && event.id.isNotBlank()) "${event.league}:${event.id}" else event.id
+        val playing = before?.events.orEmpty().filter { it.state == "in" }.mapTo(hashSetOf(), ::key)
+        // Only from scores checked a few minutes apart: an old snapshot would date the end hours late.
+        if (playing.isEmpty() || after.checked - before!!.checked !in 0..15 * 60000L) return
+        val ended = after.events.filter { it.state == "post" && key(it) in playing }.mapTo(hashSetOf(), ::key).filter { sportsFinishedAt.putIfAbsent(it, after.checked) == null }
+        while (sportsFinishedAt.size > 256) sportsFinishedAt.remove(sportsFinishedAt.keys.first())
+        val selected = source ?: return
+        if (ended.isEmpty()) return
+        // Keep the streams that carried each game: the live search's cache lasts only while its lineup does. Ten minutes
+        // after the end, their catch-up is saved as the game's replay, so its card offers one even after a restart.
+        val owner = "${selected.id}:$generation"
+        SportsSchedule.games(after, guide, null, favorites, System.currentTimeMillis(), matchChannels = false).filter { it.key in ended }.forEach { game ->
+            sportsStreamCache.replayFeeds(selected.id, generation, game).takeIf { it.isNotEmpty() }?.let { sportsFinishedFeeds[game.key] = owner to it }
+        }
+        while (sportsFinishedFeeds.size > 64) sportsFinishedFeeds.remove(sportsFinishedFeeds.keys.first())
+        handler.removeCallbacks(keepFinishedReplays); handler.postDelayed(keepFinishedReplays, FINISHED_REPLAY_DELAY_MS + 60000L)
+    }
+    private val sportsFinishedFeeds = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Set<String>>>()
+    /** Streams that carried [game] live: from the live search, or kept when it was seen to finish. */
+    private fun liveFeeds(sourceId: String, sourceGeneration: Int, game: SportsGame): Set<String> =
+        sportsStreamCache.replayFeeds(sourceId, sourceGeneration, game) +
+            sportsFinishedFeeds[game.key]?.takeIf { it.first == "$sourceId:$sourceGeneration" }?.second.orEmpty()
+    private val keepFinishedReplays = Runnable {
+        val selected = source ?: return@Runnable
+        val snapshot = guide; val epoch = generation; val now = System.currentTimeMillis(); val owner = "${selected.id}:$epoch"
+        val due = sportsFinishedFeeds.filter { (key, value) ->
+            value.first == owner && now - (sportsFinishedAt[key] ?: now) >= FINISHED_REPLAY_DELAY_MS && "$owner:$key" !in replayCache
+        }
+        if (due.isEmpty()) return@Runnable
+        val games = SportsSchedule.games(liveSports, snapshot, null, favorites, now, matchChannels = false).filter { it.key in due && it.state == "post" }
+        sportsDestinationWorker.execute {
+            val found = games.associateWith { game ->
+                SportsReplays.fromFeeds(game, snapshot.channels, due.getValue(game.key).second, { snapshot.programmes[snapshot.key(it)].orEmpty() }, sportsFinishedAt[game.key], now)
+            }.filterValues { it.isNotEmpty() }
+            handler.post {
+                if (closed || generation != epoch || source?.id != selected.id) return@post
+                found.forEach { (game, choices) -> if ("$owner:${game.key}" !in replayCache) rememberSportsReplays(game, choices) }
+                due.keys.forEach { sportsFinishedFeeds.remove(it) }
+                if (found.isNotEmpty() && sportsVisible) scheduleSports()
+            }
+        }
+    }
     private fun rememberScores(snapshot: LiveSportsSnapshot) {
         if (observedScores !== snapshot && snapshot.fresh(System.currentTimeMillis())) {
+            noteFinishedGames(observedScores, snapshot)
             observedScores = snapshot; delayedScores.observe(snapshot, android.os.SystemClock.elapsedRealtime())
         }
     }
@@ -3450,7 +3496,7 @@ class MainActivity : Activity() {
             val listings = savedArchives.toMutableMap()
             var choices = SportsReplays.rank(SportsReplays.find(game, snapshot, System.currentTimeMillis()) + SportsReplays.findListings(game, snapshot, listings, System.currentTimeMillis()))
             if (choices.isEmpty() && enabledSources().any { it.kind == "xtream" } && !Thread.currentThread().isInterrupted) {
-                val known = sportsStreamCache.replayFeeds(selected.id, sourceEpoch, game)
+                val known = liveFeeds(selected.id, sourceEpoch, game)
                 val targets = SportsReplays.candidates(game, snapshot, favoriteSnapshot, System.currentTimeMillis(), limit = Importers.MAX_CHANNELS, knownFeeds = known).filter { it.id !in listings && owner(it)?.kind == "xtream" }.take(8)
                 val requests = targets.associateWith { channel -> sportsLookupWorkers.submit<List<Programme>> { Catchup.load(owner(channel) ?: selected, channel, 1200) } }
                 val deadline = System.nanoTime() + 4_000_000_000L
@@ -3463,6 +3509,12 @@ class MainActivity : Activity() {
                     }
                 } finally { requests.values.forEach { it.cancel(true) } }
                 choices = SportsReplays.findListings(game, snapshot, listings, System.currentTimeMillis())
+            }
+            if (choices.isEmpty() && !Thread.currentThread().isInterrupted) {
+                // No listing shows the game: a stream that carried it live, with catch-up, plays it by the game's own times.
+                val feeds = liveFeeds(selected.id, sourceEpoch, game)
+                choices = SportsReplays.fromFeeds(game, snapshot.channels, feeds, { listings[it.id] ?: snapshot.programmes[snapshot.key(it)].orEmpty() }, sportsFinishedAt[game.key], System.currentTimeMillis())
+                Diagnostics.action("Replay: ${game.title} · ${feeds.size} live streams known · ${choices.size} with catch-up by game times")
             }
             val result = SportsReplays.rank(choices, quality, favoriteSnapshot)
             handler.post {
@@ -5187,6 +5239,8 @@ private const val SPORTS_QUICK_RETRY_MS = 3000L
 private const val SPORTS_CHECKING_NAMES = SportsPanel.CHECKING_NAMES
 /** A card on screen whose search found nothing looks again after this long. */
 private const val SPORTS_WARM_RETRY_MS = 30_000L
+/** A replay by game times waits this long after the end, so the archive holds the whole game. */
+private const val FINISHED_REPLAY_DELAY_MS = 10 * 60000L
 /** The provider's event channel names from the last reading, encrypted like the rest of Spare's saved data. */
 private const val EVENT_NAMES_FILE = "event-names.enc"
 /** Sports cards made ready while Sports is closed: a pause between games, and how often a finished pass checks again. */

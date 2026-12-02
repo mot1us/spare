@@ -2,7 +2,10 @@ package io.github.mot1us.spare
 
 import kotlin.math.abs
 
-/** A historical EPG match, not an inferred live-channel URL. */
+/**
+ * A finished game's archive: a listing in the guide or the provider's archive that shows the game, or, without one, the
+ * game's own times on a stream that carried it live (see [SportsReplays.fromFeeds]). Never a guess from a channel's name alone.
+ */
 data class SportsReplay(val channel: Channel, val programme: Programme) {
     val expires: Long get() = programme.start + channel.catchupDays * 86400000L
     fun item(game: SportsGame, http: Boolean, now: Long): OnDemand? = Catchup.url(channel, programme, http, now)?.let {
@@ -81,6 +84,45 @@ object SportsReplays {
     fun retained(choices: List<SportsReplay>, channels: Map<String, Channel>, now: Long): List<SportsReplay> = choices.mapNotNull { replay ->
         channels[replay.channel.id]?.takeIf { it.url == replay.channel.url && Catchup.available(it, replay.programme, now) }
             ?.let { SportsReplay(it, replay.programme) }
+    }
+    /**
+     * Without an archived listing: the streams that carried the game live (its guide listing or a channel named for it)
+     * and other quality versions of them, when the provider keeps catch-up on that channel. A 720p copy with catch-up
+     * stands in for a 4K one without. A version whose own listing shows something else at the start is left out. The
+     * game's own times stand in for the listing: from its start to [finished] (when the scores showed it end), or failing
+     * that a generous length for its sport, so the viewer can scrub to the end.
+     */
+    fun fromFeeds(game: SportsGame, channels: List<Channel>, feeds: Set<String>, listings: (Channel) -> List<Programme>, finished: Long?, now: Long): List<SportsReplay> {
+        // Seen to finish moments ago: the archive may not hold the end yet.
+        if (feeds.isEmpty() || finished != null && now - finished < 10 * 60000L) return emptyList()
+        val window = window(game, finished, now) ?: return emptyList()
+        val evidenced = channels.filter { it.id in feeds }
+        val keys = evidenced.mapNotNull { StartOvers.feedKey(it.name).takeIf { key -> key.length >= 3 } }.toSet()
+        val siblings = if (keys.isEmpty()) emptyList() else channels.filter { it.id !in feeds && eligible(game, it, now) && StartOvers.feedKey(it.name) in keys }
+        fun agrees(channel: Channel) = listings(channel).firstOrNull { window.start + 60000L >= it.start && window.start + 60000L < it.end }
+            ?.let { StartOvers.sameProgramme(it, game.title, game) } ?: true
+        return rank((evidenced + siblings.filter(::agrees)).distinctBy { it.id }.mapNotNull { channel ->
+            window.copy(channel = channel.id).takeIf { eligible(game, channel, now) && Catchup.available(channel, it, now) }?.let { SportsReplay(channel, it) }
+        })
+    }
+    /** The game's start to its end: seen in the scores, a field event's own end, or a long game of its sport. */
+    internal fun window(game: SportsGame, finished: Long?, now: Long): Programme? {
+        val start = game.start.takeIf { it > 0 } ?: return null
+        val league = SportsLeagues.byId[game.leagueId]
+        val path = league?.path.orEmpty()
+        val end = when {
+            finished != null && finished > start -> finished + 10 * 60000L
+            league?.fights == true -> start + 6 * 3600000L
+            league?.field == true -> game.end.takeIf { it - start in 1..8 * 3600000L } ?: return null
+            path.startsWith("football/college") -> start + 255 * 60000L
+            path.startsWith("football/") -> start + 4 * 3600000L
+            path.startsWith("baseball/") -> start + 225 * 60000L
+            path.startsWith("basketball/") || path.startsWith("hockey/") || path.startsWith("australian-football/") -> start + 3 * 3600000L
+            path.startsWith("soccer/") -> start + 165 * 60000L
+            path.startsWith("rugby") -> start + 135 * 60000L
+            else -> start + 4 * 3600000L
+        }.coerceAtMost(now - StartOvers.EDGE_MS)
+        return if (end - start >= 30 * 60000L) Programme("", game.title, start, end) else null
     }
     /** Search the archive inventory, prioritizing broadcasters/teams without excluding other feeds. */
     fun candidates(game: SportsGame, guide: Guide, favorites: Set<String>, now: Long, limit: Int = 6, knownFeeds: Set<String> = emptySet()): List<Channel> {

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.65.6 — 2026-12-02
+
+- A finished game with no archive listing now gets a replay from a stream that carried it live when the provider keeps catch-up on that channel: an event channel named for the game, a channel whose guide showed it, or another quality version of one of them (a 720p copy with catch-up stands in for a 4K channel without). The game's own times stand in for the listing: from its start to ten minutes after the scores showed it end, or a long game of its sport when the end was not seen. Ten minutes after a game is seen to finish, this replay is saved, so its card offers it after a restart too.
+- Find replay notes in Settings › About Spare › Performance report how many live streams were known and how many had catch-up.
+
 ## 0.65.5 — 2026-12-01
 
 - Search finds every word in any order: "nba raptors" finds "NBA 05: Raptors vs. Rockets" and "main event sky" finds "Sky Sports Main Event", in the guide, Search's channels and programmes, and Library titles. A search used to match only when its words sat together in that order.

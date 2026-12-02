@@ -179,6 +179,18 @@ identifier. A previous live match is a search hint, not proof that an archive
 exists. Quality ranks replay choices but does not exclude an otherwise available
 archive; playback rechecks expiration and the owning source's HTTP consent.
 
+When no listing shows a completed game, a stream that carried it live (its guide
+listing or a channel named for it) is its replay if the provider keeps catch-up
+on that channel; another quality version of such a stream ("ESPN HD" for "4K:
+ESPN UHD") counts too unless its own listing shows something else at the start.
+The game's own times stand in for the listing: from its start to ten minutes
+after the scores showed it end, or, if this session did not see it end, a long
+game of its sport (four hours for the NFL, two and three-quarter hours for
+soccer), so the viewer can scrub to the end. Live streams are known only for the
+session, so ten minutes after a game is seen to finish its replay is saved with
+the other confirmed replays and survives a restart. A channel's name alone, or a
+broadcaster that merely could have shown the game, is never a replay.
+
 Background replay discovery prioritizes the focused completed game and receives
 the bounded browse target set. It reuses saved guide/history before requesting
 metadata, runs two provider requests concurrently, and checks up to six channels
