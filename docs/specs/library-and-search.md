@@ -141,7 +141,10 @@ seconds before now. It is offered two minutes in and up to a day back. The playi
 channel's archive is used when it has one; otherwise, for a game, the best-quality
 stream of that game that advertises an archive among those Other streams offers with a
 listing or channel-name match (never unconfirmed coverage), then any archived channel
-whose guide lists the game now. It plays with the Library controls (Start over, seeking where
+whose guide lists the game now. Other quality versions of the playing channel (same name
+without country, quality or latency words) are candidates for any programme; one is used
+only when its guide listing, or the provider's archive listing, shows the same programme
+(the game's teams or the title) at the start, or when neither listing exists. It plays with the Library controls (Start over, seeking where
 the media allows, 30-second skips) and shows how far behind live it is. When playback
 reaches the end of the request it asks again up to the new live edge (from the same
 start at the reached position when seekable, otherwise from where it ended), and within

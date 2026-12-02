@@ -23,6 +23,24 @@ object StartOvers {
     private const val MIN_MS = 2 * 60_000L
     private const val DAY = 86_400_000L
     fun edge(now: Long) = now - EDGE_MS
+    private val latency = Regex("(?i)\\(?\\s*low[\\s_-]*latency\\s*\\)?")
+    /**
+     * One channel's quality versions share this key ("4K: Sky Sports Main Event UHD", "Sky Sports Main Event HD",
+     * "Sky Sports Main Event Low Latency"): the name without a country tag, picture-quality or latency words. A provider
+     * often keeps catch-up only on the HD copy, which may also have no guide listing of its own.
+     */
+    fun feedKey(name: String) = FullEpg.nameKey(latency.replace(name, " "))
+    /** A listing shows the same thing: the game's two teams, or the same programme title. */
+    fun sameProgramme(listing: Programme, title: String, game: SportsGame?): Boolean {
+        if (game != null && SportsGuide.teams(listing, game.teams.first().league)?.map { it.id }?.toSet() == game.teams.map { it.id }.toSet()) return true
+        val a = SportsCatalog.normalize(listing.title); val b = SportsCatalog.normalize(title)
+        return a.length >= 4 && b.length >= 4 && (a == b || a in b || b in a)
+    }
+    /** Other quality versions of [live] in the lineup, which carry the same programme. */
+    fun siblings(live: Channel, channels: List<Channel>): List<Channel> {
+        val key = feedKey(live.name).takeIf { it.length >= 3 } ?: return emptyList()
+        return channels.filter { it.id != live.id && !it.media && feedKey(it.name) == key }
+    }
     private fun keeps(channel: Channel, start: Long, now: Long) = !channel.media && Catchup.supported(channel) && start >= now - channel.catchupDays * DAY
 
     /**
@@ -40,14 +58,16 @@ object StartOvers {
      * game that does (a 720p channel with catch-up stands in for a 4K one without), and failing that, the best archived
      * channel whose guide shows the game now. Archive capability is the rule; quality only orders the choices.
      */
-    fun choose(live: Channel, programme: Programme?, game: SportsGame?, streams: List<Channel>, guide: Guide, quality: Map<String, VideoInfo>, now: Long): StartOver? {
+    fun choose(live: Channel, programme: Programme?, game: SportsGame?, streams: List<Channel>, guide: Guide, quality: Map<String, VideoInfo>, now: Long,
+        confirm: (Channel, Long) -> Boolean = { _, _ -> true }): StartOver? {
         val start = start(programme, game, now) ?: return null
         val title = game?.title ?: programme?.title ?: live.name
         if (keeps(live, start, now)) return StartOver(live, live, title, start, edge(now))
-        if (game == null) return null
-        val choices = streams.filter { keeps(it, start, now) }.ifEmpty { airing(game, guide, start, now) }
+        // Streams of the game and quality versions of this channel come first; the guide-wide search only for a game.
+        val choices = streams.filter { keeps(it, start, now) }.ifEmpty { if (game != null) airing(game, guide, start, now) else emptyList() }
         val best = choices.distinctBy { it.id }.sortedWith(compareByDescending<Channel> { it.quality(quality[it.id])?.height ?: 0 }
-            .thenByDescending { SportsStreams.preferenceRank(it, quality[it.id]) }).firstOrNull() ?: return null
+            .thenByDescending { SportsStreams.preferenceRank(it, quality[it.id]) })
+            .firstOrNull { !Thread.currentThread().isInterrupted && confirm(it, start) } ?: return null
         return StartOver(live, best, title, start, edge(now))
     }
 

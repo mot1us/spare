@@ -3,6 +3,9 @@
 # "New: …" for something added, "Fixed: …" for a bug fix. Plain words, no technical detail.
 # scripts/version.py fails if the current version has no entry here.
 
+## 0.65.3
+Fixed: From start finds catch-up on the HD copy of a channel when the 4K copy has none.
+
 ## 0.65.2
 Fixed: From start finds catch-up on more channels showing the game, and says so when there is none.
 

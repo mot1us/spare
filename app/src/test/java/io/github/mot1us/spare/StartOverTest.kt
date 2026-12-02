@@ -47,4 +47,19 @@ class StartOverTest {
         assertNull("An upcoming game has not started", StartOvers.start(null, game.copy(state = "pre", start = now + 60000L), now))
         assertEquals("A live game wins over the listing around it", game.start, StartOvers.start(news, game, now))
     }
+
+    @Test fun anotherQualityVersionOfTheChannelWithCatchUpPlaysWhenItsListingAgrees() {
+        val live = Channel("xc:20", "4K: Sky Sports Main Event UHD", "4K / UHD", "https://example.com/live/user/pass/20.ts", reportedQuality = VideoInfo(3840, 2160, 50f))
+        val hd = Channel("xc:21", "Sky Sports Main Event HD", "UK | Sky Sports", "https://example.com/live/user/pass/21.ts", catchupDays = 3, catchupMode = "xc")
+        val lowLatency = hd.copy(id = "xc:22", name = "Sky Sports Main Event (Low Latency)")
+        val other = hd.copy(id = "xc:23", name = "Sky Sports Main Event Extra HD")
+        val siblings = StartOvers.siblings(live, listOf(live, hd, lowLatency, other))
+        assertEquals("Quality and latency words do not make another channel", listOf(hd.id, lowLatency.id), siblings.map { it.id })
+        val show = Programme(live.id, "Super League Darts", now - 30 * 60000L, now + 30 * 60000L)
+        assertEquals(hd.id, StartOvers.choose(live, show, null, siblings, Guide.EMPTY, emptyMap(), now)!!.archive.id)
+        assertNull("A sibling whose listing shows something else is not used",
+            StartOvers.choose(live, show, null, siblings, Guide.EMPTY, emptyMap(), now) { channel, start -> StartOvers.sameProgramme(Programme(channel.id, "Live Cricket", start, now), show.title, null) })
+        assertTrue(StartOvers.sameProgramme(Programme(hd.id, "NBA: Minnesota Timberwolves at Portland Trail Blazers", now, now), "", game.copy(teams = listOf("nba:MIN", "nba:POR").map { SportsCatalog.byId.getValue(it) })))
+        assertTrue(StartOvers.sameProgramme(Programme(hd.id, "Super League Darts (Live)", now, now), show.title, null))
+    }
 }

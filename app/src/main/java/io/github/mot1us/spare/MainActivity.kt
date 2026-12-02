@@ -4079,6 +4079,8 @@ class MainActivity : Activity() {
         if (details.isVisible && availability.checking) handler.postDelayed(updateVodDetails, 1000)
     }
     private var catchupGuideSeen: Guide? = null
+    /** Whether another quality version of a channel keeps catch-up, worked out once per channel and guide. */
+    private var siblingArchive: Triple<Guide, String, Boolean>? = null
     private var catchupInPlaylist = false
     /**
      * Shows From start when something on air began a few minutes ago and the playing channel keeps an archive, or, for a
@@ -4088,6 +4090,10 @@ class MainActivity : Activity() {
         val game = playbackGame()?.game
         val start = StartOvers.start(programme, game, now) ?: return false
         if (Catchup.supported(channel) && start >= now - channel.catchupDays * 86400000L) return true
+        if (siblingArchive?.let { it.first === guide && it.second == channel.id } != true) {
+            siblingArchive = Triple(guide, channel.id, StartOvers.siblings(channel, guide.channels).any(Catchup::supported))
+        }
+        if (siblingArchive?.third == true) return true
         if (game == null) return false
         if (catchupGuideSeen !== guide) { catchupGuideSeen = guide; catchupInPlaylist = guide.channels.any { !it.media && Catchup.supported(it) } }
         return catchupInPlaylist
@@ -4103,12 +4109,28 @@ class MainActivity : Activity() {
             SportsStreams.results(game, sportsStreamFilters().copy(minHeight = 0, excludedFps = emptySet()), videoInfo, snapshot, now) { !unavailable.contains(it.id, now) && allowed(it) }
                 .filter { SportsStreams.coverage(game, it, snapshot, now) != SportsStreams.Coverage.UNCONFIRMED }.mapNotNull { lineup[it.id] }
         }.orEmpty()
-        val candidates = (streams?.channels.orEmpty() + confirmed).distinctBy { it.id }
+        val evidenced = (streams?.channels.orEmpty() + confirmed).distinctBy { it.id }
+        // Quality versions of the playing channel: a provider often archives only the HD copy, which may have no listing.
+        val siblings = StartOvers.siblings(live, snapshot.channels).filter(Catchup::supported)
+        val candidates = (evidenced + siblings).distinctBy { it.id }
+        val evidencedIds = evidenced.mapTo(hashSetOf()) { it.id }
+        val owners = snapshot.channels.filter { it.id in siblings.mapTo(hashSetOf()) { s -> s.id } }.associate { it.id to owner(it) }
+        val programmeTitle = programme?.title.orEmpty()
+        // A sibling plays only if its own listing, or the provider's archive listing, shows the same programme at the start;
+        // with no listing anywhere, the same channel name stands.
+        val confirm = { channel: Channel, start: Long ->
+            if (channel.id in evidencedIds) true else {
+                val listing = snapshot.at(channel, start + 60000) ?: owners[channel.id]?.takeIf { it.kind == "xtream" }?.let { selected ->
+                    runCatching { Catchup.load(selected, channel, 8000) }.getOrNull()?.firstOrNull { start + 60000 >= it.start && start + 60000 < it.end }
+                }
+                listing == null || StartOvers.sameProgramme(listing, programmeTitle, streams?.game)
+            }
+        }
         startOverTask?.cancel(true)
-        Diagnostics.action("From start: ${streams?.game?.title ?: programme?.title ?: live.name} · ${candidates.size} streams, ${candidates.count(Catchup::supported)} with catch-up")
+        Diagnostics.action("From start: ${streams?.game?.title ?: programme?.title ?: live.name} · ${evidenced.size} streams, ${evidenced.count(Catchup::supported)} with catch-up, ${siblings.size} other versions with catch-up")
         if (!Catchup.supported(live)) briefNotice("Finding catch-up for this ${if (streams != null) "game" else "programme"}…")
         startOverTask = startOverWorker.submit {
-            val choice = runCatching { StartOvers.choose(live, programme, streams?.game, candidates, snapshot, quality, now) }
+            val choice = runCatching { StartOvers.choose(live, programme, streams?.game, candidates, snapshot, quality, now, confirm) }
             choice.exceptionOrNull()?.let { Diagnostics.action("From start failed: ${it.javaClass.simpleName}") }
             handler.post {
                 if (closed || current?.id != live.id || onDemand != null) return@post

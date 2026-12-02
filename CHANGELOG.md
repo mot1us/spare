@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.65.3 — 2026-12-01
+
+- From start also uses another quality version of the playing channel that keeps catch-up ("Sky Sports Main Event HD" for "4K: Sky Sports Main Event UHD", low-latency copies included). On an onn the provider archives only the HD copies, which have no guide listing, so a game on the 4K channel found no catch-up. A version is used only if its own listing, or the provider's archive listing, shows the same programme at the start; with no listing at all, the shared name stands. The Performance report counts these versions.
+
 ## 0.65.2 — 2026-12-01
 
 - From start looks for catch-up on every stream of the game that Other streams would offer (confirmed by its listing or channel name, never a guess), not only channels whose listing names both teams. On an onn, a game opened from the guide on a 4K channel without catch-up found nothing, as only that channel was known.
