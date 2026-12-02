@@ -4,7 +4,9 @@
 
 Spare is a native Android TV player for user-supplied IPTV sources.
 There is no Spare account, hosted credential service, advertising, or analytics.
-Provider catch-up is remote archive playback, not local recording or timeshift.
+Provider catch-up is remote archive playback, not local recording or timeshift. Watch from
+start (0.65.0) plays that archive for a programme still on air, from its start to the
+live edge; nothing is buffered or stored on the device.
 
 Android supports M3U and Xtream live sources, provider movies and series, shared
 Search, Sports, and explicit two-up/four-up multiview. New product scope requires explicit

@@ -30,6 +30,7 @@ class PlaybackDetails(
     onGameStreams: () -> Unit,
     onVodStart: () -> Unit,
     onSportsOverlay: () -> Unit = {},
+    onStartOver: () -> Unit = {},
 ) : LinearLayout(context) {
     private fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
     private fun label(size: Float, color: Int = Color.WHITE) = TextView(context).apply { textSize = size; typeface = AppFont.face(); setTextColor(color) }
@@ -49,11 +50,13 @@ class PlaybackDetails(
     private val previous = action("Previous", "previous-channel", onPrevious)
     private val favorite = action("Favorite", "channel-favorite", onFavorite)
     private val subtitles = action("Subtitles", "channel-subtitles", onSubtitles)
+    // Watch from start: the programme or game on air, from its beginning, through the provider's catch-up.
+    val startOverButton = action("From start", "channel-start-over", onStartOver).apply { visibility = GONE }
     private val catchup = action("Catch-up", "channel-catchup", onCatchup)
     private val multiview = action("Multiview", "channel-multiview", onMultiview)
     private val vodStart = action("Start VOD", "channel-vod-start", onVodStart).apply { visibility = GONE }
-    private val controls = listOf(overlayButton, guideButton, gameStreamsButton, previous, favorite, subtitles, catchup, multiview, vodStart)
-    private val icons = listOf(R.drawable.ic_action_overlay, R.drawable.ic_guide, R.drawable.ic_action_streams, R.drawable.ic_action_previous,
+    private val controls = listOf(overlayButton, guideButton, startOverButton, gameStreamsButton, previous, favorite, subtitles, catchup, multiview, vodStart)
+    private val icons = listOf(R.drawable.ic_action_overlay, R.drawable.ic_guide, R.drawable.ic_action_start_over, R.drawable.ic_action_streams, R.drawable.ic_action_previous,
         R.drawable.ic_action_favorite, R.drawable.ic_action_subtitles, R.drawable.ic_action_catchup, R.drawable.ic_action_multiview, R.drawable.ic_action_vod)
     private val actions = LinearLayout(context).apply { tag = "playback-actions"; gravity = Gravity.CENTER_VERTICAL }
     private val actionScroll = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false; overScrollMode = OVER_SCROLL_NEVER; addView(actions) }
@@ -106,7 +109,7 @@ class PlaybackDetails(
     fun trimImages() = recent.trim()
     fun closeImages() = recent.close()
     fun appearance() { background = GuideTheme.glass(resources.displayMetrics.density); vodProgress.indeterminateTintList = android.content.res.ColorStateList.valueOf(GuideTheme.current.accent); recent.appearance(); AppFont.apply(this); refreshIcons() }
-    fun update(current: Channel, programme: Programme?, upcoming: Programme?, quality: String, isFavorite: Boolean, canRecall: Boolean, canCatchup: Boolean, recentChannels: List<Channel> = emptyList(), allowHttp: Boolean = false, gameTitle: String? = null, canVodStart: Boolean = false, vodTarget: String = "", checkingVod: Boolean = false, vodMessage: String = "") {
+    fun update(current: Channel, programme: Programme?, upcoming: Programme?, quality: String, isFavorite: Boolean, canRecall: Boolean, canCatchup: Boolean, recentChannels: List<Channel> = emptyList(), allowHttp: Boolean = false, gameTitle: String? = null, canVodStart: Boolean = false, vodTarget: String = "", checkingVod: Boolean = false, vodMessage: String = "", canStartOver: Boolean = false) {
         vodChecking.visibility = if (canVodStart || vodMessage.isNotBlank()) VISIBLE else GONE
         vodProgress.visibility = if (checkingVod) VISIBLE else GONE
         vodStatus.text = if (canVodStart) "Start ${vodTarget.ifBlank { "this programme" }} from the beginning on demand" else vodMessage
@@ -123,5 +126,7 @@ class PlaybackDetails(
         favorite.text = if (isFavorite) "Favorited" else "Favorite"
         favorite.contentDescription = if (isFavorite) "Remove ${current.name} from favorite channels" else "Add ${current.name} to favorite channels"
         catchup.visibility = if (canCatchup) VISIBLE else GONE
+        startOverButton.visibility = if (canStartOver) VISIBLE else GONE
+        startOverButton.contentDescription = "Watch ${gameTitle ?: programme?.title ?: current.name} from the start"
     }
 }

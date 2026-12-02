@@ -247,6 +247,10 @@ class MainActivity : Activity() {
     private var watchingRedZone = false
     private var redZoneAutoPending = false
     private var watchingSports: GameStreams? = null
+    /** Watch from start in progress, and the game's streams to restore when it goes back to live. */
+    private var startOver: StartOver? = null
+    private var startOverStreams: GameStreams? = null
+    private var startOverTask: java.util.concurrent.Future<*>? = null
     private var sportsPlaybackPlan: SportsPlaybackPlan? = null
     private val sportsLookupWorkers = workers.pool("sports-lookup", threads = 2)
     private var sportsMatchTask: java.util.concurrent.Future<*>? = null
@@ -1019,7 +1023,8 @@ class MainActivity : Activity() {
                 if (state == Player.STATE_READY && sportsVisible && guideVisible && !sportsPanel.watching) queueSportsPrefetch()
                 if (state == Player.STATE_READY && onDemand != null && player.duration > 0) Traffic.titleDurationMs = player.duration
                 syncPlaybackMonitoring(); syncReplayDiscovery()
-                if (state == Player.STATE_ENDED && started && onDemand != null) { saveDemandProgress(ended = true); showDemandControls() }
+                if (state == Player.STATE_ENDED && started && onDemand != null && startOver != null) continueStartOver()
+                else if (state == Player.STATE_ENDED && started && onDemand != null) { saveDemandProgress(ended = true); showDemandControls() }
                 else if (state == Player.STATE_ENDED && started && current != null) reconnectOrFail("The provider ended this stream. Try another channel or Retry. (STREAM_ENDED)")
             }
         })
@@ -1321,7 +1326,7 @@ class MainActivity : Activity() {
         root.addView(retryPanel, FrameLayout.LayoutParams(dp(560), -2, Gravity.CENTER))
         details = PlaybackDetails(this, ::button, { closeDetails(); showGuide(true) }, ::recallPrevious, {
             current?.let { channel -> toggleFavorite(channel); refreshDetails() }
-        }, { tracks(C.TRACK_TYPE_TEXT) }, { current?.let { openCatchup(it) } }, { closeDetails(); current?.let(::startMultiview) }, { channel -> closeDetails(); tune(channel); showGuide(false) }, { channel -> closeDetails(); startMultiview(channel) }, ::showOtherGameStreams, ::watchVodFromBeginning, ::openScoreStrip)
+        }, { tracks(C.TRACK_TYPE_TEXT) }, { current?.let { openCatchup(it) } }, { closeDetails(); current?.let(::startMultiview) }, { channel -> closeDetails(); tune(channel); showGuide(false) }, { channel -> closeDetails(); startMultiview(channel) }, ::showOtherGameStreams, ::watchVodFromBeginning, ::openScoreStrip, ::watchFromStart)
         root.addView(details, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { marginStart = dp(18); marginEnd = dp(18); bottomMargin = dp(16) })
         scoreStrip = SportsScoreStrip(this, ::button, ::selectOverlayGame,
             { cancelScoreTune(); scoreStripOpen = false; root.isFocusableInTouchMode = true; root.requestFocus(); syncScoreStrip() },
@@ -1329,7 +1334,7 @@ class MainActivity : Activity() {
         root.addView(scoreStrip, FrameLayout.LayoutParams(-1, dp(64), Gravity.BOTTOM).apply { marginStart = dp(18); marginEnd = dp(18); bottomMargin = dp(18); topMargin = dp(18) })
         demandControls = OnDemandControls(this, ::button, { if (player.playbackState == Player.STATE_ENDED) { demandPosition = 0; demandPaused = false; playAttempt() } else { demandPaused = player.playWhenReady; player.playWhenReady = !demandPaused }; showDemandControls() },
             { position -> seekDemand(position, absolute = true) }, { seekDemand(0, absolute = true) }, { tracks(C.TRACK_TYPE_TEXT) }, { tracks(C.TRACK_TYPE_AUDIO) },
-            { onDemand?.let { library.next(it) }?.let { playOnDemand(it, 0) } }, { reopenLibrary() }, ::returnToLive, ::stopDemandToLibrary)
+            { onDemand?.let { library.next(it) }?.let { playOnDemand(it, 0) } }, { reopenLibrary() }, { if (startOver != null) goLive() else returnToLive() }, ::stopDemandToLibrary)
         root.addView(demandControls, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { marginStart = dp(18); marginEnd = dp(18); bottomMargin = dp(16) })
         library = LibraryController(this, store, ::button, { sources.firstOrNull { it.id == browsePlaylist && it.enabled } ?: source }, { guide }, ::playOnDemand, ::closeLibrary, { id -> sources.firstOrNull { it.id == id && it.enabled } }, { channel -> owner(channel) }, ::enabledSources)
         library.panel.navigation = { ++focusEpoch; (if (library.browsingCatchup) guideMode else libraryButton).requestFocus() }
@@ -1407,6 +1412,7 @@ class MainActivity : Activity() {
         } else showGuide(true)
     }
     private fun stopDemandToLibrary() {
+        if (startOver != null) { goLive(); return }
         if (onDemand?.kind == "catchup") { returnToLiveChannel(); return }
         val item = onDemand ?: return
         saveDemandProgress(); cancelPlaybackCallbacks(); clearSportsPlayback()
@@ -1424,7 +1430,10 @@ class MainActivity : Activity() {
         }
         library.reopen(item); root.bringChildToFront(library.panel); showNavigation("library")
     }
-    private fun playOnDemand(item: OnDemand, position: Long) {
+    private fun playOnDemand(item: OnDemand, position: Long) = playOnDemand(item, position, null)
+    /** [from] is set for Watch from start, before the controls first draw (they show how far behind live it is). */
+    private fun playOnDemand(item: OnDemand, position: Long, from: StartOver?) {
+        startOver = from; startOverTask?.cancel(true); startOverTask = null
         voiceInput.stop(); if (multiview.active) multiview.close()
         clearSportsPlayback(); stopSportsPrefetch(); watchingSports = null
         sportsReplayGame = null
@@ -1447,7 +1456,7 @@ class MainActivity : Activity() {
         if (!::player.isInitialized || player.currentMediaItem?.mediaId?.startsWith("${item.id}:") != true) return
         if (player.currentMediaItem?.mediaId == expectedMediaId && player.playbackState != Player.STATE_IDLE) demandPosition = player.currentPosition.coerceAtLeast(0)
         val duration = player.duration.takeIf { it > 0 } ?: 0L
-        if (ended || duration > 0 && demandPosition >= maxOf(10000L, duration - 30000L)) library.completed(item)
+        if (item.kind != StartOvers.KIND && (ended || duration > 0 && demandPosition >= maxOf(10000L, duration - 30000L))) library.completed(item)
         if (item.kind in setOf("movie", "episode")) { val position = demandPosition; cacheWrites.execute { runCatching { store.saveWatchProgress(selected, item, position, duration, ended) } } }
     }
     private fun seekDemand(position: Long, absolute: Boolean = false) {
@@ -1457,7 +1466,8 @@ class MainActivity : Activity() {
     }
     private fun refreshDemandControls() {
         val item = onDemand ?: return
-        demandControls.update(item, player.currentPosition, player.duration, player.isPlaying, player.isCurrentMediaItemSeekable, library.next(item) != null, player.playbackState == Player.STATE_ENDED, lastVideoInfo?.label().orEmpty())
+        demandControls.update(item, player.currentPosition, player.duration, player.isPlaying, player.isCurrentMediaItemSeekable, library.next(item) != null, player.playbackState == Player.STATE_ENDED, lastVideoInfo?.label().orEmpty(),
+            startOver?.behind(player.currentPosition, System.currentTimeMillis()))
     }
     private fun showDemandControls() {
         if (onDemand == null || library.opened || settingsPanel?.opened == true) return
@@ -1529,7 +1539,7 @@ class MainActivity : Activity() {
         val gravity = if (store.scoreOverlayPosition == "Top") Gravity.TOP else Gravity.BOTTOM
         val layout = scoreStrip.layoutParams as FrameLayout.LayoutParams
         if (layout.gravity != gravity) { layout.gravity = gravity; scoreStrip.layoutParams = layout }
-        scoreStrip.enterHint = gamesBarHint() + " Browse"; scoreStrip.autoHide = store.gamesBarAutoHide; scoreStrip.present()
+        scoreStrip.enterHint = gamesBarHint() + " Browse"; scoreStrip.hideAfterMs = store.gamesBarHideSeconds * 1000L; scoreStrip.present()
         if (!wasVisible) root.bringChildToFront(scoreStrip)
         // Only a bar that just opened clears the banner; a pinned bar keeps it, placed above (see [showNowPlaying]).
         if (gravity == Gravity.BOTTOM && !wasVisible) nowPlaying.hide(immediate = true)
@@ -1542,7 +1552,7 @@ class MainActivity : Activity() {
         val preferences = leagues.sorted().joinToString() + followed.sorted().joinToString() + watchingSports?.game?.key.orEmpty() + liveSportsChecking + liveSportsDay + spoilers()
         if (scoreStripSnapshot === liveSports && scoreStripPreferences == preferences && now < scoreStripRefreshAt) return
         scoreStripSnapshot = liveSports; scoreStripPreferences = preferences; scoreStripRefreshAt = now + 30000
-        val games = if (liveSportsDay == null) SportsScoreStrip.todayGames(liveSports, leagues, followed, now) else emptyList()
+        val games = if (liveSportsDay == null) SportsScoreStrip.liveGames(liveSports, leagues, followed, now, ::presentScore) else emptyList()
         scoreStrip.submit(games, watchingSports?.game?.key, liveSportsChecking || liveSportsDay != null, spoilers())
     }
     private fun switchMode(sports: Boolean) {
@@ -2017,7 +2027,7 @@ class MainActivity : Activity() {
         watchingRedZone = false; redZoneAutoPending = false
         scoreStripLoading = null; if (::scoreStrip.isInitialized) scoreStrip.tuning(null)
         watchingSports = watchingSports?.takeIf { result -> result.channels.any { it.id == channel.id && it.url == channel.url } }
-        sportsReplayGame = null
+        sportsReplayGame = null; startOver = null; startOverStreams = null; startOverTask?.cancel(true); startOverTask = null
         stopSportsPrefetch(); stopSportsBackground(); ++sportsMatchEpoch; sportsMatchTask?.cancel(true); sportsMatchTask = null
         clearSportsPlayback()
         val selected = owner(channel) ?: return
@@ -3247,8 +3257,11 @@ class MainActivity : Activity() {
             panel.page(page, "Hold Down while watching to open the games bar (Hold Up if it sits at the top; during a game either arrow, and it opens at that edge). Left/Right browse games, OK watches one, Back closes it. To keep it on screen, choose Sports overlay in a channel's OK menu.")
             panel.action("Show sports overlay", if (store.scoreOverlayPinned) "Visible until closed" else "Open from OK → Sports overlay", store.scoreOverlayPinned) { store.scoreOverlayPinned = !store.scoreOverlayPinned; syncScoreStrip(); panel.refresh("Show sports overlay") }
             listOf("Top", "Bottom").forEach { position -> panel.action(position, selected = store.scoreOverlayPosition == position) { store.scoreOverlayPosition = position; syncScoreStrip(); panel.refresh(position) } }
-            panel.action("Hide after a few seconds", if (store.gamesBarAutoHide) "On · tucks away after 8 seconds without a button press" else "Off · stays until you press Back", store.gamesBarAutoHide) {
-                store.gamesBarAutoHide = !store.gamesBarAutoHide; syncScoreStrip(); panel.refresh("Hide after a few seconds")
+            panel.note("Hide after · how long it stays without a button press")
+            listOf(5 to "5 seconds", 8 to "8 seconds", 15 to "15 seconds", 30 to "30 seconds", 60 to "1 minute", 0 to "Never").forEach { (seconds, label) ->
+                panel.action(label, if (seconds == 0) "Stays until you press Back" else "", store.gamesBarHideSeconds == seconds) {
+                    store.gamesBarHideSeconds = seconds; syncScoreStrip(); panel.refresh(label)
+                }
             }
             return
         }
@@ -4058,9 +4071,64 @@ class MainActivity : Activity() {
         val availability = if (status == null) VodAvailability.Status(false, "") else vodAvailability.update(
             listOf(channel.id, programme?.start, programme?.end, target, sources), android.os.SystemClock.elapsedRealtime(),
             canVod, status.complete, status.checking, status.failed)
-        details.update(channel, programme, next, (videoInfo[channel.id]?.label() ?: "Quality unverified") + (if (enabledSources().size > 1) " · ${selected?.name.orEmpty()}" else ""), channel.id in favorites, previousChannel() != null, Catchup.supported(channel), recentIds.mapNotNull(recentLookup::get), selected?.allowHttp == true, (if (watchingRedZone) "NFL RedZone" else playbackGame()?.game?.title), canVod, target?.let(VodStart::targetLabel).orEmpty(), availability.checking, availability.message)
+        details.update(channel, programme, next, (videoInfo[channel.id]?.label() ?: "Quality unverified") + (if (enabledSources().size > 1) " · ${selected?.name.orEmpty()}" else ""), channel.id in favorites, previousChannel() != null, Catchup.supported(channel), recentIds.mapNotNull(recentLookup::get), selected?.allowHttp == true, (if (watchingRedZone) "NFL RedZone" else playbackGame()?.game?.title), canVod, target?.let(VodStart::targetLabel).orEmpty(), availability.checking, availability.message,
+            !watchingRedZone && startOverOffered(channel, programme, now))
         handler.removeCallbacks(updateVodDetails)
         if (details.isVisible && availability.checking) handler.postDelayed(updateVodDetails, 1000)
+    }
+    private var catchupGuideSeen: Guide? = null
+    private var catchupInPlaylist = false
+    /**
+     * Shows From start when something on air began a few minutes ago and the playing channel keeps an archive, or, for a
+     * game, any channel in the playlist does (the search for one runs when it is chosen).
+     */
+    private fun startOverOffered(channel: Channel, programme: Programme?, now: Long): Boolean {
+        val game = playbackGame()?.game
+        val start = StartOvers.start(programme, game, now) ?: return false
+        if (Catchup.supported(channel) && start >= now - channel.catchupDays * 86400000L) return true
+        if (game == null) return false
+        if (catchupGuideSeen !== guide) { catchupGuideSeen = guide; catchupInPlaylist = guide.channels.any { !it.media && Catchup.supported(it) } }
+        return catchupInPlaylist
+    }
+    private fun watchFromStart() {
+        val live = current ?: return; val now = System.currentTimeMillis()
+        val streams = playbackGame(immediate = true); val programme = guide.at(live, now)
+        val snapshot = guide; val quality = HashMap(videoInfo)
+        startOverTask?.cancel(true)
+        startOverTask = imports.submit {
+            val choice = runCatching { StartOvers.choose(live, programme, streams?.game, streams?.channels.orEmpty(), snapshot, quality, now) }.getOrNull()
+            handler.post {
+                if (closed || current?.id != live.id || onDemand != null) return@post
+                startOverTask = null
+                if (choice == null) { toast("No catch-up found for this ${if (streams != null) "game" else "programme"}"); return@post }
+                playStartOver(choice, streams, 0)
+                if (startOver != null && choice.archive.id != choice.live.id) toast("From start on ${choice.archive.name} · Go live returns to ${choice.live.name}")
+            }
+        }
+    }
+    private fun playStartOver(choice: StartOver, streams: GameStreams?, position: Long) {
+        val selected = owner(choice.archive) ?: return
+        val item = choice.item(selected.allowHttp, System.currentTimeMillis()) ?: run { toast("Catch-up is unavailable for this channel"); return }
+        startOverStreams = streams
+        closeDetails(); playOnDemand(item.copy(playlistId = selected.id), position, choice)
+    }
+    /** The archive ran out: ask for the rest up to the new live edge, or go live once nearly caught up. */
+    private fun continueStartOver() {
+        val playing = startOver ?: return; val now = System.currentTimeMillis()
+        if (now - playing.end < StartOvers.CAUGHT_UP_MS) { goLive(); toast("Caught up · Live"); return }
+        val reached = (playing.end - playing.start).coerceAtLeast(0)
+        // An archive the player cannot seek in starts over where the last one ended instead.
+        val next = if (player.isCurrentMediaItemSeekable) playing.extended(now) else playing.copy(start = playing.end, end = StartOvers.edge(now))
+        playStartOver(next, startOverStreams, if (next.start == playing.start) reached else 0)
+    }
+    /** Back to the broadcast at its live edge, full screen, with the game's other streams still known. */
+    private fun goLive() {
+        val playing = startOver ?: return; val streams = startOverStreams
+        val live = guide.channels.firstOrNull { it.id == playing.live.id && it.url == playing.live.url } ?: playing.live
+        saveDemandProgress(); demandControls.visibility = View.GONE
+        library.dismiss(); retryPanel.visibility = View.GONE
+        watchingSports = streams
+        tune(live); showGuide(false)
     }
     private fun playbackDiagnostics(): String {
         val format = player.videoFormat
@@ -4705,6 +4773,12 @@ class MainActivity : Activity() {
         // arrow toward the bar enters it (see [gamesBarKey]).
         if (::scoreStrip.isInitialized && scoreStrip.isVisible && scoreStrip.interactive) {
             if (event.keyCode == KeyEvent.KEYCODE_BACK) { if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) scoreStrip.releaseFocus(); return true }
+            // The bar is one row: Up and Down never move its cursor (Down used to land on Close). Holding either closes the
+            // bar, like Back; the rest of that press is swallowed.
+            if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP || event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
+                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 1) { scoreStripEntryPressed = true; scoreStrip.releaseFocus() }
+                return true
+            }
             if (event.keyCode in listOf(KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_SEARCH)) { scoreStrip.releaseFocus() }
             else return super.dispatchKeyEvent(event)
         }
@@ -4766,13 +4840,20 @@ class MainActivity : Activity() {
                 val step = if (event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) 1 else -1
                 fun change() { if (sportsGame) stepSportsGame(step) else zapBy(step) }
                 // While a game plays, either arrow held opens the bar at that edge (Up: top, Down: bottom) and remembers it.
-                if (sportsGame || event.keyCode == gamesBarKey()) {
-                    // A hold opens the bar; [scoreStripEntryPressed] then swallows the rest of the press, release included.
-                    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 1) {
+                // With the bar already on screen both arrows wait for release too: a hold on the other arrow used to change
+                // channel at once, and again with every key repeat.
+                val barShown = ::scoreStrip.isInitialized && scoreStrip.isVisible
+                if (sportsGame || barShown || event.keyCode == gamesBarKey()) {
+                    fun hold() {
                         if (sportsGame) store.scoreOverlayPosition = if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP) "Top" else "Bottom"
-                        scoreStripEntryPressed = true; openGamesBar()
+                        openGamesBar()
                     }
-                    if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) change()
+                    // A hold opens the bar; [scoreStripEntryPressed] then swallows the rest of the press, release included.
+                    if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 1) { scoreStripEntryPressed = true; hold() }
+                    // Some remotes send no repeat for a hold: a press as long as a hold still never changes channel.
+                    if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) {
+                        if (event.eventTime - event.downTime >= ViewConfiguration.getLongPressTimeout()) hold() else change()
+                    }
                 } else if (event.action == KeyEvent.ACTION_DOWN && (event.repeatCount == 0 || !sportsGame)) change()
                 return true
             }
@@ -4810,7 +4891,7 @@ class MainActivity : Activity() {
         // With a movie's controls on screen (OK shows them), Back closes them and the movie keeps playing; the next Back
         // leaves the movie for its page in Library.
         if (onDemand != null && demandControls.isShown) { handler.removeCallbacks(hideDemandControls); demandControls.visibility = View.GONE; return }
-        if (onDemand != null) { if (sportsReplayGame != null) returnToSportsReplay() else if (onDemand?.kind == "catchup") returnToLiveChannel() else stopDemandToLibrary(); return }
+        if (onDemand != null) { if (startOver != null) goLive() else if (sportsReplayGame != null) returnToSportsReplay() else if (onDemand?.kind == "catchup") returnToLiveChannel() else stopDemandToLibrary(); return }
         if (details.isVisible) closeDetails()
         else if (guideVisible && guideSearch.isVisible) { finishSearch(true); searchButton.requestFocus() }
         else if (retryPanel.isVisible) showGuide(true)
@@ -5021,7 +5102,7 @@ class MainActivity : Activity() {
     /** Channel +/- while a game plays: the next or previous live game, in the games bar's order. */
     private fun stepSportsGame(step: Int) {
         val playing = watchingSports?.game ?: return
-        val live = SportsScoreStrip.todayGames(liveSports, store.sportsLeagues, store.followedTeams, System.currentTimeMillis()).filter { it.state == "in" }
+        val live = SportsScoreStrip.liveGames(liveSports, store.sportsLeagues, store.followedTeams, System.currentTimeMillis()).filter { it.state == "in" }
         // A game found from its channel's listing has its own key: the same two teams are the same game.
         fun same(game: SportsGame) = game.key == playing.key || game.teams.mapTo(hashSetOf()) { it.id } == playing.teams.mapTo(hashSetOf()) { it.id }
         val at = live.indexOfFirst(::same)

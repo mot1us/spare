@@ -50,7 +50,7 @@ class SpareDeviceTest {
     private val device = UiDevice.getInstance(instrumentation)
     private val store = SecureStore(context)
 
-    @Before fun resetGuideStyle() { store.gamesBarAutoHide = true; store.onboarded = true; store.guideFastScroll = true; store.whatsNewSeen = BuildConfig.VERSION_NAME; store.navigationAnimation = "Instant"; store.navigationSpeed = "Normal"; Motion.use("Instant", "Normal"); store.resetScoreDelays(); store.guideAutoCategories = true; store.guideOpenFullscreen = true; store.guideLoopChannels = true; store.scoreOverlayPinned = false; store.scoreOverlayPosition = "Bottom"; store.sportsAutoFailover = false; store.sportsFailoverSeconds = 15; store.localLocation = ""; store.guideOpacity = -1; store.hideCompletedScores = false; store.hideLiveScores = false; store.sportsFollowedOnly = false; store.sportsAutoPlay = false; store.sportsLeagues = SportsLeagues.standard; store.sportsLastLeague = "NFL"; store.frameRateMatching = true; store.smallPreview = false; store.hiddenDock = false; store.theme = "Monochrome"; store.themeStyle = "Glass"; store.customAccent = 0; store.customBackground = -1; store.cornerRadius = -1; store.borderWidth = -1; store.guideTextScale = 100; store.guideRowHeight = 32; store.guideRowGap = 3; store.subtitleSize = "Small"; store.subtitleStyle = "Outline"; store.captions = false; store.followedTeams = emptySet(); store.sportsTeam = ""; store.clock24 = false; store.font = "Default"; store.librarySort = LibraryCatalog.SORT_PROVIDER; SportsDestinations.redZoneDay = { true } }
+    @Before fun resetGuideStyle() { store.gamesBarHideSeconds = 8; store.onboarded = true; store.guideFastScroll = true; store.whatsNewSeen = BuildConfig.VERSION_NAME; store.navigationAnimation = "Instant"; store.navigationSpeed = "Normal"; Motion.use("Instant", "Normal"); store.resetScoreDelays(); store.guideAutoCategories = true; store.guideOpenFullscreen = true; store.guideLoopChannels = true; store.scoreOverlayPinned = false; store.scoreOverlayPosition = "Bottom"; store.sportsAutoFailover = false; store.sportsFailoverSeconds = 15; store.localLocation = ""; store.guideOpacity = -1; store.hideCompletedScores = false; store.hideLiveScores = false; store.sportsFollowedOnly = false; store.sportsAutoPlay = false; store.sportsLeagues = SportsLeagues.standard; store.sportsLastLeague = "NFL"; store.frameRateMatching = true; store.smallPreview = false; store.hiddenDock = false; store.theme = "Monochrome"; store.themeStyle = "Glass"; store.customAccent = 0; store.customBackground = -1; store.cornerRadius = -1; store.borderWidth = -1; store.guideTextScale = 100; store.guideRowHeight = 32; store.guideRowGap = 3; store.subtitleSize = "Small"; store.subtitleStyle = "Outline"; store.captions = false; store.followedTeams = emptySet(); store.sportsTeam = ""; store.clock24 = false; store.font = "Default"; store.librarySort = LibraryCatalog.SORT_PROVIDER; SportsDestinations.redZoneDay = { true } }
     // RedZone is offered only on Sundays; these tests treat every day as one unless they say otherwise.
     @org.junit.After fun restoreRedZoneDay() { SportsDestinations.redZoneDay = SportsDestinations::sunday }
 
@@ -7385,15 +7385,22 @@ class SpareDeviceTest {
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("channel-scores")?.isShown == true }
                 device.pressBack()
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("channel-scores")?.isShown != true }
-                // Sports settings › Hide after a few seconds, off: a bar opened by holding stays until Back.
-                store.gamesBarAutoHide = false
+                // Sports settings › Sports overlay › Hide after › Never: a bar opened by holding stays until Back.
+                store.gamesBarHideSeconds = 0
                 holdKey(KeyEvent.KEYCODE_DPAD_DOWN)
                 waitFor(scenario) { it.window.decorView.findViewWithTag<SportsScoreStrip>("sports-score-strip")?.interactive == true }
                 Thread.sleep(9500)
                 scenario.onActivity { assertTrue("With auto-hide off the bar is still open after 9 seconds", it.window.decorView.findViewWithTag<SportsScoreStrip>("sports-score-strip").interactive) }
-                device.pressBack()
+                // Holding the arrow again closes it, as Back does.
+                holdKey(KeyEvent.KEYCODE_DPAD_DOWN)
                 waitFor(scenario) { it.window.decorView.findViewWithTag<SportsScoreStrip>("sports-score-strip")?.interactive == false }
-            } } finally { store.scoreOverlayPinned = false; store.gamesBarAutoHide = true; store.saveSources(emptyList()); store.removeCache(source) }
+                // Hide after › 5 seconds: the bar tucks away on its own, sooner than the old fixed 8.
+                store.gamesBarHideSeconds = 5
+                holdKey(KeyEvent.KEYCODE_DPAD_DOWN)
+                waitFor(scenario) { it.window.decorView.findViewWithTag<SportsScoreStrip>("sports-score-strip")?.interactive == true }
+                Thread.sleep(6500)
+                scenario.onActivity { assertFalse("After 5 seconds without a press the bar has tucked away", it.window.decorView.findViewWithTag<SportsScoreStrip>("sports-score-strip").interactive) }
+            } } finally { store.scoreOverlayPinned = false; store.gamesBarHideSeconds = 8; store.saveSources(emptyList()); store.removeCache(source) }
         }
     }
 
@@ -7423,7 +7430,7 @@ class SpareDeviceTest {
                 scenario.onActivity { activity ->
                     val strip = activity.window.decorView.findViewWithTag<SportsScoreStrip>("sports-score-strip")
                     assertEquals(android.view.Gravity.BOTTOM, (strip.layoutParams as android.widget.FrameLayout.LayoutParams).gravity)
-                    assertEquals(3, activity.window.decorView.findViewWithTag<RecyclerView>("score-strip-games").adapter!!.itemCount)
+                    assertEquals("Live games only: the final and the upcoming game stay off the overlay", 2, activity.window.decorView.findViewWithTag<RecyclerView>("score-strip-games").adapter!!.itemCount)
                     assertEquals(original, player!!.currentMediaItem!!.mediaId)
                     assertNull(activity.window.decorView.findViewWithTag<View>("score-strip-pin"))
                     assertTrue("Opening scores pins automatically", SecureStore(context).scoreOverlayPinned)
@@ -8006,6 +8013,64 @@ class SpareDeviceTest {
     }
 
     /** Hold a key as a remote does: a press, a repeat after the long-press delay, then the release. */
+    @Test fun watchFromStartPlaysAnotherStreamsArchiveCatchesUpAndGoesLive() {
+        FixtureServer().use { server ->
+            val source = Source(name = "From start fixture", kind = "xtream", url = server.base, username = "test", password = "test-secret", allowHttp = true)
+            val now = System.currentTimeMillis()
+            // The 4K stream has no archive; a 720p stream of the same game keeps one.
+            val uhd = Channel("xc:1", "CBS 4K", "NFL", "${server.base}/live/test/test-secret/1.mp4", reportedQuality = VideoInfo(3840, 2160, 60f))
+            val archived = Channel("xc:2", "CBS HD", "NFL", "${server.base}/live/test/test-secret/2.mp4", catchupDays = 2, catchupMode = "xc", reportedQuality = VideoInfo(1280, 720, 30f))
+            val listing = { channel: Channel -> listOf(Programme(channel.id, "NFL: Bills at Chiefs", now - 20 * 60000L, now + 3 * 3600000L)) }
+            store.saveSources(listOf(source)); store.active = source.id
+            store.cache(source, Guide(listOf(uhd, archived), mapOf(uhd.id to listing(uhd), archived.id to listing(archived)))); store.markPlaylistRefreshed(source)
+            try { ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                var player: Player? = null
+                waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.let { p -> player = p; p.repeatMode = Player.REPEAT_MODE_ONE; p.isPlaying } == true }
+                fun path() = player?.currentMediaItem?.localConfiguration?.uri?.path.orEmpty()
+                fun startOver(activity: MainActivity) = MainActivity::class.java.getDeclaredField("startOver").apply { isAccessible = true }.get(activity) as StartOver?
+                scenario.onActivity { activity ->
+                    MainActivity::class.java.getDeclaredMethod("tune", Channel::class.java).apply { isAccessible = true }.invoke(activity, uhd)
+                    MainActivity::class.java.getDeclaredMethod("showGuide", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(activity, false)
+                }
+                waitFor(scenario) { path() == "/live/test/test-secret/1.mp4" && player?.isPlaying == true }
+                // OK: the channel's menu offers From start once the game on air is known.
+                device.pressDPadCenter()
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("channel-start-over")?.isShown == true }
+                scenario.onActivity { it.window.decorView.findViewWithTag<View>("channel-start-over").performClick() }
+                waitFor(scenario) { path().startsWith("/timeshift/test/test-secret/") && path().endsWith("/2.ts") }
+                fun texts(view: View): List<String> = if (view is TextView) listOf(view.text.toString()) else (view as? ViewGroup)?.let { group -> (0 until group.childCount).flatMap { texts(group.getChildAt(it)) } }.orEmpty()
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("on-demand-controls")?.isShown == true && texts(it.window.decorView.findViewWithTag("on-demand-controls")).any { line -> line.contains("behind live") } }
+                scenario.onActivity { activity ->
+                    val playing = startOver(activity)!!
+                    assertEquals(uhd.id, playing.live.id); assertEquals(archived.id, playing.archive.id); assertEquals(now - 20 * 60000L, playing.start)
+                    val controls = activity.window.decorView.findViewWithTag<ViewGroup>("on-demand-controls")
+                    assertEquals("Go live", activity.window.decorView.findViewWithTag<TextView>("on-demand-live").text.toString())
+                    assertTrue(texts(controls).toString(), texts(controls).any { it.contains("From start") })
+                }
+                // The archive ran out well behind live: the rest up to the new live edge plays on, from the same start.
+                var before = ""
+                scenario.onActivity { activity ->
+                    before = player!!.currentMediaItem!!.mediaId
+                    MainActivity::class.java.getDeclaredField("startOver").apply { isAccessible = true }.set(activity, startOver(activity)!!.copy(end = System.currentTimeMillis() - 10 * 60000L))
+                    MainActivity::class.java.getDeclaredMethod("continueStartOver").apply { isAccessible = true }.invoke(activity)
+                }
+                waitFor(scenario) { player?.currentMediaItem?.mediaId != before && path().startsWith("/timeshift/") && startOver(it)?.start == now - 20 * 60000L }
+                // Go live returns to the 4K stream, full screen.
+                scenario.onActivity { it.window.decorView.findViewWithTag<View>("on-demand-live").performClick() }
+                waitFor(scenario) { path() == "/live/test/test-secret/1.mp4" && startOver(it) == null && !it.window.decorView.findViewWithTag<View>("on-demand-controls").isShown }
+                // Nearly caught up when the archive runs out: live takes over on its own.
+                device.pressDPadCenter()
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("channel-start-over")?.isShown == true }
+                scenario.onActivity { it.window.decorView.findViewWithTag<View>("channel-start-over").performClick() }
+                waitFor(scenario) { path().startsWith("/timeshift/") && startOver(it) != null }
+                scenario.onActivity { activity ->
+                    MainActivity::class.java.getDeclaredField("startOver").apply { isAccessible = true }.set(activity, startOver(activity)!!.copy(end = System.currentTimeMillis() - 10000L))
+                    MainActivity::class.java.getDeclaredMethod("continueStartOver").apply { isAccessible = true }.invoke(activity)
+                }
+                waitFor(scenario) { path() == "/live/test/test-secret/1.mp4" && startOver(it) == null }
+            } } finally { store.saveSources(emptyList()); store.removeCache(source) }
+        }
+    }
     private fun holdKey(code: Int) {
         val down = android.os.SystemClock.uptimeMillis()
         instrumentation.sendKeySync(KeyEvent(down, down, KeyEvent.ACTION_DOWN, code, 0))
@@ -8061,27 +8126,22 @@ class SpareDeviceTest {
                 device.pressDPadRight(); device.pressDPadDown(); scenario.onActivity { assertTrue(it.window.decorView.findViewWithTag<View>("channel-game-streams").hasFocus()) }
                 device.pressDPadLeft(); device.pressDPadLeft(); device.pressDPadCenter()
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("score-game:NFL:overlay-live")?.hasFocus() == true }
-                scenario.onActivity { assertEquals(3, it.window.decorView.findViewWithTag<RecyclerView>("score-strip-games").adapter!!.itemCount) }
+                // The overlay lists live games only: the finished NBA game stays off it.
+                scenario.onActivity { activity ->
+                    assertEquals(2, activity.window.decorView.findViewWithTag<RecyclerView>("score-strip-games").adapter!!.itemCount)
+                    assertNull(activity.window.decorView.findViewWithTag<View>("score-game:NBA:overlay-final"))
+                }
                 repeat(4) { device.pressDPadLeft() }
                 scenario.onActivity { assertTrue(it.window.decorView.findViewWithTag<View>("score-game:NFL:overlay-live").hasFocus()) }
-                device.pressDPadRight(); device.pressDPadRight()
-                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("score-game:NBA:overlay-final")?.hasFocus() == true }
-                scenario.onActivity { assertTrue(it.window.decorView.findViewWithTag<View>("score-game:NBA:overlay-final").contentDescription.toString().contains("FINAL")) }
-                scenario.onActivity { activity -> store.hideCompletedScores = true; MainActivity::class.java.getDeclaredMethod("updateScoreStrip").apply { isAccessible = true }.invoke(activity) }
-                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("score-game:NBA:overlay-final")?.contentDescription.toString().contains("Scores hidden") }
-                scenario.onActivity { activity ->
-                    assertFalse(activity.window.decorView.findViewWithTag<View>("score-game:NBA:overlay-final").contentDescription.toString().contains("123"))
-                    store.hideCompletedScores = false; MainActivity::class.java.getDeclaredMethod("updateScoreStrip").apply { isAccessible = true }.invoke(activity)
-                }
-                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("score-game:NBA:overlay-final")?.contentDescription.toString().contains("123") }
+                device.pressDPadRight()
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("score-game:NFL:overlay-other")?.hasFocus() == true }
                 scenario.onActivity { assertTrue(it.window.decorView.findViewWithTag<View>("score-game:NFL:overlay-live").contentDescription.toString().contains("17")) }
-                // Hide live scores is its own switch: the live game keeps its clock but loses its score; the final keeps its score.
+                // Hide live scores: the live game keeps its clock but loses its score.
                 scenario.onActivity { activity -> store.hideLiveScores = true; MainActivity::class.java.getDeclaredMethod("updateScoreStrip").apply { isAccessible = true }.invoke(activity) }
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("score-game:NFL:overlay-live")?.contentDescription.toString().contains("Scores hidden") }
                 scenario.onActivity { activity ->
                     val live = activity.window.decorView.findViewWithTag<View>("score-game:NFL:overlay-live").contentDescription.toString()
                     assertFalse(live, live.contains("17")); assertTrue(live, live.contains("Q2 4:00"))
-                    assertTrue(activity.window.decorView.findViewWithTag<View>("score-game:NBA:overlay-final").contentDescription.toString().contains("123"))
                     store.hideLiveScores = false; MainActivity::class.java.getDeclaredMethod("updateScoreStrip").apply { isAccessible = true }.invoke(activity)
                 }
                 device.pressDPadRight(); repeat(4) { device.pressDPadRight() }
@@ -8098,12 +8158,10 @@ class SpareDeviceTest {
                     MainActivity::class.java.getDeclaredMethod("closeSportsManager").apply { isAccessible = true }.invoke(activity)
                 }
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("sports-score-strip")?.isShown == true }
-                holdKey(KeyEvent.KEYCODE_DPAD_DOWN); waitFor(scenario) { it.window.decorView.findViewWithTag<View>("score-game:NBA:overlay-final")?.hasFocus() == true }
-                scenario.onActivity { it.window.decorView.findViewWithTag<View>("score-game:NBA:overlay-final").performClick() }
-                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("sports-actions")?.isShown == true && it.window.decorView.findViewWithTag<TextView>("sports-hero-badge")?.text.toString().contains("FINAL") }
-                scenario.onActivity { assertEquals("Overlay details open in the game's league", "NBA", store.sportsLastLeague) }
+                // Holding Down again returns to the game the cursor was on.
+                holdKey(KeyEvent.KEYCODE_DPAD_DOWN); waitFor(scenario) { it.window.decorView.findViewWithTag<View>("score-game:NFL:overlay-other")?.hasFocus() == true }
                 scenario.onActivity { assertSame(player, find<PlayerView>(it.window.decorView)!!.player); assertTrue(player!!.isPlaying) }
-                device.takeScreenshot(File(context.getExternalFilesDir(null), "sports-overlay-final.png"))
+                device.takeScreenshot(File(context.getExternalFilesDir(null), "sports-overlay-live.png"))
             } } finally { store.scoreOverlayPinned = false; store.hideLiveScores = false; store.saveSources(emptyList()); store.removeCache(source) }
         }
     }

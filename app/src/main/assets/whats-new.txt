@@ -3,6 +3,12 @@
 # "New: …" for something added, "Fixed: …" for a bug fix. Plain words, no technical detail.
 # scripts/version.py fails if the current version has no entry here.
 
+## 0.65.0
+New: From start in a channel's OK menu plays a live game or show from the beginning, with a scrub bar and Go live.
+New: Choose how long the Sports overlay stays on screen, or keep it until you close it.
+New: The Sports overlay shows only live games, and holding Up or Down again closes it.
+Fixed: Holding Up or Down near the Sports overlay no longer changes the channel.
+
 ## 0.64.2
 New: Sports settings can hide live scores too, so games in progress show only the clock.
 

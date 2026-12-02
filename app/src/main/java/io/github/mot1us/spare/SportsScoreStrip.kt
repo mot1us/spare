@@ -43,8 +43,9 @@ class SportsScoreStrip(context: Context, button: (String, () -> Unit) -> Button,
     var interactive = false; private set
     private val idle = Runnable { if (busy == null) releaseFocus() }
     /** Off (Settings › Sports › Sports overlay): the bar stays until Back instead of tucking away when left alone. */
-    var autoHide = true
-    private fun armIdle() { removeCallbacks(idle); if (autoHide && interactive && busy == null) postDelayed(idle, 8000) }
+    /** How long the bar waits without a key press before it tucks away; 0 waits for Back. */
+    var hideAfterMs = 8000L
+    private fun armIdle() { removeCallbacks(idle); if (hideAfterMs > 0 && interactive && busy == null) postDelayed(idle, hideAfterMs) }
     init {
         tag = "sports-score-strip"; orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; visibility = GONE
         descendantFocusability = FOCUS_BLOCK_DESCENDANTS; setPadding(dp(8), dp(5), dp(8), dp(5)); elevation = dp(10).toFloat(); clipToOutline = true
@@ -142,7 +143,7 @@ class SportsScoreStrip(context: Context, button: (String, () -> Unit) -> Button,
         })
         val hadFocus = rows.hasFocus(); games = next; diff.dispatchUpdatesTo(rows.adapter!!)
         rows.visibility = if (next.isEmpty()) GONE else VISIBLE; empty.visibility = if (next.isEmpty()) VISIBLE else GONE
-        empty.text = if (checking) "Checking today’s games…" else "No games today in your enabled leagues"
+        empty.text = if (checking) "Checking today’s games…" else "No live games in your enabled leagues"
         if (interactive && hadFocus && next.none { it.key == selected }) { selected = next.firstOrNull()?.key; rows.post { if (interactive) { if (next.isEmpty()) hide.requestFocus() else focusTile(0) } } }
     }
     fun tuning(key: String?, text: String = "") { val previous = busy; busy = key; message = text; games.forEachIndexed { i, game -> if (game.key == key || game.key == previous) rows.adapter?.notifyItemChanged(i) }; armIdle() }
@@ -150,10 +151,15 @@ class SportsScoreStrip(context: Context, button: (String, () -> Unit) -> Button,
     fun trimImages() = logos.trim()
     fun closeImages() { removeCallbacks(idle); logos.close() }
     companion object {
-        fun todayGames(snapshot: LiveSportsSnapshot, leagues: Set<String>, followed: Set<String>, now: Long): List<SportsGame> =
+        /**
+         * The overlay lists games being played (and ones checking whether they still are); results stay in Sports. Live is
+         * judged on what the viewer is shown: under a score delay a game that has just ended stays until its delayed score
+         * ends it, or leaving would give the result away.
+         */
+        fun liveGames(snapshot: LiveSportsSnapshot, leagues: Set<String>, followed: Set<String>, now: Long, shown: (SportsGame) -> SportsGame = { it }): List<SportsGame> =
             SportsSchedule.games(snapshot, Guide.EMPTY, "today", emptySet(), now, matchChannels = false)
-                .filter { it.leagueId in leagues && it.state in setOf("in", "post", "hold") }
-                .sortedWith(compareBy<SportsGame> { if (it.state == "in") 0 else if (it.state == "hold") 1 else 2 }
+                .filter { it.leagueId in leagues && shown(it).state in setOf("in", "hold") }
+                .sortedWith(compareBy<SportsGame> { if (it.state == "in") 0 else 1 }
                     .thenByDescending { it.teams.any { team -> team.id in followed } }.thenBy { it.start }.thenBy { it.key }).take(160)
     }
 }

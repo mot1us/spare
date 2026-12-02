@@ -453,10 +453,17 @@ class SecureStore(private val context: Context) {
     var scoreOverlayPinned: Boolean
         get() = preferences.getBoolean("score-overlay-pinned", false)
         set(value) { preferences.edit { putBoolean("score-overlay-pinned", value) } }
-    /** The games bar tucks itself away after a few seconds without a key press (Settings › Sports › Sports overlay). */
+    /**
+     * Seconds without a key press before the games bar tucks itself away; 0 keeps it until Back (Settings › Sports ›
+     * Sports overlay). Before 0.65.0 this was on/off: off still means never, on the old 8 seconds.
+     */
+    var gamesBarHideSeconds: Int
+        get() = if (preferences.contains("games-bar-hide-seconds")) preferences.getInt("games-bar-hide-seconds", 8).coerceIn(0, 300)
+            else if (preferences.getBoolean("games-bar-auto-hide", true)) 8 else 0
+        set(value) { preferences.edit { putInt("games-bar-hide-seconds", value.coerceIn(0, 300)) } }
     var gamesBarAutoHide: Boolean
-        get() = preferences.getBoolean("games-bar-auto-hide", true)
-        set(value) { preferences.edit { putBoolean("games-bar-auto-hide", value) } }
+        get() = gamesBarHideSeconds > 0
+        set(value) { gamesBarHideSeconds = if (value) 8 else 0 }
     var scoreOverlayPosition: String
         get() = preferences.getString("score-overlay-position", "Bottom").takeIf { it in setOf("Top", "Bottom") } ?: "Bottom"
         set(value) { preferences.edit { putString("score-overlay-position", if (value == "Top") "Top" else "Bottom") } }

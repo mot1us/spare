@@ -252,3 +252,8 @@ Synthetic tests do not validate real provider availability or hardware capacity.
   full, and drops any alias another team already uses (`GUARDED`/`taken_names`, including
   cities and last words of names). `SportsLeague.rugby` counts halves and reads the undated
   board. The calendar loader reuses a prefetched day (≤30 min, not today) on a day request.
+- 2026-12-01 (0.65.0): The Sports overlay (`SportsScoreStrip.liveGames`) lists games in
+  progress and ones checking whether they still are; results stay in Sports. Its idle time is
+  `gamesBarHideSeconds` (5–60 s or 0 for never; the old on/off maps to 8 or 0). With the bar
+  on screen both arrows act on release, a hold re-enters or (when entered) closes it, and a
+  release at least the long-press timeout after the press counts as a hold.

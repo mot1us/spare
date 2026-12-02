@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.65.0 — 2026-12-01
+
+- Watch from start: OK on a channel or game that started a few minutes ago offers From start, which plays it from the beginning through the provider's catch-up. It scrubs like a Library title (Start over, the timeline, 30-second skips) and shows how far behind live it is; Go live (or Back) returns to the live stream. When the stream being watched has no catch-up, the best other stream of the same game that has it plays instead (by resolution, then frame rate), e.g. a 1080p archive for a 4K live stream. Reaching the end asks for the rest up to live, and the live stream takes over once caught up.
+- The Sports overlay lists live games only; finished and upcoming games stay in Sports. Under a score delay a game leaves it only when its delayed score ends, so leaving never gives the result away.
+- Sports › Sports overlay › Hide after: 5, 8, 15 or 30 seconds, 1 minute, or Never (was an on/off switch for 8 seconds; off carries over as Never).
+- Holding Up or Down again closes the overlay, and Up/Down no longer move its cursor onto Close. While it is on screen, both arrows act on release, and a press as long as a hold never changes channel; holding the arrow away from the overlay used to change channel, repeatedly.
+
 ## 0.64.2 — 2026-12-01
 
 - New Sports setting, Hide live scores, separate from Hide completed-game scores (off by default). Games in progress show "Score hidden" on the Sports cards, the banner, the games bar and the calendar, and drop the game situation and possession. A team game keeps its clock ("Q3 5:12"); a race, tournament or fight night shows only that it is live, since its status lists the leaders. Reset Sports settings turns it off.

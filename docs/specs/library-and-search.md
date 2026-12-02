@@ -135,6 +135,18 @@ and rounded-up minute duration. M3U templates substitute only supported placehol
 unresolved braces or disallowed URLs reject the replay. Live URLs are not guessed
 into archives for unadvertised channels.
 
+Watch from start (`StartOver`, the player menu's From start) requests the same archive
+for something still on air: from a live game's start, or the programme's, up to 30
+seconds before now. It is offered two minutes in and up to a day back. The playing
+channel's archive is used when it has one; otherwise, for a game, the best-quality
+other stream of that game that advertises an archive, then any archived channel whose
+guide lists the game now. It plays with the Library controls (Start over, seeking where
+the media allows, 30-second skips) and shows how far behind live it is. When playback
+reaches the end of the request it asks again up to the new live edge (from the same
+start at the reached position when seekable, otherwise from where it ended), and within
+90 seconds of live it returns to the live stream. Go live, Back and Stop return to the
+stream that was playing, with the game's other streams kept. Progress is not saved.
+
 Xtream archive listing tries `get_simple_data_table`, then the legacy spelling
 `get_simple_date_table` when the first fails or is empty. Both share one deadline;
 a working first response avoids a second request. Each response is bounded to
