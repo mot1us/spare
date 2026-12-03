@@ -274,8 +274,12 @@ class SportsReplayDiscoveryTest {
         val live = channel.copy(id = "xc:90", name = "4K: Arena Sports UHD", catchupDays = 0)
         val version = channel.copy(id = "xc:91", name = "Arena Sports HD", group = "Other")
         val lead = channel.copy(id = "xc:92", name = "Regional Feed", group = "Other")
+        val versionAsked = CountDownLatch(1)
         val discovery = SportsReplayDiscovery({ _, generation, game, replay, checked -> results.add(Result(generation, game, replay, checked)) }, {},
-            main::post, { initial }, { _, candidate, _ -> calls.add(candidate.id); if (candidate.id == lead.id) listOf(listing()) else listOf(listing().copy(title = "Other programme")) },
+            main::post, { initial }, { _, candidate, _ -> calls.add(candidate.id)
+                // Both are asked at once, two at a time: the answer that settles it waits until the other has been asked.
+                if (candidate.id == version.id) versionAsked.countDown()
+                if (candidate.id == lead.id) { versionAsked.await(2, TimeUnit.SECONDS); listOf(listing()) } else listOf(listing().copy(title = "Other programme")) },
             knownFeeds = { setOf(live.id) }, leads = { setOf(lead.id) })
         try {
             discovery.update(source, 1, Guide(others + live + version + lead, emptyMap()), listOf(game), game, true)
