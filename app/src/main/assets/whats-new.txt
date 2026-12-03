@@ -3,6 +3,11 @@
 # "New: …" for something added, "Fixed: …" for a bug fix. Plain words, no technical detail.
 # scripts/version.py fails if the current version has no entry here.
 
+## 0.68.4
+Fixed: Left from the guide to the categories keeps your place instead of jumping to the first channel.
+Fixed: The last rows of Sports no longer cover the game shown at the top.
+Fixed: Hold Left on a slow provider loads the channel you stop on before the ones you passed.
+
 ## 0.68.3
 Fixed: Browsing channels in Hold Left shows programmes almost at once, not “No titles to show” while loading.
 

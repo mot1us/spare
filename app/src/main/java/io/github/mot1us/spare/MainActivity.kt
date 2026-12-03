@@ -1760,7 +1760,9 @@ class MainActivity : Activity() {
         val playlist = section.playlist.takeIf { it.isNotBlank() }
         val category = section.category ?: section.key.takeIf { it.startsWith("group:") }?.removePrefix("group:")
         val favorite = section.key == "favorites"
-        if (!enter && !localOnly && !sportsVisible && !guideSearch.isVisible && browsePlaylist == playlist && group == category && favoritesOnly == favorite) return
+        // With one playlist its list and All channels are the same one: resting on it keeps the viewer's place.
+        val samePlaylist = browsePlaylist == playlist || enabledSources().size <= 1
+        if (!enter && !localOnly && !sportsVisible && !guideSearch.isVisible && samePlaylist && group == category && favoritesOnly == favorite) return
         val hadSearch = guideSearch.isVisible
         browsePlaylist = playlist; clearGuideSearch(); sportsVisible = false; localOnly = false; favoritesOnly = favorite; group = category
         Diagnostics.action("Category: ${if (favorite) "Favorites" else category ?: "All channels"}")

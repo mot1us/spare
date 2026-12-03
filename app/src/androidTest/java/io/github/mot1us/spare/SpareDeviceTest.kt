@@ -977,6 +977,34 @@ class SpareDeviceTest {
         }
     }
 
+    /** Channels passed by on a slow provider must not hold up the one the cursor stops on. */
+    @Test fun holdingLeftOnASlowProviderAsksForTheChannelUnderTheCursor() {
+        FixtureServer(historyListings = true, longVideo = true, parallelClients = true, historySlowMs = 15000).use { server ->
+            val source = Source(name = "Slow history fixture", kind = "xtream", url = server.base, username = "test", password = "test-secret", allowHttp = true)
+            val channels = (1..9).map { Channel("xc:$it", "News channel $it", "News", "${server.base}/live/test/test-secret/$it.mp4", catchupDays = 3, catchupMode = "xc") }
+            val now = System.currentTimeMillis()
+            store.saveSources(listOf(source)); store.active = source.id
+            store.cache(source, Guide(channels, channels.associate { it.id to listOf(Programme(it.id, "Saved programme", now - 600000, now + 1800000)) })); store.markPlaylistRefreshed(source)
+            fun onChannel(activity: MainActivity, n: Int) = generateSequence(activity.currentFocus) { it.parent as? View }.any { it.tag == "history-channel:xc:$n" }
+            fun asked(n: Int) = server.historyTargets.any { it.endsWith("stream_id=$n") }
+            try { ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.isPlaying == true && channelList(it)?.isShown != true }
+                val down = android.os.SystemClock.uptimeMillis()
+                instrumentation.sendKeySync(KeyEvent(down, down, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, 0))
+                Thread.sleep(ViewConfiguration.getLongPressTimeout() + 400L)
+                instrumentation.sendKeySync(KeyEvent(down, android.os.SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_LEFT, 0))
+                waitFor(scenario) { asked(1) }
+                device.pressDPadLeft(); waitFor(scenario) { onChannel(it, 1) }
+                for (n in 2..8) { device.pressDPadDown(); waitFor(scenario) { onChannel(it, n) }; Thread.sleep(500) }
+                val began = android.os.SystemClock.uptimeMillis()
+                waitFor(scenario) { asked(8) }
+                val took = android.os.SystemClock.uptimeMillis() - began
+                assertTrue("Asked after $took ms", took < 3000)
+                assertEquals("Each channel is asked for once", server.historyTargets.size, server.historyTargets.toSet().size)
+            } } finally { store.saveSources(emptyList()); store.removeCache(source) }
+        }
+    }
+
     @Test fun libraryRowsBelowTheScreenReadTheirTitlesAndPostersAhead() {
         FixtureServer(libraryCategories = true, longVideo = true, parallelClients = true, shelfCategories = 12).use { server ->
             val source = Source(name = "Library fixture", kind = "xtream", url = server.base, username = "test", password = "test-secret", allowHttp = true)
@@ -3009,6 +3037,30 @@ class SpareDeviceTest {
         }
     }
 
+    @Test fun leftToTheCategoriesKeepsTheGuidesPlace() {
+        FixtureServer().use { server ->
+            val source = Source(name = "One playlist", kind = "m3u", url = "${server.base}/playlist.m3u", allowHttp = true)
+            val channels = (1..80).map { Channel("place:$it", "Channel $it", "Category ${(it - 1) / 20}", "${server.base}/channel1.mp4") }
+            store.saveSources(listOf(source)); store.active = source.id; store.cache(source, Guide(channels, emptyMap())); store.markPlaylistRefreshed(source)
+            fun onChannel(activity: MainActivity, name: String) = channelList(activity)?.findFocus()?.let { view -> generateSequence(view as View?) { it.parent as? View }.any { it.contentDescription?.contains(name) == true } } == true
+            try { ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.let { p -> p.repeatMode = Player.REPEAT_MODE_ONE; p.isPlaying } == true }
+                device.pressBack(); waitFor(scenario) { channelList(it)?.hasFocus() == true }
+                repeat(30) { device.pressDPadDown(); instrumentation.waitForIdleSync() }
+                waitFor(scenario) { onChannel(it, "Channel 31") }
+                device.pressDPadLeft()
+                waitFor(scenario) { it.window.decorView.findViewWithTag<RecyclerView>("guide-categories").hasFocus() }
+                // Longer than moving onto a category needs to show it.
+                Thread.sleep(900)
+                scenario.onActivity { assertTrue("The guide must keep its place", (channelList(it)!!.layoutManager as androidx.recyclerview.widget.LinearLayoutManager).findFirstVisibleItemPosition() > 10) }
+                device.pressDPadRight(); waitFor(scenario) { onChannel(it, "Channel 31") }
+                // Another category still shows from its first channel.
+                device.pressDPadLeft(); device.pressDPadDown(); device.pressDPadDown()
+                waitFor(scenario) { (channelList(it)!!.adapter as GuideAdapter).channels.size == 20 }
+            } } finally { store.saveSources(emptyList()); store.removeCache(source) }
+        }
+    }
+
     @Test fun deepCategoriesReachToolbarAndReturnWithoutScrollingOrRetuning() {
         FixtureServer().use { server ->
             val source = Source(name = "Deep sidebar", kind = "m3u", url = "${server.base}/playlist.m3u", allowHttp = true)
@@ -4230,6 +4282,7 @@ class SpareDeviceTest {
             lifecycle.addLifecycleCallback(fixture)
             try { ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.isPlaying == true }
+                scenario.onActivity { assertTrue("Cards scrolled past the top must not cover the spotlight", grid(it).clipChildren) }
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("sports-mode").performClick() }
                 waitFor(scenario) { cards(it).size == 9 && focusedPosition(it) == 0 }
                 Thread.sleep(1500)
@@ -4363,10 +4416,12 @@ class SpareDeviceTest {
             // Games start today: after midnight, a game that started yesterday and ends leaves today's Sports instead of
             // showing its final, and this test failed when run between midnight and 1 AM.
             val today = java.time.LocalDate.now().atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
-            val first = maxOf(began - 3_600_000, today + 60_000)
+            val first = maxOf(began - 3_600_000, today)
+            // Just after midnight none may start in the future either.
+            val step = minOf(60_000L, (began - first) / (pairs.size + 1))
             val finished = java.util.concurrent.atomic.AtomicReference(emptySet<Int>())
             fun slate(ended: Set<Int>, now: Long = System.currentTimeMillis()) = LiveSportsSnapshot(pairs.mapIndexed { i, (home, away) ->
-                LiveEvent("hold-$i", setOf(home.id, away.id), first + i * 60_000L, state = if (i in ended) "post" else "in", status = if (i in ended) "Final" else "", league = "NBA") }, now, setOf("NBA"))
+                LiveEvent("hold-$i", setOf(home.id, away.id), first + i * step, state = if (i in ended) "post" else "in", status = if (i in ended) "Final" else "", league = "NBA") }, now, setOf("NBA"))
             val lifecycle = androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance()
             val fixture = androidx.test.runner.lifecycle.ActivityLifecycleCallback { activity, stage ->
                 if (activity is MainActivity && stage == androidx.test.runner.lifecycle.Stage.PRE_ON_CREATE) activity.liveSportsLoader = { slate(finished.get()) }
@@ -8936,7 +8991,7 @@ class SpareDeviceTest {
         private val socket = ServerSocket(0, 8, InetAddress.getByName("127.0.0.1"))
         val base = "http://127.0.0.1:${socket.localPort}"
         private val worker = Executors.newSingleThreadExecutor()
-        private val connections = if (parallelClients) Executors.newFixedThreadPool(4) else null
+        private val connections = if (parallelClients) Executors.newFixedThreadPool(if (historySlowMs > 0) 16 else 4) else null
         private val clients = java.util.concurrent.ConcurrentHashMap.newKeySet<java.net.Socket>()
         val requests = java.util.concurrent.ConcurrentHashMap<String, Int>()
         val transientLiveFailures = java.util.concurrent.atomic.AtomicInteger()

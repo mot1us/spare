@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.68.4 — 2026-12-03
+
+- With one playlist, the first Left from the guide to the categories no longer jumps the list to its first channel (seen on an onn 4K Pro). Spare took All channels for another list than the playlist's own.
+- Sports cards scrolled past the top are no longer drawn over the spotlight (seen on an onn 4K Pro), whose text showed through them at the end of the page.
+- Hold Left on a slow provider drops the listings of channels passed by, so the one the cursor stops on is asked for at once. Three slow answers could hold it up.
+- Tests: one Sports cursor test no longer fails in the first minutes after midnight.
+
 ## 0.68.3 — 2026-12-02
 
 - Browsing channels in Hold Left shows their programmes almost at once (owner report; reproduced on an onn 4K Pro). A channel without a saved guide said "No titles to show" for seconds, because the guide's quick loading stopped while the list was open and only the provider's whole archive listing filled it. The quick loading now runs for the channels on screen and the next ones, the whole listings of the channels beside the cursor are read ahead one at a time, and listings are kept for ten minutes. A list still loading never says it is empty.

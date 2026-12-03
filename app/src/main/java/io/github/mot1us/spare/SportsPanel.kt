@@ -510,7 +510,8 @@ class SportsPanel(context: Context, private val button: (String, () -> Unit) -> 
         }
     }
     init {
-        rows.clipChildren = false; rows.clipToPadding = false; gridArea.clipChildren = false
+        // Cards scrolled past the top must not be drawn over the spotlight above them.
+        rows.clipToPadding = false
         orientation = VERTICAL; tag = "sports-panel"; visibility = GONE
         // Rail: Up/Down between leagues and Settings, stay at the ends, Left app navigation, Right content.
         // Schedule: only Down moves to content. Picker: Up/Down options, Left or Back closes, Right stays.

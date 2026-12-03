@@ -291,3 +291,4 @@ Synthetic tests do not validate real provider availability or hardware capacity.
   shows its loading bar for good (`SportsReplayDiscoveryTest`). Card searches wait for the picture
   behind Sports for ten seconds at most, then search only the saved guide until it recovers
   (`sportsCardsFindTheirStreamsBehindAPictureThatStalls`).
+- 2026-12-03 (0.68.4): The grid clips its cards, so none is drawn over the spotlight.

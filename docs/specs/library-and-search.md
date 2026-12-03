@@ -181,7 +181,7 @@ older ones arrive. The guide's short per-channel reading (`get_short_epg`, at mo
 its pauses for a busy provider) covers the channels on screen, 24 below and 12 above, so a channel
 without a saved guide has what is on now before its archive answers. Once the shown channel's archive
 is in, the next channel, the one behind and the second next are read, one at a time; a refusal (401, 403,
-429, 503) stops that until the list reopens. Listings are kept for ten minutes (48 channels). A list
+429, 503) stops that until the list reopens. Reads of channels more than two from the cursor are cancelled. Listings are kept for ten minutes (48 channels). A list
 still being read shows no empty message ("Loading…" after 0.7 s). OK on a channel, or on its programme on now, watches it; Right enters its programmes and
 Right again the days. Browsing keeps the picture playing; Back closes to it.
 
@@ -231,3 +231,5 @@ establishes an exhaustive current provider inventory.
   (`holdingLeftAlsoBrowsesTheOtherChannelsOfTheCategory`).
 - 2026-12-02 (0.68.3): Hold Left reads the channels around the cursor ahead
   (`holdingLeftShowsChannelsWithoutASavedGuideAtOnce`).
+- 2026-12-03 (0.68.4): A slow provider answers the channel under the cursor first
+  (`holdingLeftOnASlowProviderAsksForTheChannelUnderTheCursor`).

@@ -953,6 +953,9 @@ class LibraryController(private val activity: Activity, private val store: Secur
         historySection?.channels?.let { list ->
             val before = list.indexOfFirst { it.id == archive?.id }; val at = list.indexOfFirst { it.id == channel.id }
             if (before >= 0 && at >= 0 && at != before) historyStep = if (at > before) 1 else -1
+            // Channels passed by give their place to the one under the cursor; those beside it keep reading.
+            val near = (at - 2..at + 2).mapNotNullTo(HashSet()) { list.getOrNull(it)?.id }
+            historyReading.keys.filter { it !in near }.forEach { id -> historyReading.remove(id)?.cancel(true) }
         }
         selectPlaylist(sourceFor(channel))
         directCatchup = true
