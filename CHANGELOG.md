@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.68.5 — 2026-12-03
+
+- Hold Left shows what is on now under channels with long names too (owner request). Such a name took both lines of its row. It is now one line, cut in the middle so endings such as HB and LB stay; a channel with nothing in the guide keeps its whole name.
+
 ## 0.68.4 — 2026-12-03
 
 - With one playlist, the first Left from the guide to the categories no longer jumps the list to its first channel (seen on an onn 4K Pro). Spare took All channels for another list than the playlist's own.

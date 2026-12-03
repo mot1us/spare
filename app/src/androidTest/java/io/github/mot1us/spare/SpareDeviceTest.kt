@@ -921,6 +921,38 @@ class SpareDeviceTest {
         }
     }
 
+    @Test fun holdingLeftShortensALongChannelNameSoWhatIsOnNowFits() {
+        FixtureServer(historyListings = true, longVideo = true, parallelClients = true).use { server ->
+            val source = Source(name = "History name fixture", kind = "xtream", url = server.base, username = "test", password = "test-secret", allowHttp = true)
+            val names = listOf("News channel", "News channel with a very long regional name that takes more than two lines HB", "News channel with a very long regional name that takes more than two lines LB")
+            val channels = names.mapIndexed { at, name -> Channel("xc:${at + 1}", name, "News", "${server.base}/live/test/test-secret/${at + 1}.mp4", catchupDays = 3, catchupMode = "xc") }
+            store.saveSources(listOf(source)); store.active = source.id
+            val now = System.currentTimeMillis()
+            store.cache(source, Guide(channels, channels.associate { it.id to listOf(Programme(it.id, "Evening bulletin", now - 600000, now + 1800000)) })); store.markPlaylistRefreshed(source)
+            fun row(activity: MainActivity, n: Int) = activity.window.decorView.findViewWithTag<TextView>("history-channel:xc:$n")
+            fun cut(view: TextView) = view.layout.let { layout -> (0 until layout.lineCount).sumOf { layout.getEllipsisCount(it) } }
+            try { ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.isPlaying == true && channelList(it)?.isShown != true }
+                val down = android.os.SystemClock.uptimeMillis()
+                instrumentation.sendKeySync(KeyEvent(down, down, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, 0))
+                Thread.sleep(ViewConfiguration.getLongPressTimeout() + 400L)
+                instrumentation.sendKeySync(KeyEvent(down, android.os.SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_LEFT, 0))
+                waitFor(scenario) { row(it, 3)?.isShown == true && row(it, 3)!!.layout != null && row(it, 2)!!.text.contains("Evening bulletin") }
+                device.takeScreenshot(File(context.getExternalFilesDir(null), "hold-left-long-names.png"))
+                scenario.onActivity { activity ->
+                    assertTrue(row(activity, 1)!!.text.startsWith("News channel\n"))
+                    listOf(2 to "HB", 3 to "LB").forEach { (n, ending) ->
+                        val view = row(activity, n)!!; val name = view.text.toString().substringBefore('\n')
+                        assertTrue("$name keeps its start", name.startsWith("News channel")); assertTrue("$name keeps its end", name.endsWith(ending))
+                        assertEquals("The name is one line: ${view.text}", 2, view.layout.lineCount)
+                        assertEquals("What is on now", "Evening bulletin", view.text.toString().substringAfter('\n').takeLast(16)); assertEquals(0, cut(view))
+                        assertTrue(view.contentDescription.contains(names[n - 1]))
+                    }
+                }
+            } } finally { store.saveSources(emptyList()); store.removeCache(source) }
+        }
+    }
+
     /** Owner report: "No titles to show" for seconds on each channel the guide had nothing saved for. */
     @Test fun holdingLeftShowsChannelsWithoutASavedGuideAtOnce() {
         FixtureServer(historyListings = true, longVideo = true, parallelClients = true, historySlowMs = 2500).use { server ->

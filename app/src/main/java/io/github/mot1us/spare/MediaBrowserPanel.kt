@@ -296,7 +296,7 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
                 val channel = channelRows[position]; val note = channelNote(channel)
                 holder.text.background = GuideTheme.background(resources.displayMetrics.density, 0x44323D4B)
                 holder.text.setTextColor(GuideTheme.ink()); holder.text.typeface = AppFont.face(); holder.text.textSize = 13f * GuideTheme.textScale
-                holder.text.text = channelLabel(channel, note)
+                holder.text.text = channelLabel(holder.text, channel, note)
                 holder.text.tag = "history-channel:${channel.id}"; holder.text.isSelected = channel.id == channelShown
                 holder.text.contentDescription = channelDescription(channel, note)
                 holder.text.setOnClickListener { channelPicked?.invoke(channel) }
@@ -633,15 +633,20 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
         if (shown) channelRows.indexOfFirst { it.id == current }.takeIf { it >= 0 }?.let(channelList::setSelectedPosition)
     }
     val channelsFocused get() = channelList.hasFocus()
-    private fun channelLabel(channel: Channel, note: String): CharSequence = if (note.isEmpty()) channel.name else
-        android.text.SpannableString("${channel.name}\n$note").apply { setSpan(android.text.style.RelativeSizeSpan(.8f), channel.name.length, length, 0) }
+    /** What is on now keeps the second line: a name too long for the first is cut in the middle, as names often differ at the end (HB, LB). */
+    private fun channelLabel(view: TextView, channel: Channel, note: String): CharSequence {
+        if (note.isEmpty()) return channel.name
+        val width = dp(CHANNEL_WIDTH_DP) - channelList.paddingLeft - channelList.paddingRight - view.paddingLeft - view.paddingRight
+        val name = android.text.TextUtils.ellipsize(channel.name, view.paint, width.toFloat(), android.text.TextUtils.TruncateAt.MIDDLE).toString()
+        return android.text.SpannableString("$name\n$note").apply { setSpan(android.text.style.RelativeSizeSpan(.8f), name.length, length, 0) }
+    }
     private fun channelDescription(channel: Channel, note: String) = "Channel · ${channel.name}" + if (note.isEmpty()) "" else ". $note"
     /** What is on now, for the channels on screen; rebinding their rows would take the cursor off them. */
     fun refreshChannelNotes() {
         for (at in 0 until channelList.childCount) {
             val view = channelList.getChildAt(at) as? TextView ?: continue
             val channel = channelRows.getOrNull(channelList.getChildAdapterPosition(view)) ?: continue
-            val note = channelNote(channel); val text = channelLabel(channel, note)
+            val note = channelNote(channel); val text = channelLabel(view, channel, note)
             if (view.text.toString() != text.toString()) { view.text = text; view.contentDescription = channelDescription(channel, note) }
         }
     }

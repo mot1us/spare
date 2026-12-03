@@ -183,7 +183,8 @@ without a saved guide has what is on now before its archive answers. Once the sh
 is in, the next channel, the one behind and the second next are read, one at a time; a refusal (401, 403,
 429, 503) stops that until the list reopens. Reads of channels more than two from the cursor are cancelled. Listings are kept for ten minutes (48 channels). A list
 still being read shows no empty message ("Loading…" after 0.7 s). OK on a channel, or on its programme on now, watches it; Right enters its programmes and
-Right again the days. Browsing keeps the picture playing; Back closes to it.
+Right again the days. A channel name too long for one line is cut in the middle when there is something on now
+to show under it. Browsing keeps the picture playing; Back closes to it.
 
 Xtream archive listing tries `get_simple_data_table`, then the legacy spelling
 `get_simple_date_table` when the first fails or is empty. Both share one deadline;
@@ -233,3 +234,5 @@ establishes an exhaustive current provider inventory.
   (`holdingLeftShowsChannelsWithoutASavedGuideAtOnce`).
 - 2026-12-03 (0.68.4): A slow provider answers the channel under the cursor first
   (`holdingLeftOnASlowProviderAsksForTheChannelUnderTheCursor`).
+- 2026-12-03 (0.68.5): Long channel names leave room for what is on now
+  (`holdingLeftShortensALongChannelNameSoWhatIsOnNowFits`).
