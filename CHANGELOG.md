@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.68.2 — 2026-12-02
+
+- Coming back to Spare also checks for an update and offers it, at most every two hours (owner request). Only a fresh start did, so a box that kept Spare running could go days without the offer. The check is one small request. A version answered with Later is not offered again until Spare starts fresh.
+
 ## 0.68.1 — 2026-12-02
 
 - Browsing channels in Hold Left keeps the programme list on what is on now (seen on an onn 4K Pro). It jumped to the oldest programme when the provider's earlier listings arrived.

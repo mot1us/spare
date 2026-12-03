@@ -20,6 +20,7 @@ class Updater(private val activity: Activity, private val store: SecureStore,
     private val lookup: () -> Release? = { UpdateLookup.latest(BuildConfig.PRERELEASE_UPDATES) },
     private val enabled: Boolean = !BuildConfig.DEBUG,
     private val currentCode: Long = BuildConfig.VERSION_CODE.toLong(),
+    private val clock: () -> Long = android.os.SystemClock::elapsedRealtime,
     private val badge: (Release?) -> Unit) {
     private val worker = Executors.newSingleThreadExecutor(namedThreads("updater"))
     private val handler = Handler(Looper.getMainLooper())
@@ -32,16 +33,22 @@ class Updater(private val activity: Activity, private val store: SecureStore,
     private var foreground = false
     private var startupChecked = false
     private var pendingOffer = false
-    fun check(manual: Boolean = false, startup: Boolean = false) {
+    /** When this run last asked, and the version the viewer answered Later to in it. */
+    private var askedAt = 0L
+    private var declined = 0L
+    /** [returning]: the viewer came back to a Spare that Android kept running, where no startup check happens. */
+    fun check(manual: Boolean = false, startup: Boolean = false, returning: Boolean = false) {
         if (busy) return
         if (!enabled) {
             if (manual) message("Development build", "Automatic updates are enabled in signed release builds.")
             return
         }
         if (startup && startupChecked) return
-        if (!manual && !startup && System.currentTimeMillis() - store.lastUpdateCheck < 86400000) return
+        if (returning && (!startupChecked || clock() - askedAt < RETURN_MS)) return
+        if (!manual && !startup && !returning && System.currentTimeMillis() - store.lastUpdateCheck < 86400000) return
         if (startup) startupChecked = true
         busy = true
+        askedAt = clock()
         worker.execute {
             val result = runCatching {
                 lookup()?.takeIf { it.code > currentCode }
@@ -51,8 +58,8 @@ class Updater(private val activity: Activity, private val store: SecureStore,
                 result.onSuccess {
                     store.lastUpdateCheck = System.currentTimeMillis(); release = it; badge(it)
                     if (manual) { if (it == null) message("Up to date", "You have the latest release.") else offer() }
-                    else if (startup && it != null) { pendingOffer = true; showPendingOffer() }
-                }.onFailure { if (manual) message("Update check unavailable", UpdateLookup.error(it)) }
+                    else if ((startup || returning) && it != null && it.code != declined) { pendingOffer = true; showPendingOffer() }
+                }.onFailure { askedAt = clock() - RETURN_MS + RETRY_MS; if (manual) message("Update check unavailable", UpdateLookup.error(it)) }
             }
         }
     }
@@ -62,7 +69,7 @@ class Updater(private val activity: Activity, private val store: SecureStore,
         if (busy || offerDialog?.isShowing == true) return
         offerDialog = AlertDialog.Builder(activity).setTitle("Spare ${candidate.version} is available")
             .setMessage("Download and install the signed Spare update? Installation stays in Spare when Android allows it. Android may still require a one-time install permission or confirmation. Android closes Spare to finish installation; reopen it from your apps.")
-            .setPositiveButton("Install now") { _, _ -> download(candidate) }.setNegativeButton("Later", null).create().also { dialog ->
+            .setPositiveButton("Install now") { _, _ -> download(candidate) }.setNegativeButton("Later") { _, _ -> declined = candidate.code }.create().also { dialog ->
                 dialog.setOnDismissListener { offerDialog = null }; dialog.show()
                 dialog.getButton(AlertDialog.BUTTON_NEGATIVE).requestFocus()
             }
@@ -109,6 +116,7 @@ class Updater(private val activity: Activity, private val store: SecureStore,
         }
         if (pending != null && activity.packageManager.canRequestPackageInstalls()) install()
         showPendingOffer()
+        check(returning = true)
     }
     private fun install() {
         if (pending == null) return
@@ -126,6 +134,12 @@ class Updater(private val activity: Activity, private val store: SecureStore,
         if (!activity.isFinishing && !closed) AlertDialog.Builder(activity).setTitle(title).setMessage(text).setPositiveButton("OK", null).show()
     }
     fun close() { closed = true; offerDialog?.dismiss(); progress?.dismiss(); worker.shutdownNow(); handler.removeCallbacksAndMessages(null) }
+    private companion object {
+        /** Coming back to Spare asks GitHub again after this long, so it costs one small request now and then. */
+        const val RETURN_MS = 2 * 3600000L
+        /** After a check that could not reach GitHub. */
+        const val RETRY_MS = 10 * 60000L
+    }
 }
 
 internal fun streamVerifiedUpdate(input: InputStream, file: File, sha256: String, validPackage: (File) -> Boolean): File {

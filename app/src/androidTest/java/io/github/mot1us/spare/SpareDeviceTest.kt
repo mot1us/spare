@@ -7092,11 +7092,11 @@ class SpareDeviceTest {
             var updater: Updater? = null; val checks = java.util.concurrent.atomic.AtomicInteger()
             val update = Release("99.0.0", 999999, "https://github.com/mot1us/spare/releases/download/v99.0.0/spare.apk", "a".repeat(64))
             try { ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-                var player: Player? = null; var media = ""
+                var player: Player? = null; var media = ""; var clock = 10 * 3600000L; var latest = update; var offline = false
                 waitFor(scenario) { player = find<PlayerView>(it.window.decorView)?.player; player?.repeatMode = Player.REPEAT_MODE_ONE; player?.isPlaying == true }
                 scenario.onActivity { activity ->
                     media = player!!.currentMediaItem!!.mediaId
-                    updater = Updater(activity, store, lookup = { checks.incrementAndGet(); update }, enabled = true) { }
+                    updater = Updater(activity, store, lookup = { checks.incrementAndGet(); if (offline) error("Offline fixture"); latest }, enabled = true, clock = { clock }) { }
                     updater!!.check(startup = true)
                 }
                 waitFor(scenario) { checks.get() == 1 }
@@ -7110,6 +7110,19 @@ class SpareDeviceTest {
                 scenario.onActivity { updater!!.check(startup = true); updater!!.pause(); updater!!.resume() }
                 instrumentation.waitForIdleSync(); assertEquals(1, checks.get())
                 assertFalse("Later dismisses this launch's offer", device.hasObject(By.text("Install now")))
+                // Coming back to a Spare that kept running asks again, but only after two hours.
+                fun comeBack(later: Long) { scenario.onActivity { clock += later; updater!!.pause(); updater!!.resume() }; instrumentation.waitForIdleSync(); Thread.sleep(500) }
+                comeBack(2 * 3600000L - 1); assertEquals(1, checks.get())
+                comeBack(1); assertEquals(2, checks.get())
+                assertFalse("The version answered Later stays away until the next start", device.hasObject(By.text("Install now")))
+                // Without a connection nothing shows, and the next try waits ten minutes instead of two hours.
+                offline = true; comeBack(2 * 3600000L); assertEquals(3, checks.get())
+                comeBack(9 * 60000L); assertEquals(3, checks.get())
+                offline = false; latest = update.copy(version = "99.0.1", code = 1000000)
+                comeBack(60000L); assertEquals(4, checks.get())
+                assertTrue("A newer version is offered on coming back", device.wait(Until.hasObject(By.text("Spare 99.0.1 is available")), 5000))
+                scenario.onActivity { assertEquals(media, player!!.currentMediaItem!!.mediaId); assertTrue(player!!.isPlaying) }
+                device.findObject(By.text("Later")).click(); assertTrue(device.wait(Until.gone(By.text("Install now")), 5000))
             } } finally { updater?.close(); store.saveSources(emptyList()); store.removeCache(source) }
         }
     }

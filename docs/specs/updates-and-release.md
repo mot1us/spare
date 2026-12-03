@@ -25,7 +25,7 @@ Stable builds read `releases/latest/download/update.json`. Prerelease builds fir
 
 All updater requests require HTTPS, including redirects; provider HTTP consent cannot relax this. Feed/API responses are limited to 256 KiB and manifests to 16 KiB. Atom parsing rejects DTDs and unsupported entities, with depth and element limits. Discovery opens no player or provider connection.
 
-Automatic updates are disabled in debug builds. A release build checks once per startup when requested by the activity; other automatic checks are throttled to 24 hours after a successful check. Manual checks bypass that throttle. Concurrent checks coalesce through the updater's busy state. Only a version code above the installed code is offered. Offers wait for the foreground, and installation starts only after the user chooses Install now. Manual failures show safe network/verification messages; failed checks do not advance the last-success timestamp.
+Automatic updates are disabled in debug builds. A release build checks once per startup when requested by the activity; coming back to a Spare that Android kept running checks again, at most every two hours (ten minutes after a check that failed), and offers a newer version unless the viewer answered Later to it since that start; other automatic checks are throttled to 24 hours after a successful check. Manual checks bypass that throttle. Concurrent checks coalesce through the updater's busy state. Only a version code above the installed code is offered. Offers wait for the foreground, and installation starts only after the user chooses Install now. Manual failures show safe network/verification messages; failed checks do not advance the last-success timestamp.
 
 ## Download and installation invariants
 
@@ -57,3 +57,5 @@ The tracked prerelease channel cannot be overridden to stable by a manual run. A
 ## Change notes
 
 - 2026-11-10: Established the updater and distribution contract from existing code and workflows; corrected the operator description of feed-first prerelease discovery and trusted-main-only release signing.
+- 2026-12-02 (0.68.2): Returning to a running Spare checks for an update
+  (`startupUpdatePromptOffersInstallOrLaterWithoutInterruptingPlayback`).
