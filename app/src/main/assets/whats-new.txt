@@ -3,6 +3,13 @@
 # "New: …" for something added, "Fixed: …" for a bug fix. Plain words, no technical detail.
 # scripts/version.py fails if the current version has no entry here.
 
+## 0.67.1
+Fixed: Finished games in Sports find replays sooner and no longer look like they load forever.
+Fixed: Sports cards find their streams even when the channel behind them is dead or stalling.
+Fixed: Search no longer lists every episode of a show next to the show itself.
+Fixed: From start shows only when there is catch-up.
+Fixed: A playback error no longer stays on top of other pages where you could not close it.
+
 ## 0.67.0
 New: Search shows a series once when several playlists have it.
 New: The series page opened from Search has a Source row to pick the playlist.

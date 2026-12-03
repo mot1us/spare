@@ -287,20 +287,34 @@ class MainActivity : Activity() {
     private var replayGames = emptyList<SportsGame>()
     private fun syncReplayDiscovery() {
         if (!::sportsPanel.isInitialized || !::player.isInitialized) return
-        val active = !closed && started && sportsVisible && guideVisible && !sportsPanel.watching && !multiview.active && player.playWhenReady && player.playbackState != Player.STATE_BUFFERING &&
-            !liveSportsChecking && sportsExtrasDelay() == 0L
+        val active = !closed && started && sportsVisible && guideVisible && !sportsPanel.watching && !multiview.active
         if (!active) { replayDiscovery?.pause(); return }
+        // A key, the first scoreboard or a rebuffering picture holds the next batch back. Cancelling the one under way lost
+        // its results every time, and finals stayed on their loading bar.
+        if (pictureNeedsRoom() || liveSportsChecking && liveSports.leagues.isEmpty() || sportsExtrasDelay() > 0L) { replayDiscovery?.hold(); return }
         val discovery = replayDiscovery ?: SportsReplayDiscovery({ sourceId, epoch, game, choices, _ ->
             if (!closed && source?.id == sourceId && generation == epoch) {
                 rememberSportsReplays(game, choices)
                 SportsReplays.best(choices, videoInfo, favorites)?.let { sportsPanel.confirmReplay(game, it) }
-                replayDiscovery?.let { sportsPanel.updateReplayDiscovery(it.checkingKey, it.checkedKeys) }
+                replayDiscovery?.let { sportsPanel.updateReplayDiscovery(it.checkingKey, it.checkedKeys, it.triedKeys) }
                 if (choices.isNotEmpty()) scheduleSports()
             }
-        }, { checking -> if (!closed) sportsPanel.updateReplayDiscovery(checking, replayDiscovery?.checkedKeys.orEmpty()) }, load = { fallback, channel, timeout -> Catchup.load(owner(channel) ?: fallback, channel, timeout) }, canLoad = { _, channel -> owner(channel)?.let { it.enabled && it.kind == "xtream" } == true }, knownFeeds = { game -> source?.let { liveFeeds(it.id, generation, game) }.orEmpty() }, finished = { sportsFinishedAt[it.key] }).also { replayDiscovery = it }
+        }, { checking -> if (!closed) sportsPanel.updateReplayDiscovery(checking, replayDiscovery?.checkedKeys.orEmpty(), replayDiscovery?.triedKeys.orEmpty()) }, load = { fallback, channel, timeout -> Catchup.load(owner(channel) ?: fallback, channel, timeout) }, canLoad = { _, channel -> owner(channel)?.let { it.enabled && it.kind == "xtream" } == true }, knownFeeds = { game -> source?.let { liveFeeds(it.id, generation, game) }.orEmpty() }, leads = { game -> source?.let { liveLeads(it.id, generation, game) }.orEmpty() }, finished = { sportsFinishedAt[it.key] }).also { replayDiscovery = it }
         discovery.update(source, generation, guide, SportsBrowseWork.plan(replayGames, sportsPanel.visibleGameKeys(), selectedGame, store.followedTeams).near, selectedGame, active)
     }
 
+    private var pictureRoomSince = 0L
+    /**
+     * The picture behind Sports is starting or rebuffering, so searches wait, for ten seconds at most: a dead or stalling
+     * channel there used to hold every card back for as long as it struggled.
+     */
+    private fun pictureNeedsRoom(): Boolean {
+        val busy = player.playbackState == Player.STATE_BUFFERING || current != null && player.playbackState == Player.STATE_READY && !firstFrame
+        if (!busy) { pictureRoomSince = 0L; return false }
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (pictureRoomSince == 0L) pictureRoomSince = now
+        return now - pictureRoomSince < PICTURE_ROOM_MS
+    }
     private var sportsChannels = emptyList<Channel>()
     private var selectedGame: SportsGame? = null
     private var sportsBackoffUntil = 0L
@@ -349,7 +363,9 @@ class MainActivity : Activity() {
         val owner = "${selected.id}:$generation"
         SportsSchedule.games(after, guide, null, favorites, System.currentTimeMillis(), matchChannels = false).filter { it.key in ended }.forEach { game ->
             sportsStreamCache.replayFeeds(selected.id, generation, game).takeIf { it.isNotEmpty() }?.let { sportsFinishedFeeds[game.key] = owner to it }
+            sportsStreamCache.replayLeads(selected.id, generation, game).takeIf { it.isNotEmpty() }?.let { sportsFinishedLeads[game.key] = owner to it }
         }
+        while (sportsFinishedLeads.size > 64) sportsFinishedLeads.remove(sportsFinishedLeads.keys.first())
         while (sportsFinishedFeeds.size > 64) sportsFinishedFeeds.remove(sportsFinishedFeeds.keys.first())
         handler.removeCallbacks(keepFinishedReplays); handler.postDelayed(keepFinishedReplays, FINISHED_REPLAY_DELAY_MS + 60000L)
     }
@@ -358,6 +374,11 @@ class MainActivity : Activity() {
     private fun liveFeeds(sourceId: String, sourceGeneration: Int, game: SportsGame): Set<String> =
         sportsStreamCache.replayFeeds(sourceId, sourceGeneration, game) +
             sportsFinishedFeeds[game.key]?.takeIf { it.first == "$sourceId:$sourceGeneration" }?.second.orEmpty()
+    private val sportsFinishedLeads = java.util.concurrent.ConcurrentHashMap<String, Pair<String, Set<String>>>()
+    /** The other streams [game]'s card found while it was live. */
+    private fun liveLeads(sourceId: String, sourceGeneration: Int, game: SportsGame): Set<String> =
+        sportsStreamCache.replayLeads(sourceId, sourceGeneration, game) +
+            sportsFinishedLeads[game.key]?.takeIf { it.first == "$sourceId:$sourceGeneration" }?.second.orEmpty()
     private val keepFinishedReplays = Runnable {
         val selected = source ?: return@Runnable
         val snapshot = guide; val epoch = generation; val now = System.currentTimeMillis(); val owner = "${selected.id}:$epoch"
@@ -1146,6 +1167,7 @@ class MainActivity : Activity() {
     private fun buildUi() {
         root = FrameLayout(this); setContentView(root) // The window itself is black; a second black layer here was painted for nothing.
         var lastSportsFocus: java.lang.ref.WeakReference<View>? = null
+        root.viewTreeObserver.addOnGlobalLayoutListener { syncFailure() }
         root.viewTreeObserver.addOnGlobalFocusChangeListener { _, next ->
             val waiting = pendingFocusList
             if (waiting != null && next != null && generateSequence(next) { it.parent as? View }.none { it === waiting }) {
@@ -2142,29 +2164,41 @@ class MainActivity : Activity() {
         trace?.finish("playback failed")
         pendingSportsTune = null; if (::sportsPanel.isInitialized) sportsPanel.finishTuning()
         cancelPlaybackCallbacks()
-        val repeated = retryPanel.isVisible
         saveDemandProgress(); player.stop(); playbackLoading.visibility = View.GONE; playbackError.text = detail
         retryPanel.findViewWithTag<View>("sports-other-streams")?.isVisible = playbackGame() != null || plan != null
-        if (guideVisible && !library.opened && !repeated) {
-            // Behind the guide or Sports: the page keeps the remote and the preview says the channel is unavailable. Full
-            // screen shows the error with Retry (see [presentFailureBehindPage]); a stream that starts in the meantime clears it.
-            failedBehindPage = true; retryPanel.visibility = View.GONE; previewCaption.text = unavailableCaption()
+        if (pageInFront()) {
+            // Behind a page: the page keeps the remote and the preview says the channel is unavailable. Full screen shows the
+            // error with Retry (see [syncFailure]); a stream that starts in the meantime clears it.
+            failedBehindPage = true; retryPanel.visibility = View.GONE; if (guideVisible) previewCaption.text = unavailableCaption()
             return
         }
-        retryPanel.visibility = View.VISIBLE
-        if (!library.opened) {
-            if (!repeated) retryReturnFocus = currentFocus?.takeUnless { it.within(retryPanel) }
-            (retryPanel.getChildAt(1) as ViewGroup).getChildAt(0).requestFocus()
-        }
+        if (!retryPanel.isVisible) retryReturnFocus = currentFocus?.takeUnless { it.within(retryPanel) }
+        retryPanel.visibility = View.VISIBLE; root.bringChildToFront(retryPanel)
+        focusRetry()
     }
+    private fun focusRetry() { (retryPanel.getChildAt(1) as ViewGroup).getChildAt(0).requestFocus() }
+    /** Anything the viewer opened over the picture, which keeps the remote. */
+    private fun pageInFront() = guideVisible || library.opened || settingsPanel?.opened == true || sportsCalendar?.opened == true || searchPanel.isVisible ||
+        vodStartPanel.isVisible || gameWatchPanel.isVisible || details.isVisible || onboarding?.opened == true || scoreStrip.isVisible && scoreStrip.interactive
+    /**
+     * The error belongs to full screen. Whichever way a page opens or closes, it never stays over a page (where the remote
+     * cannot reach it) and comes back, with the remote on Retry, when the page is gone.
+     */
+    private fun syncFailure() {
+        if (closed || !::library.isInitialized || !::gameWatchPanel.isInitialized || !::scoreStrip.isInitialized) return
+        if (retryPanel.isVisible && pageInFront()) { retryPanel.visibility = View.GONE; failedBehindPage = true; retryReturnFocus = null }
+        else if (failedBehindPage && !retryPanel.isVisible && !pageInFront()) { handler.removeCallbacks(presentFailure); handler.post(presentFailure) }
+    }
+    private val presentFailure = Runnable { if (!closed && !pageInFront()) presentFailureBehindPage() }
     private fun unavailableCaption() = "Unavailable · ${current?.name ?: onDemand?.title.orEmpty()}"
     /** Full screen after a stream failed behind a page: the error it held back, with the remote on Retry. */
     private fun presentFailureBehindPage() {
         if (!failedBehindPage) return
         failedBehindPage = false
         if (current == null && onDemand == null) return
+        if (multiview.active) return
         retryReturnFocus = null; retryPanel.visibility = View.VISIBLE; root.bringChildToFront(retryPanel)
-        (retryPanel.getChildAt(1) as ViewGroup).getChildAt(0).requestFocus()
+        focusRetry()
     }
     /** Closes the error panel. If the remote was on it, the remote goes back to where it was before the error, never to the menu handle. */
     private fun hideRetryPanel() {
@@ -2573,7 +2607,7 @@ class MainActivity : Activity() {
         handler.removeCallbacks(hideNowPlaying); nowPlaying.hide(immediate = true)
         layoutGuideSurface()
         if (show) { if (returningToGuide) focusChannel(); showNavigation(if (guideSearch.isVisible) "search" else if (sportsVisible) "sports-mode" else "guide-mode"); if (!returningToGuide) focusChannel(); if (sportsVisible) scheduleSports() }
-        else { navigationRail.visibility = View.GONE; navigationRail.prepareForContent(); updateDockHint(); ++focusEpoch; showNowPlaying(); presentFailureBehindPage() }
+        else { navigationRail.visibility = View.GONE; navigationRail.prepareForContent(); updateDockHint(); ++focusEpoch; showNowPlaying(); syncFailure() }
         scheduleEpg(); syncReplayDiscovery(); syncScoreStrip()
         if (show && sportsQualityChanged) {
             sportsQualityChanged = false
@@ -2744,6 +2778,7 @@ class MainActivity : Activity() {
             if (copies.size > 1) pick.copy(title = MovieVersions.title(pick.title)) else pick
         }
         // One card per series too: the active playlist's copy opens, and its page offers the others as sources.
+        val series = SeriesCopies.keys(movies)
         val titles = SeriesCopies.group(movies).map { found ->
             val copies = if (found.size == 1) found else found.map { it.copy(playlistId = owner(it)?.id ?: it.playlistId) }.sortedBy { copy -> order.indexOf(copy.playlistId).let { if (it < 0) order.size else it } }
             val item = copies.first()
@@ -2753,7 +2788,7 @@ class MainActivity : Activity() {
                 copies.mapNotNull { owner(it)?.name }.distinct().joinToString(", ").takeIf { showPlaylist }).filter(String::isNotBlank).joinToString(" · ")
             // No badge on the poster: Search names the kind above the grid, as Library's spotlight does.
             val content = LibraryPosterTile.Content(if (copies.size > 1) MovieVersions.title(item.title) else item.title, subtitle, item.poster)
-            PlaylistSearchPoster(key, item.kind, content, provider?.allowHttp == true) {
+            PlaylistSearchPoster(key, item.kind, content, provider?.allowHttp == true, SeriesCopies.listed(item, series)) {
                 val back = SearchReturn(query, "vod", searchPanel.kindShown, key)
                 clearGuideSearch(); showGuide(false); nowPlaying.hide(immediate = true); library.openSearchResult(item, fromSearch = true, copies = copies.takeIf { it.size > 1 }.orEmpty()); showNavigation("library")
                 searchReturn = back
@@ -3495,7 +3530,7 @@ class MainActivity : Activity() {
             var choices = SportsReplays.rank(SportsReplays.find(game, snapshot, System.currentTimeMillis()) + SportsReplays.findListings(game, snapshot, listings, System.currentTimeMillis()))
             if (choices.isEmpty() && enabledSources().any { it.kind == "xtream" } && !Thread.currentThread().isInterrupted) {
                 val known = liveFeeds(selected.id, sourceEpoch, game)
-                val targets = SportsReplays.candidates(game, snapshot, favoriteSnapshot, System.currentTimeMillis(), limit = Importers.MAX_CHANNELS, knownFeeds = known).filter { it.id !in listings && owner(it)?.kind == "xtream" }.take(8)
+                val targets = SportsReplays.candidates(game, snapshot, favoriteSnapshot, System.currentTimeMillis(), limit = Importers.MAX_CHANNELS, knownFeeds = known, leads = liveLeads(selected.id, sourceEpoch, game)).filter { it.id !in listings && owner(it)?.kind == "xtream" }.take(8)
                 val requests = targets.associateWith { channel -> sportsLookupWorkers.submit<List<Programme>> { Catchup.load(owner(channel) ?: selected, channel, 1200) } }
                 val deadline = System.nanoTime() + 4_000_000_000L
                 try {
@@ -3709,7 +3744,7 @@ class MainActivity : Activity() {
         useSavedEventNames()
         // Searches wait for the scoreboard, a settled remote and the short guide scans, but not for the provider's event
         // channel names: those can take a minute, and cards look again when they arrive.
-        val waits = listOfNotNull("scores".takeIf { liveSportsChecking }, "Sports to settle".takeIf { sportsExtrasDelay() > 0 },
+        val waits = listOfNotNull("scores".takeIf { liveSportsChecking && liveSports.leagues.isEmpty() }, "Sports to settle".takeIf { sportsExtrasDelay() > 0 },
             "the replay and RedZone scan".takeIf { sportsDestinationTask?.isDone == false }, "the guide read for other sports".takeIf { sportsCoverageTask?.isDone == false })
         if (waits.isNotEmpty()) {
             if (!sportsWarmStarted) sportsWarmWaits += waits
@@ -3718,7 +3753,7 @@ class MainActivity : Activity() {
         }
         // Wait while the picture behind Sports starts or rebuffers. A channel that stopped, ended or failed has nothing to
         // protect, and waiting for it left every card on "Select to find stream".
-        if (player.playbackState == Player.STATE_BUFFERING || current != null && player.playbackState == Player.STATE_READY && !firstFrame) {
+        if (pictureNeedsRoom()) {
             if (!sportsWarmStarted) sportsWarmWaits += "the picture behind Sports"
             handler.postDelayed(warmSportsStreams, 1000); return
         }
@@ -3744,6 +3779,8 @@ class MainActivity : Activity() {
             Diagnostics.sports("Cards started looking for streams${if (sportsWarmWaits.isEmpty()) "" else " · waited for ${sportsWarmWaits.joinToString(", ")}"}", keep = true)
         }
         var look = SportsBrowseWork.Look.FIRST_NEAR
+        // Behind a picture that still struggles only the saved guide is searched; the provider is not asked as well.
+        val pictureClear = pictureRoomSince == 0L
         sportsWarmPending = false; sportsWarmActive = setOf(games.first().key)
         sportsWarmTask = sportsWarmWorker.submit {
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
@@ -3790,7 +3827,7 @@ class MainActivity : Activity() {
                     // Other visible games share the read-only index. Only the priority game can confirm with a provider.
                     val tasks = batch.map { target -> java.util.concurrent.Callable {
                         val cachedMatch = sportsStreamCache.get(token, target, now, forAuto = false, allowStale = true)
-                        val confirm = target == game && cachedMatch?.needsUpgrade(profile, quality, now) == true
+                        val confirm = pictureClear && target == game && cachedMatch?.needsUpgrade(profile, quality, now) == true
                         // The card shows a loading bar while it looks, so per-step counts are not sent to the screen.
                         val result = runCatching { resolveSportsMatch(selected, target, snapshot, favoriteSnapshot, profile, quality, confirm, { _, _, _ -> },
                             cached = cachedMatch, preparedIndex = ready) }.getOrNull()
@@ -4130,59 +4167,49 @@ class MainActivity : Activity() {
     }
     private var catchupChannelsSeen: List<Channel>? = null
     private var catchupInPlaylist = false
-    /** The other quality versions of a channel that keep catch-up, for one lineup. */
-    private class SiblingArchives(val channels: List<Channel>, val channel: String, val found: List<Channel>)
-    private var siblingArchives: SiblingArchives? = null
-    private var siblingsPending: SiblingArchives? = null
+    /** Whether something on air can be watched from its start on [channel], or on a channel that shows the same thing. */
+    private class StartOverOffer(val channels: List<Channel>, val channel: String, val start: Long, val game: String?, val at: Long, val found: StartOver? = null) {
+        fun same(other: StartOverOffer) = channels === other.channels && channel == other.channel && start == other.start && game == other.game
+    }
+    private var startOverOffer: StartOverOffer? = null
+    private var startOverPending: StartOverOffer? = null
+    private var startOverOfferTask: java.util.concurrent.Future<*>? = null
     internal var siblingSearch: (Channel, List<Channel>) -> List<Channel> = StartOvers::siblings
     /**
-     * Null while they are being looked for: that reads channel names across the whole lineup, so it runs in the background
-     * and the details catch up when it is done. Programme updates keep the lineup, and so the answer.
-     */
-    private fun knownSiblings(channel: Channel): List<Channel>? {
-        val channels = guide.channels
-        siblingArchives?.takeIf { it.channels === channels && it.channel == channel.id }?.let { return it.found }
-        if (siblingsPending?.let { it.channels === channels && it.channel == channel.id } == true) return null
-        val pending = SiblingArchives(channels, channel.id, emptyList()); siblingsPending = pending
-        siblingWorker.execute {
-            val found = runCatching { siblingSearch(channel, channels) }.getOrDefault(emptyList())
-            handler.post {
-                if (closed || siblingsPending !== pending) return@post
-                siblingsPending = null; siblingArchives = SiblingArchives(channels, channel.id, found)
-                if (found.isNotEmpty() && current?.id == channel.id && details.isVisible) refreshDetails()
-            }
-        }
-        return null
-    }
-    /**
-     * Shows From start when something on air began a few minutes ago and the playing channel keeps an archive, or, for a
-     * game, any channel in the playlist does (the search for one runs when it is chosen).
+     * Shows From start when something on air began a few minutes ago and there is catch-up to play it from: the playing
+     * channel's own, or an archive found for the same game or programme. Finding one reads names and listings across the
+     * whole lineup, so it runs in the background, and the button appears only once one is found.
      */
     private fun startOverOffered(channel: Channel, programme: Programme?, now: Long): Boolean {
-        val game = playbackGame()?.game
-        val start = StartOvers.start(programme, game, now) ?: return false
+        val streams = playbackGame()
+        val start = StartOvers.start(programme, streams?.game, now) ?: return false
         if (Catchup.supported(channel) && start >= now - channel.catchupDays * 86400000L) return true
         if (catchupChannelsSeen !== guide.channels) { catchupChannelsSeen = guide.channels; catchupInPlaylist = guide.channels.any { !it.media && Catchup.supported(it) } }
         if (!catchupInPlaylist) return false
-        return game != null || !knownSiblings(channel).isNullOrEmpty()
+        val asked = StartOverOffer(guide.channels, channel.id, start, streams?.game?.key, now)
+        val known = startOverOffer?.takeIf { it.same(asked) }
+        // None found: listings still load, so it is looked for again later.
+        if (known != null && (known.found != null || now - known.at < 5 * 60000L)) return known.found != null
+        if (startOverPending?.same(asked) == true) return false
+        startOverPending = asked; startOverOfferTask?.cancel(true)
+        val search = startOverSearch(channel, programme, streams, now)
+        startOverOfferTask = siblingWorker.submit {
+            val found = runCatching(search).getOrNull()
+            handler.post {
+                if (closed || startOverPending !== asked) return@post
+                startOverPending = null; startOverOffer = StartOverOffer(asked.channels, asked.channel, asked.start, asked.game, asked.at, found)
+                if (found != null && current?.id == channel.id && details.isVisible) refreshDetails()
+            }
+        }
+        return false
     }
-    private fun watchFromStart() {
-        val live = current ?: return; val now = System.currentTimeMillis()
-        val streams = playbackGame(immediate = true); val programme = guide.at(live, now)
-        val snapshot = guide; val quality = HashMap(videoInfo)
-        // Every stream Other streams would offer for this game, confirmed by its listing or channel name (never a guess):
-        // a game opened from the guide otherwise knows only the channel playing, and listings alone missed event channels.
-        val confirmed = streams?.game?.let { game ->
-            val lineup = snapshot.channels.associateBy { it.id }
-            SportsStreams.results(game, sportsStreamFilters().copy(minHeight = 0, excludedFps = emptySet()), videoInfo, snapshot, now) { !unavailable.contains(it.id, now) && allowed(it) }
-                .filter { SportsStreams.coverage(game, it, snapshot, now) != SportsStreams.Coverage.UNCONFIRMED }.mapNotNull { lineup[it.id] }
-        }.orEmpty()
-        val evidenced = (streams?.channels.orEmpty() + confirmed).distinctBy { it.id }
-        // Quality versions of the playing channel: a provider often archives only the HD copy, which may have no listing.
-        val knownSiblings = siblingArchives?.takeIf { it.channels === snapshot.channels && it.channel == live.id }?.found
-        val evidencedIds = evidenced.mapTo(hashSetOf()) { it.id }
+    /** What plays [live]'s game or programme from its start. Built on the screen thread; the search it returns runs on a worker. */
+    private fun startOverSearch(live: Channel, programme: Programme?, streams: GameStreams?, now: Long): () -> StartOver? {
+        val snapshot = guide; val quality = HashMap(videoInfo); val profile = sportsStreamFilters().copy(minHeight = 0, excludedFps = emptySet())
+        val ended = unavailable.snapshot(); val find = siblingSearch
         val owners = sources
         val programmeTitle = programme?.title.orEmpty()
+        var evidencedIds = emptySet<String>()
         // A sibling plays only if its own listing, or the provider's archive listing, shows the same programme at the start;
         // with no listing anywhere, the same channel name stands.
         val confirm = { channel: Channel, start: Long ->
@@ -4193,13 +4220,32 @@ class MainActivity : Activity() {
                 listing == null || StartOvers.sameProgramme(listing, programmeTitle, streams?.game)
             }
         }
-        startOverTask?.cancel(true)
-        if (!Catchup.supported(live)) briefNotice("Finding catch-up for this ${if (streams != null) "game" else "programme"}…")
-        startOverTask = startOverWorker.submit {
-            val siblings = knownSiblings ?: runCatching { siblingSearch(live, snapshot.channels) }.getOrDefault(emptyList())
+        return search@{
+            // Every stream Other streams would offer for this game, confirmed by its listing or channel name (never a guess):
+            // a game opened from the guide otherwise knows only the channel playing, and listings alone missed event channels.
+            val confirmed = streams?.game?.let { game ->
+                val lineup = snapshot.channels.associateBy { it.id }
+                SportsStreams.results(game, profile, quality, snapshot, now) { (ended[it.id] ?: 0) <= now && allowed(it) }
+                    .filter { SportsStreams.coverage(game, it, snapshot, now) != SportsStreams.Coverage.UNCONFIRMED }.mapNotNull { lineup[it.id] }
+            }.orEmpty()
+            val evidenced = (streams?.channels.orEmpty() + confirmed).distinctBy { it.id }
+            evidencedIds = evidenced.mapTo(hashSetOf()) { it.id }
+            // Quality versions of the playing channel: a provider often archives only the HD copy, which may have no listing.
+            val siblings = runCatching { find(live, snapshot.channels) }.getOrDefault(emptyList())
             Diagnostics.action("From start: ${streams?.game?.title ?: programme?.title ?: live.name} · ${evidenced.size} streams, ${evidenced.count(Catchup::supported)} with catch-up, ${siblings.size} other versions with catch-up")
-            val candidates = (evidenced + siblings).distinctBy { it.id }
-            val choice = runCatching { StartOvers.choose(live, programme, streams?.game, candidates, snapshot, quality, now, confirm) }
+            StartOvers.choose(live, programme, streams?.game, (evidenced + siblings).distinctBy { it.id }, snapshot, quality, now, confirm)
+        }
+    }
+    private fun watchFromStart() {
+        val live = current ?: return; val now = System.currentTimeMillis()
+        val streams = playbackGame(immediate = true); val programme = guide.at(live, now)
+        // The archive found when the button was shown, up to now.
+        val known = startOverOffer?.takeIf { it.channels === guide.channels && it.channel == live.id && it.game == streams?.game?.key && it.start == StartOvers.start(programme, streams?.game, now) }?.found
+        val search = known?.let { { it.extended(now) } } ?: startOverSearch(live, programme, streams, now)
+        startOverTask?.cancel(true)
+        if (known == null && !Catchup.supported(live)) briefNotice("Finding catch-up for this ${if (streams != null) "game" else "programme"}…")
+        startOverTask = startOverWorker.submit {
+            val choice = runCatching(search)
             choice.exceptionOrNull()?.let { Diagnostics.action("From start failed: ${it.javaClass.simpleName}") }
             handler.post {
                 if (closed || current?.id != live.id || onDemand != null) return@post
@@ -4909,6 +4955,12 @@ class MainActivity : Activity() {
             if (event.action == KeyEvent.ACTION_UP) { handler.removeCallbacks(backHold); if (!backLongPressed && !event.isCanceled) navigateBack() }
             return true
         }
+        // The error on screen always has the remote: an arrow or OK that finds it elsewhere goes to Retry first.
+        if (retryPanel.isVisible && !pageInFront() && !multiview.active && !reminderBanner.hasFocus() && event.keyCode in listOf(KeyEvent.KEYCODE_DPAD_UP,
+                KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER)) {
+            if (!retryPanel.hasFocus()) { if (event.action == KeyEvent.ACTION_DOWN) focusRetry(); return true }
+            if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP || event.keyCode == KeyEvent.KEYCODE_DPAD_DOWN) return true
+        }
         if (onDemand != null && !guideVisible && retryPanel.visibility != View.VISIBLE) {
             if (sleepEnded && event.keyCode in listOf(KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)) {
                 if (event.action == KeyEvent.ACTION_UP) resumeAfterSleep(); return true
@@ -5250,6 +5302,8 @@ private const val SPORTS_QUICK_RETRY_MS = 3000L
 /** A card whose game nothing names yet, while the provider's event channel names are still being read. */
 private const val SPORTS_CHECKING_NAMES = SportsPanel.CHECKING_NAMES
 /** A card on screen whose search found nothing looks again after this long. */
+/** How long Sports' searches wait for the picture behind them. */
+private const val PICTURE_ROOM_MS = 10_000L
 private const val SPORTS_WARM_RETRY_MS = 30_000L
 /** A replay by game times waits this long after the end, so the archive holds the whole game. */
 private const val FINISHED_REPLAY_DELAY_MS = 10 * 60000L

@@ -119,6 +119,7 @@ class SportsPanel(context: Context, private val button: (String, () -> Unit) -> 
     private var cardReplays = emptyMap<String, SportsReplay>()
     private var replayChecking: String? = null
     private var replayChecked = emptySet<String>()
+    private var replayTried = emptySet<String>()
     /** The game on the playing channel (its two teams) and that channel's label, when Spare knows it. */
     var playingStream: () -> Pair<Set<String>, String>? = { null }
     var returnToPlaying: () -> Unit = {}
@@ -128,15 +129,16 @@ class SportsPanel(context: Context, private val button: (String, () -> Unit) -> 
         else if (hasReplay(game)) cardReplays.getValue(game.key).let { "▶ Play replay · ${it.channel.name}\nCatch-up confirmed" }
         else if (replayChecking == game.key) CHECKING_CATCHUP
         else if (game.key in replayChecked) "Replay not found"
+        else if (game.key in replayTried) "No replay found yet"
         else if (SportsReplays.eligible(game, archiveWindowDays, System.currentTimeMillis())) CATCHUP_PENDING
         else "No catch-up available"
     /** Text that only says a card's game is still being looked up: the card shows its loading bar instead. */
     private fun streamLooking(game: SportsGame, text: String): Boolean =
         if (scorePresentation(game).state == "post") text == CHECKING_CATCHUP || text == CATCHUP_PENDING
         else game.live(System.currentTimeMillis()) && (text.isEmpty() || text == FIND_STREAM || text.startsWith("Finding stream") || text == CHECKING_NAMES)
-    fun updateReplayDiscovery(checkingKey: String?, checked: Set<String>) {
-        if (replayChecking == checkingKey && replayChecked == checked) return
-        replayChecking = checkingKey; replayChecked = checked.toSet()
+    fun updateReplayDiscovery(checkingKey: String?, checked: Set<String>, tried: Set<String> = emptySet()) {
+        if (replayChecking == checkingKey && replayChecked == checked && replayTried == tried) return
+        replayChecking = checkingKey; replayChecked = checked.toSet(); replayTried = tried.toSet()
         refreshCardStreams(); featured?.let(::refreshHeroBadge)
     }
     fun updateCardReplays(replays: Map<String, SportsReplay>) {
@@ -723,6 +725,7 @@ class SportsPanel(context: Context, private val button: (String, () -> Unit) -> 
         val discovery = if (scorePresentation(game).state != "post" || hasReplay(game)) "" else when {
             replayChecking == game.key -> " · CHECKING CATCH-UP"
             game.key in replayChecked -> " · REPLAY NOT FOUND"
+            game.key in replayTried -> " · NO REPLAY FOUND YET"
             else -> ""
         }
         heroBadge.text = SportsLeagues.label(game).uppercase() + "  ·  " + badge(game) + discovery

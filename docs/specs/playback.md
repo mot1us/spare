@@ -60,9 +60,10 @@ Transient loads should preserve buffered media and the current player when
 possible. Sustained lack of progress can reconnect within the bounded policy;
 account failures and rate limits remain visible. Exhausted attempts expose a
 retry/alternative action rather than an endless reconnect loop. That error
-never covers the guide or Sports: a stream failing behind a page leaves the
-page the remote, the small preview reads "Unavailable", and full screen shows
-the error with the remote on Retry. Optional
+belongs to full screen and never covers a page (the guide, Sports, Settings,
+Library, Search, the calendar, details, setup): a stream failing behind one
+leaves the page the remote, the small preview reads "Unavailable", and full screen shows
+the error with the remote on Retry, where the arrows and OK reach its buttons. Optional
 [Sports recovery](sports.md) chooses another confirmed feed using the primary
 player and has its own bounded switch policy.
 
@@ -154,3 +155,5 @@ Synthetic checks do not establish those hardware/provider properties.
   catalog suppression after a child-resource failure.
 - 2026-11-10: Recorded existing lifecycle, buffering, tracks, quality/display
   timing, and multiview contracts without changing playback behavior.
+- 2026-12-02 (0.67.1): The playback error waits behind every page
+  (`aStreamThatFailsNeverLeavesItsErrorOverAnyPage`).

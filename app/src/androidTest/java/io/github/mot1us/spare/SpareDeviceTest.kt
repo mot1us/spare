@@ -992,6 +992,9 @@ class SpareDeviceTest {
             seeded.Writer(main, "series").run { append(listOf(series(1, "Fixture Fiancé (2019)"), series(2, "Other fixture show"))); finish(mapOf("1" to "Fixture shows")) }
             seeded.Writer(second, "series").run { append(listOf(series(5, "EN - Fixture Fiance"))); finish(mapOf("1" to "Fixture shows")) }
             seeded.close()
+            // An episode watched earlier, titled with its show's name as some providers do.
+            fun watched(id: Int, title: String, of: String) = store.saveWatchProgress(main, OnDemand("episode:$id", title, "Season 1", "${server.base}/series/test/test-secret/$id.mp4", "episode", seriesId = of, season = 1, episode = 1, playlistId = main.id), 60_000, 600_000)
+            watched(201, "Fixture Fiancé - S01E01 - Pilot", "series:1")
             fun grid(activity: MainActivity) = activity.window.decorView.findViewWithTag<RecyclerView>("search-poster-grid")
             fun source(activity: MainActivity, index: Int) = activity.window.decorView.findViewWithTag<TextView>("library-source:$index")
             fun episodeFocused(activity: MainActivity) = activity.currentFocus?.tag?.toString()?.startsWith("library-item:episode:") == true
@@ -1005,7 +1008,11 @@ class SpareDeviceTest {
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("search-kind:vod").performClick() }
                 waitFor(scenario) { a -> grid(a)?.let { it.isShown && it.adapter?.itemCount == 1 } == true }
                 Thread.sleep(3000)
-                scenario.onActivity { a -> assertEquals("Still one card after every source answered", 1, grid(a).adapter?.itemCount); grid(a).getChildAt(0).requestFocus(); grid(a).getChildAt(0).performClick() }
+                scenario.onActivity { a -> assertEquals("One card: its watched episode is on its page", 1, grid(a).adapter?.itemCount); a.window.decorView.findViewWithTag<View>("search-kind:episode").performClick() }
+                waitFor(scenario) { a -> grid(a)?.let { it.childCount == 1 && it.getChildAt(0).tag.toString().endsWith("episode:201") } == true }
+                scenario.onActivity { it.window.decorView.findViewWithTag<View>("search-kind:vod-all").performClick() }
+                waitFor(scenario) { a -> grid(a)?.let { it.childCount == 1 && it.getChildAt(0).tag.toString().endsWith("series:1") } == true }
+                scenario.onActivity { a -> grid(a).getChildAt(0).requestFocus(); grid(a).getChildAt(0).performClick() }
                 waitFor(scenario) { episodeFocused(it) }
                 scenario.onActivity { a ->
                     assertEquals(listOf("Main fixture", "Second fixture"), (0..1).map { source(a, it)?.text?.toString() })
@@ -3899,6 +3906,46 @@ class SpareDeviceTest {
         }
     }
 
+    /** A dead or stalling channel behind Sports held every card's search back for as long as it struggled. */
+    @Test fun sportsCardsFindTheirStreamsBehindAPictureThatStalls() {
+        FixtureServer(stalled = true, stallSeconds = 90).use { server ->
+            val source = Source(name = "Stalled slate fixture", kind = "m3u", url = "${server.base}/playlist.m3u", allowHttp = true)
+            store.saveSources(listOf(source)); store.active = source.id; store.sportsLeagues = setOf("NBA")
+            store.delete("sports-schedule-default.enc"); store.delete("sports-schedule.enc")
+            val pairs = SportsCatalog.teams.filter { it.league == "NBA" }.take(6).chunked(2)
+            val lifecycle = androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance()
+            val fixture = androidx.test.runner.lifecycle.ActivityLifecycleCallback { activity, stage ->
+                if (activity is MainActivity && stage == androidx.test.runner.lifecycle.Stage.PRE_ON_CREATE) activity.liveSportsLoader = { val now = System.currentTimeMillis()
+                    LiveSportsSnapshot(pairs.mapIndexed { i, (home, away) -> LiveEvent("stalled-$i", setOf(home.id, away.id), now - 300000, league = "NBA") }, now, setOf("NBA")) }
+            }
+            lifecycle.addLifecycleCallback(fixture)
+            try { ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.isPlaying == true }
+                waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.playbackState == Player.STATE_BUFFERING }
+                scenario.onActivity { activity ->
+                    val guideField = MainActivity::class.java.getDeclaredField("guide").apply { isAccessible = true }
+                    val snapshot = guideField.get(activity) as Guide
+                    val feeds = pairs.mapIndexed { i, (home, away) -> Channel("stalled-feed-$i", "NBA ${i + 1}: ${away.name} vs ${home.name}", "NBA", "${server.base}/channel2.mp4") }
+                    guideField.set(activity, snapshot.copy(channels = snapshot.channels + feeds))
+                    activity.window.decorView.findViewWithTag<View>("sports-mode").performClick()
+                }
+                val began = System.currentTimeMillis()
+                var missing = pairs.indices.toList(); var states = emptySet<Int>()
+                // Well inside the 45 seconds after which the stalled channel is reopened.
+                while (missing.isNotEmpty() && System.currentTimeMillis() - began < 30_000) {
+                    scenario.onActivity { activity ->
+                        @Suppress("UNCHECKED_CAST") val summaries = MainActivity::class.java.getDeclaredField("sportsStreamSummaries").apply { isAccessible = true }.get(activity) as Map<String, String>
+                        missing = pairs.indices.filterNot { summaries["NBA:stalled-$it"]?.startsWith("NBA ${it + 1}:") == true }
+                        find<PlayerView>(activity.window.decorView)?.player?.playbackState?.let { states = states + it }
+                    }
+                    if (missing.isNotEmpty()) Thread.sleep(250)
+                }
+                assertTrue("Cards without a stream behind a stalled picture: $missing", missing.isEmpty())
+                assertEquals("The picture stalled throughout", setOf(Player.STATE_BUFFERING), states)
+            } } finally { lifecycle.removeLifecycleCallback(fixture); store.saveSources(emptyList()); store.removeCache(source) }
+        }
+    }
+
     @Test fun sportsCardsAreReadyFromTheBackgroundBeforeSportsOpens() {
         FixtureServer(longVideo = true).use { server ->
             val source = Source(name = "Background slate fixture", kind = "m3u", url = "${server.base}/playlist.m3u", allowHttp = true)
@@ -5927,6 +5974,94 @@ class SpareDeviceTest {
                     scenario.onActivity { activity -> assertFalse("A stream that plays again leaves no error to show", retryShown(activity)) }
                 }
             } finally { store.saveSources(emptyList()); store.removeCache(source) }
+        }
+    }
+
+    /** 0.63.1 kept the error off the guide and Sports only: over Library or a Search result it stayed, out of the remote's reach. */
+    @Test fun aStreamThatFailsNeverLeavesItsErrorOverAnyPage() {
+        FixtureServer(longVideo = true, parallelClients = true).use { server ->
+            val source = Source(name = "Failure any page fixture", kind = "xtream", url = server.base, username = "test", password = "test-secret", allowHttp = true)
+            val channel = Channel("xc:1", "ESPN HD", "Sports", "${server.base}/live/test/test-secret/1.mp4")
+            store.saveSources(listOf(source)); store.active = source.id
+            store.cache(source, Guide(listOf(channel), emptyMap())); store.markPlaylistRefreshed(source)
+            fun panel(activity: MainActivity) = activity.window.decorView.findViewWithTag<ViewGroup>("playback-retry")
+            fun onRetry(activity: MainActivity) = panel(activity).isShown && (activity.currentFocus as? TextView)?.text?.toString() == "Retry"
+            fun call(name: String, vararg args: Any): (MainActivity) -> Unit = { activity ->
+                MainActivity::class.java.declaredMethods.first { it.name == name && it.parameterTypes.size == args.size }.apply { isAccessible = true }.invoke(activity, *args)
+            }
+            val fail = call("showPlaybackFailure", "The server name could not be found.")
+            try { ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.isPlaying == true }
+                scenario.onActivity { call("showGuide", false)(it) }
+                val pages = listOf<Triple<String, (MainActivity) -> Unit, (MainActivity) -> Boolean>>(
+                    Triple("Settings", call("openSettings")) { a -> a.window.decorView.findViewWithTag<View>("settings-panel")?.isShown == true || (MainActivity::class.java.getDeclaredField("settingsPanel").apply { isAccessible = true }.get(a) as? SettingsPanel)?.opened == true },
+                    Triple("Library", call("openLibrary")) { a -> a.window.decorView.findViewWithTag<View>("library-panel")?.isShown == true },
+                    Triple("Search", call("search")) { a -> a.window.decorView.findViewWithTag<View>("playlist-search")?.isShown == true },
+                )
+                pages.forEach { (name, open, shown) ->
+                    // It fails with the page open: the page keeps the remote.
+                    scenario.onActivity { open(it) }; waitFor(scenario) { shown(it) }
+                    Thread.sleep(400)
+                    scenario.onActivity { fail(it) }; Thread.sleep(300)
+                    scenario.onActivity { assertFalse("The error does not cover $name", panel(it).isShown) }
+                    // Full screen shows it on Retry.
+                    var presses = 0
+                    while (presses++ < 6) {
+                        var full = false
+                        scenario.onActivity { a -> full = !shown(a) && !a.window.decorView.findViewWithTag<View>("library-panel").isShown }
+                        if (full) break
+                        device.pressBack(); Thread.sleep(500)
+                    }
+                    scenario.onActivity { call("showGuide", false)(it) }
+                    waitFor(scenario) { onRetry(it) }
+                    // The remote never leaves it, and finds it again if something else took the cursor.
+                    device.pressDPadDown(); device.pressDPadUp()
+                    scenario.onActivity { assertTrue("Up and Down stay on the error: ${it.currentFocus?.tag}", onRetry(it)); it.currentFocus?.clearFocus(); call("focusChannel")(it) }
+                    device.pressDPadLeft()
+                    waitFor(scenario) { panel(it).hasFocus() }
+                    // It is up when the page opens: it moves out of the way.
+                    scenario.onActivity { open(it) }; waitFor(scenario) { shown(it) && !panel(it).isShown }
+                    presses = 0
+                    while (presses++ < 6) {
+                        var full = false
+                        scenario.onActivity { a -> full = !shown(a) && !a.window.decorView.findViewWithTag<View>("library-panel").isShown }
+                        if (full) break
+                        device.pressBack(); Thread.sleep(500)
+                    }
+                    scenario.onActivity { call("showGuide", false)(it) }
+                    waitFor(scenario) { onRetry(it) }
+                    // Back closes it for the guide.
+                    device.pressBack(); waitFor(scenario) { !panel(it).isShown && channelList(it)?.isShown == true }
+                    // Playing again leaves nothing to come back to.
+                    scenario.onActivity { call("tune", channel)(it); call("showGuide", false)(it) }
+                    waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.isPlaying == true && !panel(it).isShown }
+                }
+            } } finally { store.saveSources(emptyList()); store.removeCache(source) }
+        }
+    }
+
+    @Test fun fromStartIsNotOfferedForAGameWithoutCatchup() {
+        FixtureServer(longVideo = true, parallelClients = true).use { server ->
+            val source = Source(name = "No archive fixture", kind = "xtream", url = server.base, username = "test", password = "test-secret", allowHttp = true)
+            val now = System.currentTimeMillis()
+            // The game's only channel keeps no catch-up; another channel does, and shows something else.
+            val game = Channel("xc:1", "CBS 4K", "NFL", "${server.base}/live/test/test-secret/1.mp4", reportedQuality = VideoInfo(3840, 2160, 60f))
+            val other = Channel("xc:2", "Harbour News", "News", "${server.base}/live/test/test-secret/2.mp4", catchupDays = 2, catchupMode = "xc")
+            store.saveSources(listOf(source)); store.active = source.id
+            store.cache(source, Guide(listOf(game, other), mapOf(game.id to listOf(Programme(game.id, "NFL: Bills at Chiefs", now - 20 * 60000L, now + 3 * 3600000L)), other.id to listOf(Programme(other.id, "Evening news", now - 20 * 60000L, now + 3600000L))))); store.markPlaylistRefreshed(source)
+            fun field(activity: MainActivity, name: String) = MainActivity::class.java.getDeclaredField(name).apply { isAccessible = true }.get(activity)
+            try { ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.let { p -> p.repeatMode = Player.REPEAT_MODE_ONE; p.isPlaying } == true }
+                scenario.onActivity { activity ->
+                    MainActivity::class.java.getDeclaredMethod("tune", Channel::class.java).apply { isAccessible = true }.invoke(activity, game)
+                    MainActivity::class.java.getDeclaredMethod("showGuide", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(activity, false)
+                }
+                waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.let { p -> p.currentMediaItem?.localConfiguration?.uri?.path == "/live/test/test-secret/1.mp4" && p.isPlaying } == true }
+                device.pressDPadCenter()
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("playback-details")?.isShown == true && (field(it, "playbackGameMemo")?.let { m -> m.javaClass.getDeclaredField("result").apply { isAccessible = true }.get(m) } != null) }
+                waitFor(scenario) { field(it, "startOverOffer") != null && field(it, "startOverPending") == null }
+                scenario.onActivity { assertFalse("No archive has this game", it.window.decorView.findViewWithTag<View>("channel-start-over").isShown) }
+            } } finally { store.saveSources(emptyList()); store.removeCache(source) }
         }
     }
 

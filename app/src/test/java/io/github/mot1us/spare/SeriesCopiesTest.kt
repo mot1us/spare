@@ -21,6 +21,12 @@ class SeriesCopiesTest {
         val movie = OnDemand("movie:1", "Fixture Force", "", playlistId = "one")
         assertEquals(listOf(listOf(movie), listOf(movie.copy(id = "movie:2"))), SeriesCopies.group(listOf(movie, movie.copy(id = "movie:2"))))
     }
+    @Test fun anEpisodeIsListedOnlyByItsOwnSeriesInItsOwnPlaylist() {
+        val found = SeriesCopies.keys(listOf(series(1, "Fixture Force"), series(9, "Fixture Force", "two"), OnDemand("movie:5", "Fixture Force", "")))
+        fun episode(of: String, playlist: String) = OnDemand("episode:3", "Fixture Force - S01E01", "", kind = "episode", seriesId = of, playlistId = playlist)
+        assertEquals(listOf(true, true, false, false, false), listOf(episode("series:1", "one"), episode("series:9", "two"), episode("series:1", "two"), episode("series:2", "one"), episode("", "one")).map { SeriesCopies.listed(it, found) })
+        assertEquals(setOf("one" to "series:1", "two" to "series:9"), found)
+    }
     @Test fun buttonsNameThePlaylistAndWhatTellsItsCopiesApart() {
         val copies = listOf(series(1, "Fixture Force"), series(2, "Fixture Force", "two", category = "Drama"), series(3, "Fixture Force", "two", category = "Reality"), series(4, "4K: Fixture Force", "two", category = "Drama"))
         assertEquals(listOf("one", "two · 1", "two · Reality", "two · 4K"), SeriesCopies.names(copies) { it.playlistId })

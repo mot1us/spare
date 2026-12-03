@@ -102,6 +102,8 @@ row between its name and its episodes naming up to six copies by playlist (plus 
 or category for two from one playlist), with the shown one marked. Choosing another
 opens that copy's own episodes, progress and Watchlist state; Back still returns to the
 same result. Up from the episodes reaches the row. A series opened in Library has none.
+Episodes of a series that was found are listed only under the Episodes filter: opened or
+watched episodes match whenever the provider puts the show's name in their titles.
 
 The live programme's “Watch from beginning” action uses `VodStart` to match an
 exact normalized movie/series title and compatible release year in saved indexes.
@@ -162,7 +164,8 @@ without country, quality or latency words) are candidates for any programme; one
 only when its guide listing, or the provider's archive listing, shows the same programme
 (the game's teams or the title) at the start, or when neither listing exists. Only channels
 that keep catch-up are compared, in the background and once per lineup: opening the details
-never waits for it, and From start appears when one is found. It plays with the Library controls (Start over, seeking where
+never waits for it. From start appears only once an archive is found, for a game as for
+any programme; a search that found none is repeated after five minutes. It plays with the Library controls (Start over, seeking where
 the media allows, 30-second skips) and shows how far behind live it is. When playback
 reaches the end of the request it asks again up to the new live edge (from the same
 start at the reached position when seekable, otherwise from where it ended), and within
@@ -209,3 +212,5 @@ establishes an exhaustive current provider inventory.
   catch-up contracts from implementation and regression coverage.
 - 2026-12-02 (0.67.0): Search groups the copies of a series and its page offers each as a
   source (`SeriesCopiesTest`, `searchShowsASeriesOnceAndItsPageOffersEachPlaylistAsASource`).
+- 2026-12-02 (0.67.1): Episodes of a found series stay under Episodes; From start needs a found
+  archive (`SeriesCopiesTest`, `fromStartIsNotOfferedForAGameWithoutCatchup`).

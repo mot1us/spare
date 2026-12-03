@@ -101,8 +101,10 @@ private class ProviderPlaylistSearch(private val store: SecureStore, private val
                 val watched = selected?.let { runCatching { store.watchProgress(it).map { entry -> entry.item } }.getOrDefault(emptyList()) }.orEmpty()
                 val remembered = (known + watched).filter { (it.kind in wanted || (wanted.size > 1 && it.kind == "episode")) && ChannelSearch.key(it.title).contains(term) }
                     .distinctBy { it.id }.groupBy { it.kind }.mapValues { it.value.take(40) }
-                accept(remembered)
-                accept(snapshots.mapValues { (_, snapshot) -> repository.query(snapshot, null, term, limit = 40).entries })
+                // Episodes come after the saved catalogs, so one whose series is also found never shows first and then leaves.
+                accept(remembered - "episode")
+                try { accept(snapshots.mapValues { (_, snapshot) -> repository.query(snapshot, null, term, limit = 40).entries }) }
+                finally { accept(remembered.filterKeys { it == "episode" }) }
             } catch (_: Exception) {
                 synchronized(lock) { if (token == context && readToken == readEpoch && !Thread.currentThread().isInterrupted) failures.add("cache") }
             } finally {

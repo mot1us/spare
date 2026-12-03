@@ -19,7 +19,9 @@ import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.RecyclerView
 
 internal class PlaylistSearchPoster(
-    val key: String, val kind: String, val content: LibraryPosterTile.Content, val http: Boolean, val select: () -> Unit,
+    val key: String, val kind: String, val content: LibraryPosterTile.Content, val http: Boolean,
+    /** An episode whose series is also a result. */
+    val inSeries: Boolean = false, val select: () -> Unit,
 ) {
     val id = Channel.stableLongId(key)
     val tag = "search-result:$key"
@@ -92,6 +94,8 @@ internal class PlaylistSearchPanel(context: Context, private val field: GuideSea
     private val tabs = linkedMapOf<String, Button>()
     private val kinds = linkedMapOf<String, Button>()
     private var allPosters = emptyList<PlaylistSearchPoster>()
+    /** What All shows: not the episodes of a series that is itself a result; the Episodes filter lists those. */
+    private var listed = emptyList<PlaylistSearchPoster>()
     private var allLive = emptyList<PlaylistSearchChannel>()
     /** "live" or "vod": live channels and on-demand titles are never mixed in one list. */
     private var section = "live"
@@ -322,7 +326,7 @@ internal class PlaylistSearchPanel(context: Context, private val field: GuideSea
         display()
     }
     fun submit(query: String, channels: List<PlaylistSearchChannel>, titles: List<PlaylistSearchPoster>, loading: Boolean, notice: String = "") {
-        text = query; allLive = channels; allPosters = titles; busy = loading; warning = notice
+        text = query; allLive = channels; allPosters = titles; listed = titles.filterNot { it.inSeries }; busy = loading; warning = notice
         display()
         restoreKey?.let { key ->
             // Back from a result: the cursor returns to that result once it is listed again, or to the first one.
@@ -343,7 +347,7 @@ internal class PlaylistSearchPanel(context: Context, private val field: GuideSea
         display(); tabs.getValue(section).requestFocus()
     }
     private fun display() {
-        val titles = if (text.isBlank()) emptyList() else if (kind.isEmpty()) allPosters else allPosters.filter { it.kind == kind }
+        val titles = if (text.isBlank()) emptyList() else if (kind.isEmpty()) listed else allPosters.filter { it.kind == kind }
         val channels = if (text.isNotBlank()) allLive else emptyList()
         // Open on whichever side has matches until the viewer picks a tab themselves.
         if (!sectionChosen && text.isNotBlank()) section = if (channels.isEmpty() && allPosters.isNotEmpty()) "vod" else "live"
@@ -358,7 +362,7 @@ internal class PlaylistSearchPanel(context: Context, private val field: GuideSea
         titleHeader.text = "On demand · ${titles.size} ${if (kind.isEmpty()) "movies, series and episodes" else kinds[kind]?.text.toString().lowercase()}"
         liveHeader.text = "Live channels · ${channels.size}"
         tabs.getValue("live").text = if (text.isBlank()) "Live TV" else "Live TV · ${allLive.size}"
-        tabs.getValue("vod").text = if (text.isBlank()) "Movies and series" else "Movies and series · ${allPosters.size}"
+        tabs.getValue("vod").text = if (text.isBlank()) "Movies and series" else "Movies and series · ${listed.size}"
         kinds.values.forEach { it.isVisible = !showLive }
         showRecent()
         skeleton.isVisible = text.isNotBlank() && busy && firstResults() == null

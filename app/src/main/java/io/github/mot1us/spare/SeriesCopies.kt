@@ -31,6 +31,10 @@ internal object SeriesCopies {
     private fun apart(items: List<OnDemand>, says: (OnDemand) -> String, agree: (Set<String>) -> Boolean): List<List<OnDemand>> =
         if (agree(items.map(says).filter(String::isNotBlank).toSet())) listOf(items) else items.groupBy(says).values.toList()
 
+    /** Whether this episode's series is one of [items] too: its page lists the episode, so Search need not. */
+    fun listed(episode: OnDemand, series: Set<Pair<String, String>>) = episode.kind == "episode" && (episode.playlistId to episode.seriesId) in series
+    fun keys(items: List<OnDemand>) = items.filter { it.kind == "series" }.mapTo(mutableSetOf()) { it.playlistId to it.id }
+
     /** Button names: the playlist; copies from one playlist add what tells them apart (quality, category or their full name). */
     fun names(items: List<OnDemand>, playlist: (OnDemand) -> String): List<String> {
         val names = items.map(playlist)

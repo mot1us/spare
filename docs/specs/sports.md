@@ -198,8 +198,15 @@ session, so ten minutes after a game is seen to finish its replay is saved with
 the other confirmed replays and survives a restart. A channel's name alone, or a
 broadcaster that merely could have shown the game, is never a replay.
 
-Background replay discovery prioritizes the focused completed game and receives
-the bounded browse target set. It reuses saved guide/history before requesting
+Background replay discovery looks at the focused completed game first; then the
+games on screen take turns, and each channel listing it reads is matched against
+all of them, so no channel is asked twice. Channels are read in order of promise:
+streams that carried the game live, other quality versions of those, the card's other
+streams (a lead, matched only by a listing that shows the game), then the rest of the
+archive. After three batches, or when the provider does not answer, the card reads "No
+replay found yet" and the search goes on quietly; "Replay not found" means every channel
+was read. A key, the first scoreboard or a rebuffering picture holds back the next batch
+and never cancels the one under way. It reuses saved guide/history before requesting
 metadata, runs two provider requests concurrently, and checks up to six channels
 per batch within 3.5 seconds. Inventory search progresses across batches rather
 than declaring later variants unavailable after the first shortlist. Histories
@@ -280,3 +287,7 @@ Synthetic tests do not validate real provider availability or hardware capacity.
   handler, since `cancel()` clears the day request's; `onStop` stops the fill and `onStart` refills the open month.
   Failed days get two retry rounds (3 s, 10 s; a round ends after three failures in a row), then
   `calendar-fill-status` names how many are missing and Refresh fills again.
+- 2026-12-02 (0.67.1): Replay discovery takes turns and shares listings, and a final card no longer
+  shows its loading bar for good (`SportsReplayDiscoveryTest`). Card searches wait for the picture
+  behind Sports for ten seconds at most, then search only the saved guide until it recovers
+  (`sportsCardsFindTheirStreamsBehindAPictureThatStalls`).

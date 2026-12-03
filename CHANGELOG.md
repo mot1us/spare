@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.67.1 — 2026-12-02
+
+- Finished games in Sports no longer stay on their loading bar (owner report; reproduced on an onn 4K Pro). The replay search went through the provider's whole archive for one game before the next had a turn, asked for the same channels again for each game, and lost its work on every key press, score update or rebuffer. Games now take turns and share every listing. Streams that carried the game live come first, then their other quality versions and the card's other streams. A card says "No replay found yet" after its likely channels, or when the provider does not answer, while the search goes on.
+- Sports cards find their streams behind a channel that is dead or stalling (owner report). They waited for the picture behind Sports without a limit; now for ten seconds at most.
+- Search lists a series once even when its episodes were opened or watched: they are under Episodes only (owner report). Providers that put the show's name in every episode title gave a result for each one.
+- From start is offered only when catch-up was found for the channel or another stream of the game (owner report). It was shown for every game, before any search.
+- The playback error no longer stays over Settings, Library, Search or other pages, out of the remote's reach (owner report). It waits for full screen, where the arrows and OK always reach its buttons.
+
 ## 0.67.0 — 2026-12-02
 
 - Search shows a series once when several playlists have it (owner request: one show gave two results, one per playlist). The active playlist's copy opens, and a Source row above its episodes names the others, so another can be chosen when one has fewer episodes or won't play. A series one playlist lists twice (a 4K copy, or a second category) is grouped too. Remakes and versions for different countries stay separate. Back returns to the same result.

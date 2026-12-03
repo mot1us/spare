@@ -76,12 +76,17 @@ class SportsStreamCache(private val capacity: Int = 128, private val lifetimeMs:
     @Volatile private var published = Published(null, emptyMap())
     private fun publish() { published = Published(context, LinkedHashMap(entries)) }
     /** Historical coverage is a hint for archive lookup, never proof that a replay exists. */
-    fun replayFeeds(source: String, generation: Int, game: SportsGame): Set<String> {
-        val saved = published; val owner = saved.context ?: return emptySet()
-        if (owner.source != source || owner.generation != generation) return emptySet()
-        val match = saved.entries[game.key]?.match?.game ?: return emptySet()
-        if (match.teams.map { it.id }.toSet() != game.teams.map { it.id }.toSet() || match.start != game.start) return emptySet()
-        return (match.broadcasts.map { it.channel.id } + match.titleMatches.map { it.id }).toSet()
+    fun replayFeeds(source: String, generation: Int, game: SportsGame): Set<String> =
+        replayMatch(source, generation, game)?.let { match -> (match.broadcasts.map { it.channel.id } + match.titleMatches.map { it.id }).toSet() }.orEmpty()
+    /** The card's other streams (its broadcasters' channels): where an archive is looked for next, never proof of one. */
+    fun replayLeads(source: String, generation: Int, game: SportsGame): Set<String> =
+        replayMatch(source, generation, game)?.candidates?.mapTo(linkedSetOf()) { it.id }.orEmpty()
+    private fun replayMatch(source: String, generation: Int, game: SportsGame): SportsGame? {
+        val saved = published; val owner = saved.context ?: return null
+        if (owner.source != source || owner.generation != generation) return null
+        val match = saved.entries[game.key]?.match?.game ?: return null
+        if (match.teams.map { it.id }.toSet() != game.teams.map { it.id }.toSet() || match.start != game.start) return null
+        return match
     }
     /** Read-only fast path: validate only known feeds; never wait on a background scan. */
     fun peek(source: String, generation: Int, guide: Guide, favorites: Set<String>, game: SportsGame, now: Long, forAuto: Boolean = true, trace: SportsClickTrace? = null): Match? {

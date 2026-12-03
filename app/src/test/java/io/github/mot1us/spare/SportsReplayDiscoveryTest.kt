@@ -232,6 +232,73 @@ class SportsReplayDiscoveryTest {
         } finally { discovery.close() }
     }
 
+    @Test fun gamesTakeTurnsAndShareEveryListingSoOneSearchNeverHoldsBackTheRest() {
+        val main = MainQueue(); val results = mutableListOf<Result>(); val calls = ConcurrentLinkedQueue<String>()
+        val feeds = (1..60).map { channel.copy(id = "xc:$it", name = "Feed $it", group = "Other", url = "https://example.com/live/user/pass/$it.ts") }
+        val second = game.copy(eventId = "second", teams = listOf("nfl:DAL", "nfl:NYG").map { SportsCatalog.byId.getValue(it) }, start = game.start - 600000)
+        val unrelated = listing().copy(title = "Other programme", start = game.start - 4 * 3600000, end = game.start - 3 * 3600000)
+        val discovery = SportsReplayDiscovery({ _, generation, game, replay, checked -> results.add(Result(generation, game, replay, checked)) }, {},
+            main::post, { initial }, { _, candidate, _ -> calls.add(candidate.id)
+                if (candidate.id == "xc:3") listOf(listing().copy(title = "NFL: Dallas Cowboys vs New York Giants", start = second.start, end = second.end)) else listOf(unrelated) })
+        try {
+            discovery.update(source, 1, Guide(feeds, emptyMap()), listOf(game, second), game, true)
+            // The first game is on no channel. Its own first batch already answers for the second one.
+            main.await { results.any { it.game.key == second.key && it.replays.isNotEmpty() } }
+            assertTrue("Found after ${calls.size} channels", calls.size <= 12)
+            main.await { discovery.checkedKeys.contains(game.key) }
+            assertEquals("No channel is asked twice", calls.size, calls.toSet().size); assertEquals(60, calls.size)
+        } finally { discovery.close() }
+    }
+    @Test fun aCardStopsLookingAfterItsLikelyChannelsOrAFailureWhileTheSearchGoesOn() {
+        val main = MainQueue(); var rounds = 0; val checking = mutableListOf<String?>(); var atThird: Set<String>? = null; var failed: Set<String>? = null
+        val feeds = (1..60).map { channel.copy(id = "xc:$it", name = "Feed $it", group = "Other", url = "https://example.com/live/user/pass/$it.ts") }
+        val unrelated = listing().copy(title = "Other programme", start = game.start - 4 * 3600000, end = game.start - 3 * 3600000)
+        lateinit var discovery: SportsReplayDiscovery
+        discovery = SportsReplayDiscovery({ _, _, _, _, _ -> if (++rounds == 3) atThird = discovery.triedKeys }, checking::add, main::post, { initial }, { _, _, _ -> listOf(unrelated) })
+        try {
+            discovery.update(source, 1, Guide(feeds, emptyMap()), listOf(game), game, true)
+            main.await { discovery.checkedKeys.contains(game.key) }
+            assertEquals(setOf(game.key), atThird); assertTrue(rounds >= 10)
+            assertNull("The deeper search shows no bar", checking.last())
+        } finally { discovery.close() }
+        val broken = SportsReplayDiscovery({ _, _, _, _, _ -> failed = emptySet() }, {}, main::post, { initial }, { _, _, _ -> error("Offline fixture") })
+        try {
+            broken.update(source, 1, Guide(listOf(channel), emptyMap()), listOf(game), game, true)
+            main.await { failed != null }
+            assertEquals("A provider that does not answer leaves no bar", setOf(game.key), broken.triedKeys); assertTrue(broken.checkedKeys.isEmpty())
+        } finally { broken.close() }
+    }
+    @Test fun otherStreamsAndOtherVersionsOfTheLiveStreamAreCheckedBeforeTheRestOfTheArchive() {
+        val main = MainQueue(); val results = mutableListOf<Result>(); val calls = ConcurrentLinkedQueue<String>()
+        val others = (1..40).map { channel.copy(id = "xc:$it", name = "ESPN $it", url = "https://example.com/live/user/pass/$it.ts") }
+        val live = channel.copy(id = "xc:90", name = "4K: Arena Sports UHD", catchupDays = 0)
+        val version = channel.copy(id = "xc:91", name = "Arena Sports HD", group = "Other")
+        val lead = channel.copy(id = "xc:92", name = "Regional Feed", group = "Other")
+        val discovery = SportsReplayDiscovery({ _, generation, game, replay, checked -> results.add(Result(generation, game, replay, checked)) }, {},
+            main::post, { initial }, { _, candidate, _ -> calls.add(candidate.id); if (candidate.id == lead.id) listOf(listing()) else listOf(listing().copy(title = "Other programme")) },
+            knownFeeds = { setOf(live.id) }, leads = { setOf(lead.id) })
+        try {
+            discovery.update(source, 1, Guide(others + live + version + lead, emptyMap()), listOf(game), game, true)
+            main.await { results.any { it.replays.isNotEmpty() } }
+            assertEquals(lead, results.last().replays.single().channel)
+            assertTrue("Asked ${calls.toList()}", calls.size <= 6 && version.id in calls)
+        } finally { discovery.close() }
+    }
+    @Test fun holdingKeepsTheBatchUnderWayAndStartsNoOther() {
+        val main = MainQueue(); val results = mutableListOf<Result>(); val started = CountDownLatch(1); val release = CountDownLatch(1); val calls = AtomicInteger()
+        val feeds = (1..12).map { channel.copy(id = "xc:$it", url = "https://example.com/live/user/pass/$it.ts") }
+        val discovery = SportsReplayDiscovery({ _, generation, game, replay, checked -> results.add(Result(generation, game, replay, checked)) }, {},
+            main::post, { initial }, { _, _, _ -> calls.incrementAndGet(); started.countDown(); release.await(2, TimeUnit.SECONDS); emptyList() })
+        try {
+            discovery.update(source, 1, Guide(feeds, emptyMap()), listOf(game), game, true)
+            assertTrue(started.await(2, TimeUnit.SECONDS)); discovery.hold(); release.countDown()
+            main.await { results.size == 1 }; Thread.sleep(100); main.drain()
+            assertEquals(6, calls.get()); assertEquals(1, results.size)
+            discovery.update(source, 1, Guide(feeds, emptyMap()).copy(channels = feeds), listOf(game), game, true)
+            main.await { results.last().checked }; assertEquals(12, calls.get())
+        } finally { release.countDown(); discovery.close() }
+    }
+
     @Test fun withNoListingAnywhereTheStreamThatCarriedTheGameLiveIsItsReplay() {
         val main = MainQueue(); val results = mutableListOf<Result>()
         val event = channel.copy(id = "xc:7", name = "NFL 05: Seahawks vs 49ers")
