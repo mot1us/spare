@@ -144,6 +144,7 @@ class MainActivity : Activity() {
                             if (epgSavePending && epgSaveQuiet && !quiet) cancelEpgSave()
                             if (!epgSavePending) { epgSavePending = true; epgSaveQuiet = quiet; handler.postDelayed(cacheEpg, if (quiet) 300000 else 30000) }
                             if (guideVisible) adapter.refreshRows()
+                            library.historyGuideChanged()
                             if (guideVisible && sportsVisible) scheduleSports() else (if (guideVisible) focused ?: current else current)?.let(::showInfo)
                             if (details.isVisible) refreshDetails()
                         } else updates.forEach { (id, update) -> if (id !in pendingEpg) pendingEpg[id] = update }
@@ -1410,6 +1411,8 @@ class MainActivity : Activity() {
         library = LibraryController(this, store, ::button, { sources.firstOrNull { it.id == browsePlaylist && it.enabled } ?: source }, { guide }, ::playOnDemand, ::closeLibrary, { id -> sources.firstOrNull { it.id == id && it.enabled } }, { channel -> owner(channel) }, ::enabledSources)
         library.panel.navigation = { ++focusEpoch; (if (library.browsingCatchup) guideMode else libraryButton).requestFocus() }
         library.catchupClosed = ::returnToLiveChannel
+        library.historyMoved = ::scheduleEpg
+        library.panel.channelMoved = ::scheduleEpg
         idleBrowse = IdleBrowse(this, workers.pool("idle-browse", background = true), library.repository) { scores ->
             if (liveSportsDay == null && !liveSportsChecking && (scores.checked >= liveSports.checked || scores.leagues.any { it !in liveSports.leagues })) {
                 liveSports = liveSports.mergeRefresh(scores)
@@ -2312,7 +2315,9 @@ class MainActivity : Activity() {
     }
     private fun scheduleEpg() { handler.removeCallbacks(fetchVisibleEpg); handler.postDelayed(fetchVisibleEpg, 250) }
     private fun collectVisibleEpg() {
-        if (!started || library.opened || onDemand != null || multiview.active || enabledSources().none { it.kind == "xtream" }) return
+        val browsing = library.browsingHistory
+        if (!started || library.opened && !browsing || onDemand != null || multiview.active || enabledSources().none { it.kind == "xtream" }) return
+        if (browsing) { library.historyAhead().let { (channels, seen) -> epgWanted = channels; epgUrgent = seen }; pumpEpg(); return }
         if (!guideVisible || sportsVisible || searchPanel.isVisible) { pumpEpg(); return }
         val channels = adapter.channels
         val layout = list.layoutManager as LinearLayoutManager
@@ -2331,23 +2336,24 @@ class MainActivity : Activity() {
         pumpEpg()
     }
     private fun pumpEpg() {
-        if (closed || !started || library.opened || onDemand != null || multiview.active) return
+        val browsing = library.browsingHistory
+        if (closed || !started || library.opened && !browsing || onDemand != null || multiview.active) return
         val epoch = generation; val now = System.currentTimeMillis()
         if (sportsVisible && guideVisible && now < sportsBackoffUntil) return
         // Re-evaluate the visible screen after each completed request. A previous guide view must not keep filling rows behind another screen.
         val readingGuide = guideVisible && !sportsVisible && !searchPanel.isVisible
         val wanted = when {
-            readingGuide -> epgWanted
+            readingGuide || browsing -> epgWanted
             guideVisible && sportsVisible && sportsPanel.watching -> (listOfNotNull(current) + sportsChannels).distinctBy(guide::key).take(5)
             else -> listOfNotNull(current)
         }
-        val urgent = if (readingGuide) epgUrgent else wanted.size
+        val urgent = if (readingGuide || browsing) epgUrgent else wanted.size
         fun depth(channel: Channel) = if (sportsVisible && guideVisible) 4 else if (guideVisible && guideTimeline.ahead(channel.id)) 72 else 24
         fun needs(channel: Channel): Boolean {
             val selected = owner(channel) ?: return false
             if (selected.id in restoringProgrammes) return false
             if (!providerEpgFor(selected, channel, now)) return false
-            val target = if (sportsVisible && guideVisible) now else maxOf(now, guideTimeline.start(channel.id)) + 30 * 60000L
+            val target = if (sportsVisible && guideVisible || browsing) now else maxOf(now, guideTimeline.start(channel.id)) + 30 * 60000L
             val missing = guide.at(channel, now) == null || (!(sportsVisible && guideVisible) && (guide.programmes[guide.key(channel)].orEmpty().maxOfOrNull { it.end } ?: 0) < target)
             return (channel.id in sportsForcedEpg || missing) && (now - (epgCheckedAt[channel.id] ?: 0) >= 5 * 60000L || depth(channel) > (epgDepth[channel.id] ?: 0))
         }

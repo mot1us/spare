@@ -3,6 +3,9 @@
 # "New: …" for something added, "Fixed: …" for a bug fix. Plain words, no technical detail.
 # scripts/version.py fails if the current version has no entry here.
 
+## 0.68.3
+Fixed: Browsing channels in Hold Left shows programmes almost at once, not “No titles to show” while loading.
+
 ## 0.68.2
 New: Spare also offers a new update when you come back to it, not only when it starts fresh.
 

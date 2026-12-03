@@ -846,7 +846,7 @@ class LibraryController(private val activity: Activity, private val store: Secur
         panel.submit(channels.map { channel -> BrowserRow(channel.id, channel.name, "${channel.catchupDays} days · ${channel.group}") { openCatchup(channel) } }, channels.associate { it.id to it.group }, posters = false); panel.focusRows()
     }
     fun openCatchup(channel: Channel, direct: Boolean = false) {
-        historySection = null
+        leaveHistory()
         selectPlaylist(sourceFor(channel))
         directCatchup = direct
         detailItem = null; panel.favoriteTitle(null, false); panel.archiveMode(true)
@@ -877,7 +877,7 @@ class LibraryController(private val activity: Activity, private val store: Secur
      * viewer was browsing) stand beside it, as in the guide: the one under the cursor shows its programmes, OK watches it.
      */
     fun openHistory(channel: Channel, section: HistorySection?) {
-        historySection = null; historyLoaded.clear()
+        leaveHistory()
         detailItem = null; panel.favoriteTitle(null, false); panel.archiveMode(true)
         historySection = section ?: HistorySection("", emptyList(), channel.id) {}
         section?.let { shown ->
@@ -887,16 +887,73 @@ class LibraryController(private val activity: Activity, private val store: Secur
             }, selected = { historyPage(it, focus = false) }, picked = shown.watch)
         }
         historyPage(channel, focus = true)
+        historyMoved?.invoke()
     }
     /** What the viewer was browsing when Hold Left opened the list; [playing] is the channel on screen. */
     class HistorySection(val title: String, val channels: List<Channel>, val playing: String, val watch: (Channel) -> Unit)
     private var historySection: HistorySection? = null
-    /** Provider listings read while the list is open, so going back to a channel shows them at once. */
-    private val historyLoaded = linkedMapOf<String, Pair<List<Programme>, Set<Long>>>()
-    private val historyRequest = Runnable { historyWanted?.let { work -> historyWanted = null; request(work) } }
-    private var historyWanted: ((Int) -> Unit)? = null
+    /** Hold Left is open with channels beside the programmes: their guide is read ahead, the ones on screen first. */
+    val browsingHistory get() = opened && archive != null && historySection?.channels?.isNotEmpty() == true
+    /** The channels to read ahead, and how many of them are on screen. */
+    fun historyAhead(): Pair<List<Channel>, Int> = panel.channelsAround()
+    /** The cursor moved along the channels. */
+    var historyMoved: (() -> Unit)? = null
+    /** The guide gained programmes: the channels name what is on, and a list still waiting for its provider fills. */
+    fun historyGuideChanged() { if (browsingHistory) { panel.refreshChannelNotes(); historySaved?.invoke() } }
+    private var historySaved: (() -> Unit)? = null
+    private var historyAnswered: ((Throwable?) -> Unit)? = null
+    /** Provider listings of the channels passed and the ones beside them, so their lists show at once. */
+    private class HistoryListing(val entries: List<Programme>, val archived: Set<Long>, val at: Long)
+    private val historyLoaded = linkedMapOf<String, HistoryListing>()
+    private val historyReading = mutableMapOf<String, java.util.concurrent.Future<*>>()
+    private val historyFailed = mutableSetOf<String>()
+    private val historyWorker = Executors.newFixedThreadPool(3, namedThreads("library-history"))
+    private var historyNeighbours = true
+    private var historyStep = 1
+    private val historyRequest = Runnable { archive?.let { channel -> if (opened && historySection != null) selectedSource()?.let { readHistory(it, channel) } } }
+    private fun historyListing(id: String) = historyLoaded[id]?.takeIf { System.currentTimeMillis() - it.at < HISTORY_KEPT_MS }
+    private fun readable(source: Source?, channel: Channel) = source?.kind == "xtream" && channel.nativeId.matches(Regex("xc:[0-9]{1,20}"))
+    private fun readHistory(selected: Source, channel: Channel) {
+        if (historyListing(channel.id) != null || channel.id in historyReading) return
+        var reading: java.util.concurrent.Future<*>? = null
+        reading = historyWorker.submit {
+            val result = runCatching { Catchup.history(selected, channel, ProgrammeHistory.days(channel)) }
+            handler.post {
+                if (destroyed || historyReading[channel.id] !== reading) return@post
+                historyReading.remove(channel.id)
+                result.onSuccess { (entries, archived) ->
+                    historyLoaded.remove(channel.id); historyLoaded[channel.id] = HistoryListing(entries, archived, System.currentTimeMillis())
+                    while (historyLoaded.size > 48) historyLoaded.remove(historyLoaded.keys.first())
+                }.onFailure { failure ->
+                    historyFailed.add(channel.id)
+                    // A provider that refuses or is busy is asked only for the channel under the cursor.
+                    if ((failure as? HttpFailure)?.status in setOf(401, 403, 429, 503)) historyNeighbours = false
+                }
+                if (archive?.id == channel.id) historyAnswered?.invoke(result.exceptionOrNull())
+                readNeighbours()
+            }
+        }
+        historyReading[channel.id] = reading
+    }
+    /** Once the channel shown is in, the ones beside it, one at a time and the way the cursor moves first. */
+    private fun readNeighbours() {
+        val shown = archive ?: return; val channels = historySection?.channels ?: return
+        if (!opened || !historyNeighbours || historyReading.isNotEmpty() || historyListing(shown.id) == null) return
+        val at = channels.indexOfFirst { it.id == shown.id }; if (at < 0) return
+        val next = listOf(at + historyStep, at - historyStep, at + 2 * historyStep).mapNotNull(channels::getOrNull)
+            .firstOrNull { it.id !in historyFailed && historyListing(it.id) == null && readable(sourceFor(it), it) } ?: return
+        sourceFor(next)?.let { readHistory(it, next) }
+    }
+    private fun leaveHistory() {
+        handler.removeCallbacks(historyRequest); historySection = null; historySaved = null; historyAnswered = null
+        historyReading.values.forEach { it.cancel(true) }; historyReading.clear(); historyFailed.clear(); historyNeighbours = true; historyStep = 1
+    }
     private fun historyPage(channel: Channel, focus: Boolean) {
-        handler.removeCallbacks(historyRequest); historyWanted = null
+        handler.removeCallbacks(historyRequest)
+        historySection?.channels?.let { list ->
+            val before = list.indexOfFirst { it.id == archive?.id }; val at = list.indexOfFirst { it.id == channel.id }
+            if (before >= 0 && at >= 0 && at != before) historyStep = if (at > before) 1 else -1
+        }
         selectPlaylist(sourceFor(channel))
         directCatchup = true
         val section = historySection
@@ -911,7 +968,7 @@ class LibraryController(private val activity: Activity, private val store: Secur
         fun show(programmes: List<Programme>, archived: Set<Long>?, message: String, busy: Boolean, first: Boolean) {
             val now = System.currentTimeMillis()
             val entries = ProgrammeHistory.entries(channel, programmes, archived, selected.allowHttp, now)
-            panel.page(title, if (entries.isEmpty() && !busy) "The guide has no programmes for this channel." else message, busy)
+            panel.page(title, if (entries.isEmpty() && !busy) NO_PROGRAMMES else message, busy)
             val next = entries.firstOrNull { it.state == ProgrammeHistory.State.LATER }
             val rows = entries.map { entry ->
                 BrowserRow(key(entry), entry.programme.title, ProgrammeHistory.detail(entry, now), description = entry.programme.description,
@@ -928,26 +985,35 @@ class LibraryController(private val activity: Activity, private val store: Secur
             val browsing = panel.channelsFocused
             // While the viewer is on the channels, the list keeps to what is on now as older programmes arrive above it.
             val start = if (first || browsing) ProgrammeHistory.focus(entries)?.let(::key) else null
-            panel.submit(rows, entries.associate { key(it) to it.day }, reset = first, posters = false, focusKey = start)
+            panel.submit(rows, entries.associate { key(it) to it.day }, reset = first, posters = false, focusKey = start, nothing = NO_PROGRAMMES)
             if (focus && !browsing) panel.focusRows() else if (!browsing && !first) panel.focusRows() else if (start != null) panel.showRow(start)
         }
-        val cached = guide().programmes[guide().key(channel)].orEmpty()
-        val xtream = selected.kind == "xtream" && channel.nativeId.matches(Regex("xc:[0-9]{1,20}"))
+        fun saved() = guide().programmes[guide().key(channel)].orEmpty()
+        val xtream = readable(selected, channel)
         val hint = if (section == null || section.playing == channel.id) HISTORY_HINT else HISTORY_OTHER_HINT
-        historyLoaded[channel.id]?.let { (entries, archived) -> show(GuideHistory.merge(cached, entries, days, System.currentTimeMillis()), archived, hint, false, true); return }
-        show(cached, null, if (xtream) "Loading this channel's programmes…" else hint, xtream, true)
-        if (!xtream) return
-        // Only a channel the cursor rests on asks its provider.
-        historyWanted = { token ->
-            runCatching { Catchup.history(selected, channel, days) }
-                .onSuccess { (entries, archived) -> ui(token) {
-                    historyLoaded[channel.id] = entries to archived
-                    while (historyLoaded.size > 16) historyLoaded.remove(historyLoaded.keys.first())
-                    show(GuideHistory.merge(cached, entries, days, System.currentTimeMillis()), archived, hint, false, false)
-                } }
-                .onFailure { failure -> ui(token) { show(cached, null, "Using saved guide · ${SourceErrors.message(failure)}", false, false) } }
+        val token = epoch
+        fun full(first: Boolean): Boolean {
+            val listing = historyListing(channel.id) ?: return false
+            historySaved = null
+            show(GuideHistory.merge(saved(), listing.entries, days, System.currentTimeMillis()), listing.archived, hint, false, first)
+            return true
         }
-        if (focus) historyRequest.run() else handler.postDelayed(historyRequest, 400)
+        historySaved = null; historyAnswered = null
+        if (full(first = true)) { readNeighbours(); return }
+        val cached = saved()
+        show(cached, null, if (xtream) HISTORY_LOADING else hint, xtream, true)
+        // The guide's quick answer (what is on and next) can come before the provider's whole listing.
+        if (cached.isEmpty()) historySaved = {
+            val entries = saved()
+            if (token == epoch && opened && entries.isNotEmpty()) { historySaved = null; show(entries, null, if (xtream) HISTORY_LOADING else hint, xtream, true) }
+        }
+        if (!xtream) return
+        historyAnswered = { failure ->
+            if (token == epoch && opened && !full(first = false)) show(saved(), null, "Using saved guide · ${SourceErrors.message(failure ?: java.io.IOException())}", false, false)
+        }
+        // A channel passed on the way to another is not asked for.
+        historyFailed.remove(channel.id)
+        if (focus) historyRequest.run() else handler.postDelayed(historyRequest, 150)
     }
     /** Library from the main menu: back to the section, rows position, category grid or series you left. */
     fun resume() {
@@ -970,7 +1036,7 @@ class LibraryController(private val activity: Activity, private val store: Secur
         } else open(if (item?.kind == "episode") "series" else kind)
     }
     fun next(item: OnDemand) = playingEpisodes.indexOfFirst { it.id == item.id }.takeIf { it >= 0 }?.let { playingEpisodes.getOrNull(it + 1) }
-    fun refresh() { val selected = selectedSource() ?: return; when { archive != null -> { val shown = archive!!; if (directCatchup && historySection != null) { historyLoaded.remove(shown.id); historyPage(shown, focus = true) } else openCatchup(shown, directCatchup) } parentSeries != null -> episodes(selected, parentSeries!!, force = true); kind == "favorites" -> { displayFavorites(); checkFavoriteEpisodes(selected, true) }; kind == "upnext" && parentSeries == null -> upNext(selected, force = true); kind in setOf("movie", "series") && selected.kind == "xtream" -> catalog(selected, kind, true); else -> open(kind) } }
+    fun refresh() { val selected = selectedSource() ?: return; when { archive != null -> { val shown = archive!!; if (directCatchup && historySection != null) { historyLoaded.remove(shown.id); historyReading.remove(shown.id)?.cancel(true); historyPage(shown, focus = true) } else openCatchup(shown, directCatchup) } parentSeries != null -> episodes(selected, parentSeries!!, force = true); kind == "favorites" -> { displayFavorites(); checkFavoriteEpisodes(selected, true) }; kind == "upnext" && parentSeries == null -> upNext(selected, force = true); kind in setOf("movie", "series") && selected.kind == "xtream" -> catalog(selected, kind, true); else -> open(kind) } }
     fun back() {
         when {
             directCatchup -> { directCatchup = false; dismiss(); (catchupClosed ?: closed).invoke() }
@@ -984,7 +1050,7 @@ class LibraryController(private val activity: Activity, private val store: Secur
     }
     fun dismiss() {
         keptWhole?.cancel(true); keptWhole = null
-        handler.removeCallbacks(historyRequest); historyWanted = null; historySection = null; historyLoaded.clear()
+        leaveHistory()
         favoriteTask?.cancel(true); ++favoriteEpoch; checkingFavorites = false
         fromBeginning = false; startEpisode = null; pageTask?.cancel(true); ++pageEpoch
         panel.stopCatalog(); panel.hideKeyboard(); panel.pauseImages(); panel.visibility = View.GONE; task?.cancel(true); ++epoch
@@ -993,6 +1059,7 @@ class LibraryController(private val activity: Activity, private val store: Secur
         disk.execute { repository.release(ended) }
     }
     fun invalidateProvider(id: String) {
+        leaveHistory(); historyLoaded.clear()
         cancelStart(); ++epoch; task?.cancel(true); favoriteTask?.cancel(true); ++favoriteEpoch
         catalogImports.values.forEach { it.cancel(true) }; catalogImports.clear(); catalogGenerations.clear()
         pageTask?.cancel(true); ++pageEpoch; activeSnapshot = null; activeCatalog = ""
@@ -1000,12 +1067,15 @@ class LibraryController(private val activity: Activity, private val store: Secur
         parentSeries = null; detailItem = null; episodeList = emptyList(); playingEpisodes = emptyList()
         favoriteSource = ""; favoriteState = LibraryFavorites(); refreshTried.keys.removeAll { it.startsWith("$id:") }; repository.invalidate(id)
     }
-    fun destroy() { refresher.shutdownNow(); wholeKeeper.shutdownNow(); repository.close(); cancelStart(); favoriteTask?.cancel(true); favoriteWorker.shutdownNow(); catalogImports.values.forEach { it.cancel(true) }; pageTask?.cancel(true); catalogReader.shutdownNow(); panel.closeImages(); disk.shutdown(); positions.shutdownNow(); destroyed = true; task?.cancel(true); worker.shutdownNow(); handler.removeCallbacksAndMessages(null) }
+    fun destroy() { leaveHistory(); historyWorker.shutdownNow(); refresher.shutdownNow(); wholeKeeper.shutdownNow(); repository.close(); cancelStart(); favoriteTask?.cancel(true); favoriteWorker.shutdownNow(); catalogImports.values.forEach { it.cancel(true) }; pageTask?.cancel(true); catalogReader.shutdownNow(); panel.closeImages(); disk.shutdown(); positions.shutdownNow(); destroyed = true; task?.cancel(true); worker.shutdownNow(); handler.removeCallbacksAndMessages(null) }
     companion object {
         /** A failed background refresh is tried again after this long, at the next visit to the rows. */
         const val REFRESH_RETRY = 30 * 60000L
         /** A catalog read from this TV usually opens faster than this; only a slower one shows the loading steps. */
         const val LOADING_DELAY_MS = 300L
+        private const val HISTORY_LOADING = "Loading this channel's programmes…"
+        private const val NO_PROGRAMMES = "The guide has no programmes for this channel."
+        private const val HISTORY_KEPT_MS = 10 * 60000L
         const val HISTORY_HINT = "OK plays a programme marked Catch-up · OK on Live returns to the channel"
         const val HISTORY_OTHER_HINT = "OK plays a programme marked Catch-up · OK on Live watches this channel"
         /** How long the loading steps wait for a whole Movies or Series list before Library opens a category at a time. */

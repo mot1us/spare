@@ -93,6 +93,8 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
     private var channelPicked: ((Channel) -> Unit)? = null
     private var channelWaiting: Channel? = null
     /** The programmes follow the cursor once it rests: a held key only passes over the channels. */
+    /** The cursor is on another channel. */
+    var channelMoved: (() -> Unit)? = null
     private val channelSettled = Runnable { channelWaiting?.let { waiting -> channelWaiting = null; showChannel(waiting) } }
     private var channelSelected: ((Channel) -> Unit)? = null
     private val rows = VerticalGridView(context).apply { preserveFocusAfterLayout = false; setNumColumns(PosterGridLayout.COLUMNS); itemAnimator = null; overScrollMode = OVER_SCROLL_NEVER; tag = "library-items"; recycledViewPool.setMaxRecycledViews(0, PosterGridLayout.COLUMNS * 4)
@@ -294,13 +296,13 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
                 val channel = channelRows[position]; val note = channelNote(channel)
                 holder.text.background = GuideTheme.background(resources.displayMetrics.density, 0x44323D4B)
                 holder.text.setTextColor(GuideTheme.ink()); holder.text.typeface = AppFont.face(); holder.text.textSize = 13f * GuideTheme.textScale
-                holder.text.text = if (note.isEmpty()) channel.name else android.text.SpannableString("${channel.name}\n$note").apply { setSpan(android.text.style.RelativeSizeSpan(.8f), channel.name.length, length, 0) }
+                holder.text.text = channelLabel(channel, note)
                 holder.text.tag = "history-channel:${channel.id}"; holder.text.isSelected = channel.id == channelShown
-                holder.text.contentDescription = "Channel · ${channel.name}" + if (note.isEmpty()) "" else ". $note"
+                holder.text.contentDescription = channelDescription(channel, note)
                 holder.text.setOnClickListener { channelPicked?.invoke(channel) }
                 holder.text.setOnFocusChangeListener { _, active -> if (active) {
                     ++focusEpoch; pending = null; catalogFocusRequested = false
-                    channelWaiting = channel; searchHandler.removeCallbacks(channelSettled); searchHandler.postDelayed(channelSettled, 250)
+                    channelWaiting = channel; searchHandler.removeCallbacks(channelSettled); searchHandler.postDelayed(channelSettled, 120); channelMoved?.invoke()
                 } }
             }
         }
@@ -384,11 +386,12 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
         layoutParams = RecyclerView.LayoutParams(-1, dp(height)).apply { bottomMargin = dp(5) }
         setOnFocusChangeListener { _, active -> if (active) { ++focusEpoch; pending = null } }
     }
-    fun page(title: String, detail: String, busy: Boolean) { heading.text = title; message.text = detail; loading.isVisible = busy && (archive || nostalgiaLoading && shownRows.isEmpty() && !shelvesShown && !detailPane.isVisible) }
+    fun page(title: String, detail: String, busy: Boolean) { listBusy = busy && archive; heading.text = title; message.text = detail; loading.isVisible = busy && (archive || nostalgiaLoading && shownRows.isEmpty() && !shelvesShown && !detailPane.isVisible) }
     fun confirmation(value: String) { message.text = value; message.announceForAccessibility(value) }
     @SuppressLint("NotifyDataSetChanged")
     /** [focusKey]: the row the cursor starts on. */
-    fun submit(values: List<BrowserRow>, groups: Map<String, String> = emptyMap(), reset: Boolean = true, posters: Boolean = true, initialGroup: String? = null, allTitle: String = "All", focusKey: String? = null) {
+    fun submit(values: List<BrowserRow>, groups: Map<String, String> = emptyMap(), reset: Boolean = true, posters: Boolean = true, initialGroup: String? = null, allTitle: String = "All", focusKey: String? = null, nothing: String = "No titles to show.") {
+        nothingText = nothing
         stopCatalog(); showGrid(); shelfPicked = null
         allCategoryTitle = allTitle
         browse()
@@ -423,8 +426,16 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
         if (!detailPane.isVisible && seriesSpot == null) { spotKey = null; spotMode() }
         shownRows = allRows.filter { (group == null || rowGroups[it.key] == group) && (query.isEmpty() || it.searchKey.contains(query)) }
         rows.adapter?.notifyDataSetChanged()
-        empty.visibility = if (shownRows.isEmpty()) VISIBLE else GONE; empty.text = if (allRows.isEmpty()) "No titles to show." else "No matching titles."
+        searchHandler.removeCallbacks(stillLoading)
+        empty.visibility = if (shownRows.isEmpty()) VISIBLE else GONE
+        // A list still being read is not an empty one. A quick answer needs no words at all.
+        val waiting = allRows.isEmpty() && listBusy
+        empty.text = if (waiting) "" else if (allRows.isEmpty()) nothingText else "No matching titles."
+        if (waiting) searchHandler.postDelayed(stillLoading, 700)
     }
+    private var listBusy = false
+    private var nothingText = "No titles to show."
+    private val stillLoading = Runnable { if (listBusy && shownRows.isEmpty()) empty.text = "Loading…" }
 
     fun clearCategorySelection() {
         rememberAnchor(); group = null; rememberedKey = null
@@ -622,6 +633,28 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
         if (shown) channelRows.indexOfFirst { it.id == current }.takeIf { it >= 0 }?.let(channelList::setSelectedPosition)
     }
     val channelsFocused get() = channelList.hasFocus()
+    private fun channelLabel(channel: Channel, note: String): CharSequence = if (note.isEmpty()) channel.name else
+        android.text.SpannableString("${channel.name}\n$note").apply { setSpan(android.text.style.RelativeSizeSpan(.8f), channel.name.length, length, 0) }
+    private fun channelDescription(channel: Channel, note: String) = "Channel · ${channel.name}" + if (note.isEmpty()) "" else ". $note"
+    /** What is on now, for the channels on screen; rebinding their rows would take the cursor off them. */
+    fun refreshChannelNotes() {
+        for (at in 0 until channelList.childCount) {
+            val view = channelList.getChildAt(at) as? TextView ?: continue
+            val channel = channelRows.getOrNull(channelList.getChildAdapterPosition(view)) ?: continue
+            val note = channelNote(channel); val text = channelLabel(channel, note)
+            if (view.text.toString() != text.toString()) { view.text = text; view.contentDescription = channelDescription(channel, note) }
+        }
+    }
+    /** The channel under the cursor, the others on screen, then the ones the cursor comes to next; and how many are on screen. */
+    fun channelsAround(): Pair<List<Channel>, Int> {
+        if (channelRows.isEmpty()) return emptyList<Channel>() to 0
+        val cursor = channelList.selectedPosition.coerceIn(0, channelRows.lastIndex)
+        val seen = (0 until channelList.childCount).map { channelList.getChildAdapterPosition(channelList.getChildAt(it)) }.filter { it in channelRows.indices }.sorted()
+        val first = seen.firstOrNull() ?: cursor; val last = seen.lastOrNull() ?: cursor
+        val visible = (listOf(cursor) + seen).distinct()
+        val ahead = (1..24).flatMap { listOf(last + it, if (it <= 12) first - it else -1) }.filter { it in channelRows.indices }
+        return (visible + ahead).distinct().map(channelRows::get) to visible.size
+    }
     private fun settleChannel() { searchHandler.removeCallbacks(channelSettled); channelSettled.run() }
     private fun showChannel(channel: Channel) {
         if (channel.id == channelShown || !channelPane.isVisible) return

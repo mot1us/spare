@@ -921,6 +921,62 @@ class SpareDeviceTest {
         }
     }
 
+    /** Owner report: "No titles to show" for seconds on each channel the guide had nothing saved for. */
+    @Test fun holdingLeftShowsChannelsWithoutASavedGuideAtOnce() {
+        FixtureServer(historyListings = true, longVideo = true, parallelClients = true, historySlowMs = 2500).use { server ->
+            val source = Source(name = "Slow history fixture", kind = "xtream", url = server.base, username = "test", password = "test-secret", allowHttp = true)
+            val channels = (1..6).map { Channel("xc:$it", "News channel $it", "News", "${server.base}/live/test/test-secret/$it.mp4", catchupDays = 3, catchupMode = "xc") }
+            store.saveSources(listOf(source)); store.active = source.id
+            val now = System.currentTimeMillis()
+            store.cache(source, Guide(channels, mapOf("xc:1" to listOf(Programme("xc:1", "Saved programme", now - 600000, now + 1800000))))); store.markPlaylistRefreshed(source)
+            fun onChannel(activity: MainActivity, n: Int) = generateSequence(activity.currentFocus) { it.parent as? View }.any { it.tag == "history-channel:xc:$n" }
+            fun programmes(activity: MainActivity) = activity.window.decorView.findViewWithTag<RecyclerView>("library-items").let { list -> (0 until list.childCount).map { (list.getChildAt(it).tag as? String).orEmpty() } }
+            fun note(activity: MainActivity, n: Int) = activity.window.decorView.findViewWithTag<TextView>("history-channel:xc:$n")?.text?.toString().orEmpty().substringAfter('\n', "")
+            fun emptyText(activity: MainActivity) = activity.window.decorView.findViewWithTag<TextView>("library-empty").let { if (it.isShown) it.text.toString() else "" }
+            fun asked(n: Int) = server.historyTargets.any { it.endsWith("stream_id=$n") }
+            try { ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.isPlaying == true && channelList(it)?.isShown != true }
+                fun atOnce(ready: (MainActivity) -> Boolean) { val began = android.os.SystemClock.uptimeMillis(); waitFor(scenario, ready); val took = android.os.SystemClock.uptimeMillis() - began; assertTrue("Took $took ms", took < 1500) }
+                val down = android.os.SystemClock.uptimeMillis()
+                instrumentation.sendKeySync(KeyEvent(down, down, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, 0))
+                Thread.sleep(ViewConfiguration.getLongPressTimeout() + 400L)
+                instrumentation.sendKeySync(KeyEvent(down, android.os.SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_LEFT, 0))
+                // The channels beside the programmes get what is on now without the cursor going there.
+                waitFor(scenario) { note(it, 2).isNotEmpty() && note(it, 4).isNotEmpty() }
+                device.pressDPadLeft(); waitFor(scenario) { onChannel(it, 1) }
+                // The next channel's whole listing is read ahead too.
+                waitFor(scenario) { asked(2) }
+                // Two on, before its listing: its programmes show at once and no empty message ever does.
+                device.pressDPadDown(); device.pressDPadDown()
+                val moved = android.os.SystemClock.uptimeMillis(); var shown = 0L
+                while (shown == 0L && android.os.SystemClock.uptimeMillis() - moved < 5000) {
+                    scenario.onActivity { activity ->
+                        assertTrue(emptyText(activity), emptyText(activity) in setOf("", "Loading…"))
+                        if (programmes(activity).let { p -> p.isNotEmpty() && p.all { it.startsWith("library-item:history:xc:3:") } }) shown = android.os.SystemClock.uptimeMillis() - moved
+                    }
+                    Thread.sleep(30)
+                }
+                assertTrue("Programmes after $shown ms", shown in 1..1500)
+                scenario.onActivity { assertTrue(onChannel(it, 3)) }
+                // Its whole listing arrives beside the cursor, then the next one's: going there shows it whole at once.
+                waitFor(scenario) { programmes(it).size >= 4 }
+                waitFor(scenario) { asked(4) && server.historyTargets.count() >= 3 }
+                Thread.sleep(3500)
+                device.pressDPadDown()
+                atOnce { a -> programmes(a).let { p -> p.size >= 4 && p.all { it.startsWith("library-item:history:xc:4:") } } }
+                scenario.onActivity { assertTrue(onChannel(it, 4)) }
+                // A channel the provider lists nothing for says so, but only once the provider has answered.
+                device.pressDPadDown()
+                waitFor(scenario) { emptyText(it) == "The guide has no programmes for this channel." }
+                scenario.onActivity { assertTrue(onChannel(it, 5)) }
+                // Never asked twice for the same channel while browsing back over it.
+                device.pressDPadUp()
+                atOnce { a -> programmes(a).let { p -> p.size >= 4 && p.all { it.startsWith("library-item:history:xc:4:") } } }
+                assertEquals(1, server.historyTargets.count { it.endsWith("stream_id=4") })
+            } } finally { store.saveSources(emptyList()); store.removeCache(source) }
+        }
+    }
+
     @Test fun libraryRowsBelowTheScreenReadTheirTitlesAndPostersAhead() {
         FixtureServer(libraryCategories = true, longVideo = true, parallelClients = true, shelfCategories = 12).use { server ->
             val source = Source(name = "Library fixture", kind = "xtream", url = server.base, username = "test", password = "test-secret", allowHttp = true)
@@ -8865,7 +8921,10 @@ class SpareDeviceTest {
         /** Movie 5501 drops its connection 16 seconds in, refuses the first reconnect with 403, then serves byte ranges. */
         private val droppingMovie: Boolean = false,
         /** Catch-up (timeshift) requests answer with this status, as a provider whose archive is down. */
-        private val archiveStatus: Int = 0) : AutoCloseable {
+        private val archiveStatus: Int = 0,
+        /** A slow provider: each archive listing takes this long, and channel 5 has no programmes at all. */
+        private val historySlowMs: Long = 0) : AutoCloseable {
+        val historyTargets = java.util.concurrent.ConcurrentLinkedQueue<String>()
         /** Holds the event category's answer until the test releases it. */
         val releaseEventNames = java.util.concurrent.CountDownLatch(1)
         /** Set during a test: every live and catch-up stream answers with this status, as a provider that has gone down. */
@@ -8963,7 +9022,8 @@ class SpareDeviceTest {
                         }
                         if (target.contains("action=get_series&") || target.endsWith("action=get_series")) vodImportTargets.add("series")
                         if (target.contains("get_vod_info")) movieDetailRequests.incrementAndGet()
-                        if (target.contains("get_simple_data_table")) archiveRequests.incrementAndGet()
+                        if (target.contains("get_simple_data_table")) { archiveRequests.incrementAndGet(); historyTargets.add(target); if (historySlowMs > 0) Thread.sleep(historySlowMs) }
+                        val nothingListed = historySlowMs > 0 && target.contains("stream_id=5")
                         if (slowEpisodes && target.contains("get_series_info")) { episodesRequested.countDown(); finishEpisodes.await(12, java.util.concurrent.TimeUnit.SECONDS) }
                         if (path == "/redirect.mp4" || path == "/redirect-relative.mp4") {
                             val location = if (path == "/redirect.mp4") "$base/redirect-relative.mp4" else "/channel1.mp4"
@@ -9010,6 +9070,7 @@ class SpareDeviceTest {
                                 else if (target.contains("get_vod_info")) """{"info":{"plot":"A provider-supplied film description.","cover_big":"$base/logo.png","releasedate":"2025-01-01","duration":"01:30:00","genre":"Drama"}}""".toByteArray()
                                 else if (target.contains("get_series_info")) """{"episodes":{"1":[{"id":201,"title":"Pilot","episode_num":1,"container_extension":"mp4"},{"id":202,"title":"Second episode","episode_num":2,"container_extension":"mp4"}]}}""".toByteArray()
                                 else if (target.contains("get_series")) """[{"series_id":1,"name":"Fixture series","category_id":"1"}]""".toByteArray()
+                                else if (nothingListed && (target.contains("get_simple_da") || target.contains("get_short_epg"))) """{"epg_listings":[]}""".toByteArray()
                                 else if (historyListings && target.contains("get_simple_data_table")) { val time = System.currentTimeMillis() / 1000
                                     """{"epg_listings":[{"title":"Archived fixture","start_timestamp":${time - 10800},"stop_timestamp":${time - 7200},"has_archive":1},{"title":"Not archived fixture","start_timestamp":${time - 7200},"stop_timestamp":${time - 3600},"has_archive":0},{"title":"Later fixture","start_timestamp":${time + 14400},"stop_timestamp":${time + 18000},"has_archive":0}]}""".toByteArray() }
                                 else if (target.contains("get_simple_data_table")) { val time = System.currentTimeMillis(); """{"epg_listings":[{"title":"${if (archivedSports) "NFL: Seattle Seahawks vs San Francisco 49ers" else "Archived fixture"}","start_timestamp":${(time - 7200000) / 1000},"stop_timestamp":${(time - 3600000) / 1000}}]}""".toByteArray() }

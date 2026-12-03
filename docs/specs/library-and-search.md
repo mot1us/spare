@@ -175,9 +175,14 @@ stream that was playing, with the game's other streams kept. Progress is not sav
 Hold Left while watching (`LibraryController.openHistory`) lists the channel's programmes. Beside
 them stand the channels of the section last browsed (category, Favorites, Local or All channels;
 the channel's own category when it is not in that section, as after Sports). Left from the
-programmes enters that column; the channel the cursor rests on (0.25 s) shows its saved guide, and
-0.4 s later its provider is asked once for the archive (16 channels are kept while the list is
-open); the list stays on the programme on now as older ones arrive. OK on a channel, or on its programme on now, watches it; Right enters its programmes and
+programmes enters that column; the channel the cursor rests on (0.12 s) shows its saved guide, and
+0.15 s later its provider is asked once for the archive; the list stays on the programme on now as
+older ones arrive. The guide's short per-channel reading (`get_short_epg`, at most three at once, with
+its pauses for a busy provider) covers the channels on screen, 24 below and 12 above, so a channel
+without a saved guide has what is on now before its archive answers. Once the shown channel's archive
+is in, the next channel, the one behind and the second next are read, one at a time; a refusal (401, 403,
+429, 503) stops that until the list reopens. Listings are kept for ten minutes (48 channels). A list
+still being read shows no empty message ("Loading…" after 0.7 s). OK on a channel, or on its programme on now, watches it; Right enters its programmes and
 Right again the days. Browsing keeps the picture playing; Back closes to it.
 
 Xtream archive listing tries `get_simple_data_table`, then the legacy spelling
@@ -224,3 +229,5 @@ establishes an exhaustive current provider inventory.
   archive (`SeriesCopiesTest`, `fromStartIsNotOfferedForAGameWithoutCatchup`).
 - 2026-12-02 (0.68.0): Hold Left browses the section's channels
   (`holdingLeftAlsoBrowsesTheOtherChannelsOfTheCategory`).
+- 2026-12-02 (0.68.3): Hold Left reads the channels around the cursor ahead
+  (`holdingLeftShowsChannelsWithoutASavedGuideAtOnce`).

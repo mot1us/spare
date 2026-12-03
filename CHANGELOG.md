@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.68.3 — 2026-12-02
+
+- Browsing channels in Hold Left shows their programmes almost at once (owner report; reproduced on an onn 4K Pro). A channel without a saved guide said "No titles to show" for seconds, because the guide's quick loading stopped while the list was open and only the provider's whole archive listing filled it. The quick loading now runs for the channels on screen and the next ones, the whole listings of the channels beside the cursor are read ahead one at a time, and listings are kept for ten minutes. A list still loading never says it is empty.
+
 ## 0.68.2 — 2026-12-02
 
 - Coming back to Spare also checks for an update and offers it, at most every two hours (owner request). Only a fresh start did, so a box that kept Spare running could go days without the offer. The check is one small request. A version answered with Later is not offered again until Spare starts fresh.
