@@ -54,18 +54,19 @@ class SportsCalendarPanel(context: Context, button: (String, () -> Unit) -> Butt
         dates.indexOf(day).takeIf { it >= 0 }?.let { index -> days.getOrNull(index)?.text = dayText(day) }
     }
     /** The month fill began: the heading says the days are still being counted until [setCounts] reports them all. */
-    fun fillStarted(total: Int) { fill = 0 to total; showHeading() }
-    /** A batch of day counts from the month fill, with how many of the month's [total] days are done. */
-    fun setCounts(batch: Map<LocalDate, Int>, done: Int, total: Int) {
+    fun fillStarted(total: Int) { fill = 0 to total; missingDays = 0; showHeading() }
+    private var missingDays = 0
+    /** A batch of day counts from the month fill: how many of its [total] days are done, and how many it gave up on ([missing]). */
+    fun setCounts(batch: Map<LocalDate, Int>, done: Int, total: Int, missing: Int = 0) {
         if (!opened) return
         batch.forEach { (day, games) -> setCount(day, games) }
-        fill = done to total; showHeading()
+        fill = done to total; missingDays = missing; showHeading()
     }
     private var fill: Pair<Int, Int>? = null
     private fun showHeading() {
         heading.text = "${league.uppercase()} CALENDAR"
         val (done, total) = fill ?: (0 to 0)
-        fillStatus.text = if (total > 0 && done < total) "Finding each day's games… $done of $total days" else ""
+        fillStatus.text = if (missingDays > 0) "$missingDays ${if (missingDays == 1) "day" else "days"} couldn't load · Refresh to retry" else if (total > 0 && done < total) "Finding each day's games… $done of $total days" else ""
     }
     private var dates = emptyList<LocalDate>()
     private val days = mutableListOf<Button>()
@@ -79,7 +80,7 @@ class SportsCalendarPanel(context: Context, button: (String, () -> Unit) -> Butt
     private val agendaStatus = label(11f).apply { setTextColor(Color.LTGRAY); maxLines = 2; tag = "calendar-games-status" }
     private val agendaProgress = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply { isIndeterminate = true; visibility = INVISIBLE; tag = "calendar-games-loading" }
     private val openDate = button("Open date in Sports") { choose(activeDate) }.apply { tag = "calendar-open-date" }
-    private val refresh = button("Refresh") { preview(activeDate, true) }.apply { tag = "calendar-refresh" }
+    private val refresh = button("Refresh") { preview(activeDate, true); if (missingDays > 0) refill() }.apply { tag = "calendar-refresh" }
     private val agenda = RecyclerView(context).apply { layoutManager = TvFocus.Layout(context); itemAnimator = null; overScrollMode = OVER_SCROLL_NEVER; tag = "calendar-games" }
     private class GameRow(val box: LinearLayout, val title: TextView, val detail: TextView, val logos: List<android.widget.ImageView>) : RecyclerView.ViewHolder(box)
     // The teams' logos, as on the Sports cards (same disk copies; decoded small for these rows).

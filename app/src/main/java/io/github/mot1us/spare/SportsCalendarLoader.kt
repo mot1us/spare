@@ -10,6 +10,8 @@ class SportsCalendarLoader(private val store: SecureStore,
     private val load: (LocalDate, Set<String>) -> LiveSportsSnapshot,
     private val update: (LocalDate, LiveSportsSnapshot, Boolean, Boolean) -> Unit) {
     private val handler = Handler(Looper.getMainLooper())
+    // The month fill's own: opening another day clears [handler], which dropped day counts waiting on it (issue #16).
+    private val fillHandler = Handler(Looper.getMainLooper())
     private val worker = Executors.newFixedThreadPool(1) { task -> Thread({ android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND); task.run() }, "spare-calendar") } as java.util.concurrent.ThreadPoolExecutor
     // Main thread only. Holds the month being filled (issue #16) plus a few days around it.
     private val cache = linkedMapOf<String, LiveSportsSnapshot>()
@@ -26,9 +28,12 @@ class SportsCalendarLoader(private val store: SecureStore,
      * [count] runs on the loading thread. [counted] gets the day counts in batches, at most about once a second, with how
      * many of the month's days are done: each batch redraws the calendar over the playing video, and on an onn 4K Pro a
      * redraw per day (with the day count computed on the screen thread) cost the video a frame now and then.
+     *
+     * A day that could not be loaded is asked again after a few seconds, twice at most; [counted]'s last value is how many
+     * days are still missing after that (0 until then).
      */
     fun prefetch(days: List<LocalDate>, from: LocalDate, leagues: Set<String>, count: (LocalDate, LiveSportsSnapshot) -> Int,
-        counted: (Map<LocalDate, Int>, Int, Int) -> Unit) {
+        counted: (Map<LocalDate, Int>, Int, Int, Int) -> Unit) {
         stopPrefetch(); if (closed || leagues.isEmpty()) return
         val token = prefetchEpoch; val now = System.currentTimeMillis(); val today = LocalDate.now()
         val order = days.distinct().sortedWith(compareBy({ kotlin.math.abs(java.time.temporal.ChronoUnit.DAYS.between(from, it)) }, { it }))
@@ -38,30 +43,44 @@ class SportsCalendarLoader(private val store: SecureStore,
         val total = order.size
         prefetchTask = prefetcher.submit {
             val batch = linkedMapOf<LocalDate, Int>(); var done = 0; var posted = 0L
-            fun post(final: Boolean) {
-                if (batch.isEmpty() && !final) return
+            fun post(missing: Int = 0) {
                 val counts = batch.toMap(); val finished = done; batch.clear(); posted = System.currentTimeMillis()
-                handler.post { if (!closed && token == prefetchEpoch) counted(counts, finished, total) }
+                fillHandler.post { if (!closed && token == prefetchEpoch) counted(counts, finished, total, missing) }
             }
             fun stopped() = Thread.currentThread().isInterrupted || token != prefetchEpoch
             saved.forEach { (day, snapshot) -> if (snapshot != null && day !in wanted) { runCatching { batch[day] = count(day, snapshot) }; done++ } }
-            post(wanted.isEmpty())
-            for (day in wanted) {
-                if (stopped()) return@submit
+            if (batch.isNotEmpty() || wanted.isEmpty()) post()
+            /** False when the day has nothing to show: not loaded, and no older copy. */
+            fun fill(day: LocalDate): Boolean {
                 val fresh = runCatching { load(day, leagues) }.getOrNull()
-                if (stopped()) return@submit
-                if (fresh != null && (fresh.leagues.isNotEmpty() || fresh.events.isNotEmpty())) {
-                    runCatching { batch[day] = count(day, fresh) }
-                    handler.post { if (!closed && token == prefetchEpoch) remember(key(day, leagues), fresh) }
-                } else saved[day]?.let { old -> runCatching { batch[day] = count(day, old) } }
-                done++
-                if (done == total) post(true) else if (System.currentTimeMillis() - posted >= PREFETCH_BATCH_MS) post(false)
-                try { Thread.sleep(PREFETCH_PAUSE_MS) } catch (_: InterruptedException) { return@submit }
+                if (stopped()) return false
+                val loaded = fresh?.takeIf { it.leagues.isNotEmpty() || it.events.isNotEmpty() }
+                if (loaded != null) fillHandler.post { if (!closed && token == prefetchEpoch) remember(key(day, leagues), loaded) }
+                val shown = loaded ?: saved[day] ?: return false
+                runCatching { batch[day] = count(day, shown) }; done++
+                if (done == total || System.currentTimeMillis() - posted >= PREFETCH_BATCH_MS) post()
+                return true
             }
+            var missing = emptyList<LocalDate>()
+            try {
+                missing = wanted.filter { day -> if (stopped()) return@submit; val filled = fill(day); Thread.sleep(PREFETCH_PAUSE_MS); !filled }
+                for (wait in PREFETCH_RETRY_MS) {
+                    if (missing.isEmpty() || stopped()) break
+                    if (batch.isNotEmpty()) post()
+                    Thread.sleep(wait)
+                    // A server still down is not asked for the rest of the month again in this round.
+                    var failures = 0
+                    missing = missing.filter { day ->
+                        if (stopped()) return@submit
+                        if (failures >= PREFETCH_RETRY_FAILURES) true else { val filled = fill(day); failures = if (filled) 0 else failures + 1; Thread.sleep(PREFETCH_PAUSE_MS); !filled }
+                    }
+                }
+            } catch (_: InterruptedException) { return@submit }
+            if (missing.isNotEmpty() && !stopped()) post(missing.size)
         }
     }
-    fun stopPrefetch() { ++prefetchEpoch; prefetchTask?.cancel(true); prefetchTask = null }
-    private companion object { const val CACHE_DAYS = 48; const val PREFETCH_PAUSE_MS = 250L; const val PREFETCH_BATCH_MS = 1000L; const val PREFETCH_KEEP_MS = 30 * 60000L }
+    fun stopPrefetch() { ++prefetchEpoch; prefetchTask?.cancel(true); prefetchTask = null; fillHandler.removeCallbacksAndMessages(null) }
+    private companion object { val PREFETCH_RETRY_MS = longArrayOf(3000L, 10000L); const val PREFETCH_RETRY_FAILURES = 3; const val CACHE_DAYS = 48; const val PREFETCH_PAUSE_MS = 250L; const val PREFETCH_BATCH_MS = 1000L; const val PREFETCH_KEEP_MS = 30 * 60000L }
     private var task: java.util.concurrent.Future<*>? = null
     private var epoch = 0
     private var closed = false

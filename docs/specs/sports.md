@@ -269,3 +269,7 @@ Synthetic tests do not validate real provider availability or hardware capacity.
   `gamesBarHideSeconds` (5–60 s or 0 for never; the old on/off maps to 8 or 0). With the bar
   on screen both arrows act on release, a hold re-enters or (when entered) closes it, and a
   release at least the long-press timeout after the press counts as a hold.
+- 2026-12-02 (0.65.7): Calendar fill follow-up (issue #16). `SportsCalendarLoader.prefetch` posts on its own
+  handler, since `cancel()` clears the day request's; `onStop` stops the fill and `onStart` refills the open month.
+  Failed days get two retry rounds (3 s, 10 s; a round ends after three failures in a row), then
+  `calendar-fill-status` names how many are missing and Refresh fills again.

@@ -4671,6 +4671,84 @@ class SpareDeviceTest {
         }
     }
 
+    /** Opens this month's calendar on fixture games, one per day; [load] may block, or return null for a failed request. */
+    private fun withFixtureCalendar(load: (java.time.LocalDate) -> LiveSportsSnapshot?, check: (ActivityScenario<MainActivity>, (MainActivity, java.time.LocalDate) -> Boolean, (MainActivity) -> String) -> Unit) {
+        FixtureServer().use { server ->
+            val source = Source(name = "Calendar fill fixture", kind = "m3u", url = "${server.base}/playlist.m3u", allowHttp = true)
+            store.saveSources(listOf(source)); store.active = source.id
+            store.cache(source, Guide(listOf(Channel("fill-feed", "News", "News", "${server.base}/channel1.mp4")), emptyMap())); store.markPlaylistRefreshed(source)
+            store.sportsLeagues = setOf("NBA"); store.sportsLastLeague = "NBA"
+            val lifecycle = androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance()
+            val fixture = androidx.test.runner.lifecycle.ActivityLifecycleCallback { activity, stage ->
+                if (activity is MainActivity && stage == androidx.test.runner.lifecycle.Stage.PRE_ON_CREATE) {
+                    activity.liveSportsLoader = { LiveSportsSnapshot(emptyList(), System.currentTimeMillis(), setOf("NBA")) }
+                    activity.calendarSportsLoader = { day, _ -> load(day) ?: LiveSportsSnapshot.EMPTY }
+                }
+            }
+            lifecycle.addLifecycleCallback(fixture)
+            try { ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.let { p -> p.repeatMode = Player.REPEAT_MODE_ONE; p.isPlaying } == true }
+                scenario.onActivity { it.window.decorView.findViewWithTag<View>("sports-mode").performClick() }
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("sports-league:NBA")?.isShown == true }
+                scenario.onActivity { MainActivity::class.java.getDeclaredMethod("openSportsCalendar").apply { isAccessible = true }.invoke(it) }
+                check(scenario, { activity, day -> activity.window.decorView.findViewWithTag<android.widget.Button>("calendar-day:$day")?.text?.contains("1 game") == true },
+                    { activity -> activity.window.decorView.findViewWithTag<TextView>("calendar-fill-status")?.text?.toString().orEmpty() })
+            } } finally { lifecycle.removeLifecycleCallback(fixture); store.saveSources(emptyList()); store.removeCache(source) }
+        }
+    }
+    private fun calendarFixtureDay(day: java.time.LocalDate) = LiveSportsSnapshot(listOf(LiveEvent("fill-$day", setOf("nba:POR", "nba:LAL"),
+        day.atTime(12, 0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli(), "pre", league = "NBA")), System.currentTimeMillis(), setOf("NBA"))
+    private fun monthDays() = java.time.YearMonth.now().let { month -> (1..month.lengthOfMonth()).map(month::atDay) }
+
+    /** Issue #16: counts waiting for the screen thread are not lost when the cursor moves to another day. */
+    @Test fun movingBetweenDaysWhileTheCalendarFillsLosesNoCounts() {
+        val days = monthDays()
+        withFixtureCalendar({ day -> Thread.sleep(60); calendarFixtureDay(day) }) { scenario, counted, status ->
+            waitFor(scenario) { status(it).startsWith("Finding each day's games…") }
+            // A busy screen thread, then a D-pad move: each time, a batch is waiting when the cursor moves.
+            listOf(days[9], days[10], days[11], days[12]).forEach { day ->
+                scenario.onActivity { activity -> Thread.sleep(1800); activity.window.decorView.findViewWithTag<View>("calendar-day:$day").requestFocus() }
+            }
+            waitFor(scenario) { activity -> days.all { counted(activity, it) } && status(activity).isEmpty() }
+        }
+    }
+
+    /** Issue #16: Home during the fill stops its requests; coming back fills the rest without visiting any day. */
+    @Test fun theCalendarFinishesFillingAfterHomeAndBack() {
+        val days = monthDays(); val calls = java.util.concurrent.atomic.AtomicInteger()
+        withFixtureCalendar({ day -> calls.incrementAndGet(); Thread.sleep(60); calendarFixtureDay(day) }) { scenario, counted, status ->
+            waitFor(scenario) { activity -> days.count { counted(activity, it) } in 2 until days.size }
+            scenario.moveToState(androidx.lifecycle.Lifecycle.State.CREATED)
+            Thread.sleep(400); val stopped = calls.get(); Thread.sleep(6000)
+            val inBackground = calls.get() - stopped
+            scenario.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED)
+            waitFor(scenario) { activity -> days.all { counted(activity, it) } && status(activity).isEmpty() }
+            assertEquals("Nothing downloads while Spare is in the background", 0, inBackground)
+        }
+    }
+
+    /** Issue #16: a day whose request failed is asked again on its own. */
+    @Test fun aCalendarDayThatFailedOnceIsAskedAgain() {
+        val days = monthDays(); val failing = days.first { it != java.time.LocalDate.now() }; val asked = java.util.concurrent.atomic.AtomicInteger()
+        withFixtureCalendar({ day -> Thread.sleep(30); if (day == failing && asked.incrementAndGet() == 1) null else calendarFixtureDay(day) }) { scenario, counted, status ->
+            waitFor(scenario) { activity -> days.all { counted(activity, it) } && status(activity).isEmpty() }
+            assertEquals("Asked again once", 2, asked.get())
+        }
+    }
+
+    /** Issue #16: a day that keeps failing says so instead of looking like a day without games, and Refresh asks again. */
+    @Test fun aCalendarDayThatKeepsFailingSaysSoAndRefreshRetriesIt() {
+        val days = monthDays(); val failing = days.first { it != java.time.LocalDate.now() }; val asked = java.util.concurrent.atomic.AtomicInteger(); val down = AtomicBoolean(true)
+        withFixtureCalendar({ day -> if (day == failing && down.get()) { asked.incrementAndGet(); null } else calendarFixtureDay(day) }) { scenario, counted, status ->
+            waitFor(scenario) { activity -> days.filter { it != failing }.all { counted(activity, it) } }
+            waitFor(scenario) { status(it) == "1 day couldn't load · Refresh to retry" }
+            assertEquals("Asked three times in all, then left alone", 3, asked.get())
+            down.set(false)
+            scenario.onActivity { it.window.decorView.findViewWithTag<View>("calendar-refresh").performClick() }
+            waitFor(scenario) { activity -> days.all { counted(activity, it) } && status(activity).isEmpty() }
+        }
+    }
+
     /** Chosen options are underlined, never ticked, so choosing one never changes its size (owner, 2026-11-30). */
     @Test fun chosenOptionsAreUnderlinedNotTicked() {
         FixtureServer().use { server ->

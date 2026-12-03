@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.65.7 — 2026-12-02
+
+- The Sports calendar no longer loses days while it fills a month (issue #16, a follow-up to 0.62.3). Moving to another day cleared the queue the month fill also used, so a batch of counts waiting on a busy screen thread was dropped and the line could stay at "Finding each day's games…". The fill now has its own queue.
+- Leaving Spare during the fill stops its downloads, and coming back loads the days still missing. The fill used to keep downloading in the background and throw the counts away.
+- A day whose request failed is asked again after 3 and then 10 seconds. If it still fails, the calendar says how many days couldn't load and Refresh retries them; they used to look like days without games.
+
 ## 0.65.6 — 2026-12-02
 
 - A finished game with no archive listing now gets a replay from a stream that carried it live when the provider keeps catch-up on that channel: an event channel named for the game, a channel whose guide showed it, or another quality version of one of them (a 720p copy with catch-up stands in for a 4K channel without). The game's own times stand in for the listing: from its start to ten minutes after the scores showed it end, or a long game of its sport when the end was not seen. Ten minutes after a game is seen to finish, this replay is saved, so its card offers it after a restart too.
