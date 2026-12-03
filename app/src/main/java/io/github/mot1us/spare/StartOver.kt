@@ -36,10 +36,14 @@ object StartOvers {
         val a = SportsCatalog.normalize(listing.title); val b = SportsCatalog.normalize(title)
         return a.length >= 4 && b.length >= 4 && (a == b || a in b || b in a)
     }
-    /** Other quality versions of [live] in the lineup, which carry the same programme. */
+    /**
+     * Other quality versions of [live] in the lineup that keep catch-up, which carry the same programme. Few channels keep
+     * any, so only their names are read. Still whole-lineup work for a provider that archives everything: never call it on
+     * the screen thread (reading 15,000 names there took over five seconds on an onn 4K Pro, and Android closed Spare).
+     */
     fun siblings(live: Channel, channels: List<Channel>): List<Channel> {
         val key = feedKey(live.name).takeIf { it.length >= 3 } ?: return emptyList()
-        return channels.filter { it.id != live.id && !it.media && feedKey(it.name) == key }
+        return channels.filter { it.id != live.id && !it.media && Catchup.supported(it) && !Thread.currentThread().isInterrupted && feedKey(it.name) == key }
     }
     private fun keeps(channel: Channel, start: Long, now: Long) = !channel.media && Catchup.supported(channel) && start >= now - channel.catchupDays * DAY
 

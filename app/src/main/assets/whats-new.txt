@@ -3,6 +3,13 @@
 # "New: …" for something added, "Fixed: …" for a bug fix. Plain words, no technical detail.
 # scripts/version.py fails if the current version has no entry here.
 
+## 0.66.1
+Fixed: OK during a game or channel no longer freezes or closes Spare with a large playlist.
+New: Switches that are on have their own color in every theme.
+New: Settings › About Spare has a QR code to support Spare on Ko-fi.
+New: The Performance report says how Spare last closed, such as a crash.
+Fixed: The line under the chosen league in Sports stays after a theme change.
+
 ## 0.66.0
 New: Settings has clear On/Off switches, shorter rows and help beside them.
 New: All Sports settings are on one page. The cog in Sports opens it.

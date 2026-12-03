@@ -10,6 +10,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.EditText
+import androidx.core.graphics.drawable.toDrawable
 import androidx.core.view.isVisible
 
 /**
@@ -29,7 +30,8 @@ class SettingsPanel(context: Context, private val render: (String) -> Unit, priv
     private val rows = mutableListOf<() -> Unit>()
     private val helpTitle = label("", 16f).apply { tag = "settings-help-title"; setPadding(0, 0, 0, dp(8)) }
     private val helpText = label("", 13f).apply { tag = "settings-help"; setTextColor(Color.LTGRAY); setLineSpacing(0f, 1.1f) }
-    private val help = LinearLayout(context).apply { orientation = VERTICAL; setPadding(dp(20), dp(8), dp(8), 0); addView(helpTitle); addView(helpText) }
+    private val aside = LinearLayout(context).apply { orientation = VERTICAL; setPadding(0, dp(20), 0, 0) }
+    private val help = LinearLayout(context).apply { orientation = VERTICAL; setPadding(dp(20), dp(8), dp(8), 0); addView(helpTitle); addView(helpText); addView(aside) }
     private val helpEdge = View(context).apply { setBackgroundColor(0x33FFFFFF) }
     private var pageTitle = ""
     private var pageDescription = ""
@@ -100,7 +102,7 @@ class SettingsPanel(context: Context, private val render: (String) -> Unit, priv
         // Otherwise Android can enter a different navigation page during the render.
         val inside = content.hasFocus()
         if (inside) { contentScroll.descendantFocusability = FOCUS_BEFORE_DESCENDANTS; contentScroll.requestFocus(); contentScroll.descendantFocusability = FOCUS_AFTER_DESCENDANTS }
-        controls.clear(); rows.clear(); content.removeAllViews()
+        controls.clear(); rows.clear(); content.removeAllViews(); aside.removeAllViews()
         pageTitle = title; pageDescription = description
         help.isVisible = !wide; helpEdge.isVisible = !wide
         contentScroll.layoutParams = if (wide) LayoutParams(0, -1, 1f) else LayoutParams(dp(CONTENT_DP), -1)
@@ -146,6 +148,15 @@ class SettingsPanel(context: Context, private val render: (String) -> Unit, priv
         }
         controls.add(field); content.addView(field, LayoutParams(-1, dp(48)).apply { bottomMargin = dp(12) })
         return field
+    }
+    /** A QR code for [link] in the help column, whichever row has the cursor. Spare opens nothing; a phone does. */
+    fun code(title: String, message: String, link: String) {
+        aside.addView(label(title, 16f), LayoutParams(-1, -2))
+        aside.addView(label(message, 13f).apply { setTextColor(Color.LTGRAY); setPadding(0, dp(4), 0, dp(10)) }, LayoutParams(-1, -2))
+        aside.addView(android.widget.ImageView(context).apply {
+            tag = "settings-qr"; contentDescription = "QR code for $link"; scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+            setImageDrawable(QrCode.encode(link).bitmap().toDrawable(resources).apply { isFilterBitmap = false; setAntiAlias(false) })
+        }, LayoutParams(dp(160), dp(160)))
     }
     /** A short heading over a group of rows. */
     fun heading(text: String) { content.addView(label(text, 12f).apply { setTextColor(Color.LTGRAY); setPadding(dp(12), dp(8), 0, dp(4)) }, LayoutParams(-1, -2)) }
@@ -269,12 +280,15 @@ class SettingsRow(context: Context, private val kind: SettingsMark.Kind?) : Line
         val ink = if (isFocused) GuideTheme.focusText else Color.WHITE
         val quiet = if (isFocused) GuideTheme.focusText else Color.LTGRAY
         title.setTextColor(ink); caption.setTextColor(quiet)
-        value.setTextColor(if (kind == SettingsMark.Kind.SWITCH && on && !isFocused) GuideTheme.current.accent else quiet)
+        value.setTextColor(if (kind == SettingsMark.Kind.SWITCH && on && !isFocused) GuideTheme.on else quiet)
         mark?.let { it.focused = isFocused; it.invalidate() }
     }
 }
 
-/** A switch or radio mark in the theme's colours: filled when chosen, an outline when not, inverted under the cursor. */
+/**
+ * A switch or radio mark: filled in the theme's own "on" colour when chosen, an outline when not. Under the cursor the
+ * fill keeps that colour inside an outline in the row's ink, so it stands out from the row whatever the theme.
+ */
 @SuppressLint("ViewConstructor")
 class SettingsMark(context: Context, private val kind: Kind) : View(context) {
     enum class Kind { SWITCH, RADIO }
@@ -285,17 +299,22 @@ class SettingsMark(context: Context, private val kind: Kind) : View(context) {
     override fun onDraw(canvas: android.graphics.Canvas) {
         val density = resources.displayMetrics.density
         val line = 2 * density; val h = height.toFloat(); val w = width.toFloat()
-        val strong = if (focused) GuideTheme.focusText else GuideTheme.current.accent
-        val against = if (focused) GuideTheme.current.accent else GuideTheme.focusText
-        paint.color = if (on) strong else if (focused) GuideTheme.focusText else 0xFFA0A7B0.toInt()
-        paint.style = if (on) android.graphics.Paint.Style.FILL else android.graphics.Paint.Style.STROKE; paint.strokeWidth = line
-        val inset = if (on) 0f else line / 2
-        canvas.drawRoundRect(inset, inset, w - inset, h - inset, h / 2, h / 2, paint)
-        paint.style = android.graphics.Paint.Style.FILL
-        when {
-            kind == Kind.SWITCH && on -> { paint.color = against; canvas.drawCircle(w - h / 2, h / 2, h / 2 - 3 * density, paint) }
-            kind == Kind.SWITCH -> canvas.drawCircle(h / 2, h / 2, h / 2 - 6 * density, paint)
-            on -> { paint.color = against; canvas.drawCircle(w / 2, h / 2, h / 2 - 6 * density, paint) }
+        fun body(color: Int, style: android.graphics.Paint.Style, inset: Float) {
+            paint.color = color; paint.style = style; paint.strokeWidth = line
+            canvas.drawRoundRect(inset, inset, w - inset, h - inset, h / 2, h / 2, paint)
         }
+        if (on) body(GuideTheme.on, android.graphics.Paint.Style.FILL, 0f)
+        if (focused) body(GuideTheme.focusText, android.graphics.Paint.Style.STROKE, line / 2) else if (!on) body(OFF, android.graphics.Paint.Style.STROKE, line / 2)
+        paint.style = android.graphics.Paint.Style.FILL
+        paint.color = if (on) KNOB else if (focused) GuideTheme.focusText else OFF
+        when {
+            kind == Kind.SWITCH && on -> canvas.drawCircle(w - h / 2, h / 2, h / 2 - 4 * density, paint)
+            kind == Kind.SWITCH -> canvas.drawCircle(h / 2, h / 2, h / 2 - 6 * density, paint)
+            on -> canvas.drawCircle(w / 2, h / 2, h / 2 - 6 * density, paint)
+        }
+    }
+    companion object {
+        const val OFF = 0xFFA0A7B0.toInt()
+        const val KNOB = 0xFF0B1018.toInt()
     }
 }

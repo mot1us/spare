@@ -55,38 +55,39 @@ object Motion {
 }
 
 object GuideTheme {
-    data class Palette(val name: String, val accent: Int, val background: Int)
+    /** [on]: what marks a setting as on, told apart from the [accent] the cursor and the rest of the theme use (owner, 2026-12-02). */
+    data class Palette(val name: String, val accent: Int, val background: Int, val on: Int)
     val palettes = listOf(
-        Palette("Monochrome", Color.WHITE, 0x000B1018),
-        Palette("Ocean", 0xFF90CAFF.toInt(), 0x00091325),
-        Palette("Mint", 0xFF8CE5C1.toInt(), 0x000A1B17),
-        Palette("Amber", 0xFFFFD28A.toInt(), 0x001E160B),
-        Palette("Rose", 0xFFFFADC9.toInt(), 0x00200F19),
-        Palette("Violet", 0xFFC6B5FF.toInt(), 0x00160E26),
-        Palette("Sky", 0xFF99E1FF.toInt(), 0x000A1D27),
-        Palette("Coral", 0xFFFFAD9B.toInt(), 0x00221110),
-        Palette("Lime", 0xFFD3EFA0.toInt(), 0x00151C0B),
-        Palette("Ice", 0xFFD5E9F1.toInt(), 0x0010191E),
-        Palette("Copper", 0xFFEBC09E.toInt(), 0x001E1510),
-        Palette("Phosphor", 0xFFB2F59B.toInt(), 0x00081108),
-        Palette("Slate", 0xFFBAC8DC.toInt(), 0x00141A23),
-        Palette("Cobalt", 0xFF9DB8FF.toInt(), 0x00080F28),
-        Palette("Sunset", 0xFFFFC7A4.toInt(), 0x00201422),
-        Palette("Forest", 0xFFB7D9B2.toInt(), 0x000D1912),
-        Palette("Sand", 0xFFE9DCBE.toInt(), 0x001B1810),
-        Palette("Teal", 0xFF8DDDD5.toInt(), 0x000A1A1D),
-        Palette("Cherry", 0xFFFFAEB5.toInt(), 0x00210E15),
+        Palette("Monochrome", Color.WHITE, 0x000B1018, 0xFF6EDC9A.toInt()),
+        Palette("Ocean", 0xFF90CAFF.toInt(), 0x00091325, 0xFF6FE3B4.toInt()),
+        Palette("Mint", 0xFF8CE5C1.toInt(), 0x000A1B17, 0xFF86C5FF.toInt()),
+        Palette("Amber", 0xFFFFD28A.toInt(), 0x001E160B, 0xFFA8E08A.toInt()),
+        Palette("Rose", 0xFFFFADC9.toInt(), 0x00200F19, 0xFFC79BFF.toInt()),
+        Palette("Violet", 0xFFC6B5FF.toInt(), 0x00160E26, 0xFF7FD8FF.toInt()),
+        Palette("Sky", 0xFF99E1FF.toInt(), 0x000A1D27, 0xFF8CF0B4.toInt()),
+        Palette("Coral", 0xFFFFAD9B.toInt(), 0x00221110, 0xFFFFE14F.toInt()),
+        Palette("Lime", 0xFFD3EFA0.toInt(), 0x00151C0B, 0xFF6FE0C0.toInt()),
+        Palette("Ice", 0xFFD5E9F1.toInt(), 0x0010191E, 0xFF7CC8FF.toInt()),
+        Palette("Copper", 0xFFEBC09E.toInt(), 0x001E1510, 0xFF9FDDA0.toInt()),
+        Palette("Phosphor", 0xFFB2F59B.toInt(), 0x00081108, 0xFFFFE27A.toInt()),
+        Palette("Slate", 0xFFBAC8DC.toInt(), 0x00141A23, 0xFF5FD9A8.toInt()),
+        Palette("Cobalt", 0xFF9DB8FF.toInt(), 0x00080F28, 0xFF6FEBC8.toInt()),
+        Palette("Sunset", 0xFFFFC7A4.toInt(), 0x00201422, 0xFFFF7FB8.toInt()),
+        Palette("Forest", 0xFFB7D9B2.toInt(), 0x000D1912, 0xFFF2D479.toInt()),
+        Palette("Sand", 0xFFE9DCBE.toInt(), 0x001B1810, 0xFFA7D98C.toInt()),
+        Palette("Teal", 0xFF8DDDD5.toInt(), 0x000A1A1D, 0xFFF5D67A.toInt()),
+        Palette("Cherry", 0xFFFFAEB5.toInt(), 0x00210E15, 0xFFFFD85C.toInt()),
         // Bolder palettes: saturated accents over tinted backgrounds, so themes read as different at a glance.
-        Palette("Neon", 0xFF00E5FF.toInt(), 0x00050B1F),
-        Palette("Synthwave", 0xFFFF4FD8.toInt(), 0x00170630),
-        Palette("Crimson", 0xFFFF4D6A.toInt(), 0x001C060C),
-        Palette("Gold", 0xFFFFC53D.toInt(), 0x00161008),
-        Palette("Electric", 0xFF8C7BFF.toInt(), 0x000E0A2E),
-        Palette("Emerald", 0xFF2EE59D.toInt(), 0x00041C14),
-        Palette("Tangerine", 0xFFFF9447.toInt(), 0x001F1006),
-        Palette("Aurora", 0xFF5CF2C9.toInt(), 0x00071C2E),
-        Palette("Lagoon", 0xFF3DD9FF.toInt(), 0x00031F2B),
-        Palette("Ultraviolet", 0xFFD07BFF.toInt(), 0x00120624),
+        Palette("Neon", 0xFF00E5FF.toInt(), 0x00050B1F, 0xFF5CFF9D.toInt()),
+        Palette("Synthwave", 0xFFFF4FD8.toInt(), 0x00170630, 0xFF4FE3FF.toInt()),
+        Palette("Crimson", 0xFFFF4D6A.toInt(), 0x001C060C, 0xFFFFB14D.toInt()),
+        Palette("Gold", 0xFFFFC53D.toInt(), 0x00161008, 0xFF7EE08A.toInt()),
+        Palette("Electric", 0xFF8C7BFF.toInt(), 0x000E0A2E, 0xFF5CE1E6.toInt()),
+        Palette("Emerald", 0xFF2EE59D.toInt(), 0x00041C14, 0xFF4FD0FF.toInt()),
+        Palette("Tangerine", 0xFFFF9447.toInt(), 0x001F1006, 0xFFFFE05C.toInt()),
+        Palette("Aurora", 0xFF5CF2C9.toInt(), 0x00071C2E, 0xFFB59BFF.toInt()),
+        Palette("Lagoon", 0xFF3DD9FF.toInt(), 0x00031F2B, 0xFF6BF2A5.toInt()),
+        Palette("Ultraviolet", 0xFFD07BFF.toInt(), 0x00120624, 0xFF5CE0FF.toInt()),
     )
     val styles = listOf("Glass", "Flat", "Grid", "Soft", "Outline", "Cinema", "Nostalgia", "Rounded", "Broadcast", "Terminal")
     var style = "Glass"
@@ -95,6 +96,13 @@ object GuideTheme {
     var current = palettes.first()
         private set
     fun select(name: String) { current = palettes.firstOrNull { it.name == name } ?: palettes.first() }
+    /** The colour of a switch or radio mark that is on. A custom accent close to the theme's own gets another. */
+    val on get() = onFor(current)
+    fun onFor(palette: Palette) = palette.on.takeIf { difference(it, palette.accent) >= MIN_ON_DIFFERENCE } ?: ON_FALLBACKS.maxBy { difference(it, palette.accent) }
+    /** Distance between two colours, 0 to 441. */
+    fun difference(a: Int, b: Int): Double = kotlin.math.sqrt(listOf(16, 8, 0).sumOf { shift -> (((a shr shift) and 0xFF) - ((b shr shift) and 0xFF)).let { (it * it).toDouble() } })
+    const val MIN_ON_DIFFERENCE = 60.0
+    private val ON_FALLBACKS = listOf(0xFF6EDC9A.toInt(), 0xFF86C5FF.toInt(), 0xFFFFDD7A.toInt())
     var rowHeightDp = 32; private set
     var rowGapDp = 3; private set
     var textScale = 1f; private set

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.66.1 — 2026-12-02
+
+- **Pressing OK while watching no longer freezes or closes Spare with a large playlist** (owner report; reproduced on an onn 4K Pro with 15,340 channels). Since 0.65.3, opening the details checked whether another quality version of the channel keeps catch-up, to offer From start, by reading every channel's name on the screen thread. That took over five seconds and Android closed Spare as not responding. The check now runs in the background, reads only channels that keep catch-up, and is remembered for the playlist; choosing From start does the same. Reading names (also used to match an XMLTV guide) no longer rebuilds its text patterns for every channel.
+- Each theme has an extra color for what is on (owner request): switches, the word On and radio marks use it instead of the theme's accent, so they stand apart from the cursor and the rest of the theme. A custom accent too close to it gets another one. Under the cursor the mark keeps its color inside an outline.
+- The line under a chosen league in the Sports bar no longer disappears when the theme or another appearance setting changes (owner report). Applying a theme redrew every button without its line. Top games, Today, My teams and Calendar, which lost it at startup, have it again.
+- Settings › About Spare › Performance report starts with how Spare last closed (owner report of a possible crash, with nothing to read afterwards): a crash, a frozen screen, or the box running out of memory, from the record Android keeps, with the code location of a crash. Messages and addresses are left out, and nothing leaves the TV.
+- Settings › About Spare shows a QR code for ko-fi.com/mot1us (owner request), so a phone can open the page; only the address was there before. Spare draws the code itself and makes no request. There are still no pop-ups or reminders.
+
 ## 0.66.0 — 2026-12-02
 
 - Settings has a new layout (owner report: it was hard to tell that a setting was on, with only a short line under a row as wide as the screen). Rows are short, an on/off setting has a switch with the word On or Off, a list where one choice applies has radio marks, and a row that opens a list shows its current choice. Help for the highlighted setting is on the right instead of under every row, so more settings fit. Turning a setting on changes its row in place; it used to rebuild the page. The same switches mark leagues, teams, categories and frame rates, and Theme's presets carry the radio mark.

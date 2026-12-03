@@ -139,3 +139,6 @@ microphone and display behavior still require [the onn checklist](../TESTING.md)
   the cog opens it (`sportsSettings`, `settingsFromSports`) and Back there returns to the cog.
   `hideSettings` applies Sports changes on every way out. Supersedes the separate Sports settings
   screen and the 0.62.4 underline for settings rows; Sports and guide buttons keep the underline.
+- 2026-12-02 (0.66.1): `SettingsPanel.code` draws a QR code in the help column of the current
+  page; About Spare shows the support link (`SUPPORT_LINK`). It takes no focus and loads nothing.
+  `GuideTheme.Palette.on` colors switches and radio marks; `GuideThemeTest` keeps it apart from the accent.

@@ -122,11 +122,11 @@ class ThemeEditor(context: Context, private val store: SecureStore, private val 
                 row.compoundDrawablePadding = dp(12)
                 // The applied preset carries the filled radio mark, as in the other settings; focus repaints it in its own ink.
                 fun mark() {
-                    val ink = if (row.hasFocus()) contrastingInk(accent()) else accent(); val against = if (row.hasFocus()) accent() else contrastingInk(accent())
+                    val ink = contrastingInk(accent())
                     val applied = ThemePresets.applied(store, preset)
                     val radio = android.graphics.drawable.LayerDrawable(arrayOf(
-                        GradientDrawable().apply { shape = GradientDrawable.OVAL; if (applied) setColor(ink) else setStroke(dp(2), if (row.hasFocus()) ink else 0xFFA0A7B0.toInt()) },
-                        GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(if (applied) against else Color.TRANSPARENT) })).apply { setLayerInset(1, dp(6), dp(6), dp(6), dp(6)); setBounds(0, 0, dp(20), dp(20)) }
+                        GradientDrawable().apply { shape = GradientDrawable.OVAL; if (applied) setColor(GuideTheme.on); if (row.hasFocus()) setStroke(dp(2), ink) else if (!applied) setStroke(dp(2), SettingsMark.OFF) },
+                        GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(if (applied) SettingsMark.KNOB else Color.TRANSPARENT) })).apply { setLayerInset(1, dp(6), dp(6), dp(6), dp(6)); setBounds(0, 0, dp(20), dp(20)) }
                     row.setCompoundDrawables(swatch, null, radio, null)
                 }
                 mark()

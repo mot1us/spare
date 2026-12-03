@@ -4795,6 +4795,51 @@ class SpareDeviceTest {
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("settings-option:Fast scrolling").requestFocus() }
                 device.waitForIdle(); Thread.sleep(800)
                 device.takeScreenshot(File(context.getExternalFilesDir(null), "settings-guide.png"))
+                // About Spare: the support code sits whole in the help column, takes no focus and leaves with the page.
+                scenario.onActivity { it.window.decorView.findViewWithTag<SettingsPanel>("settings-panel").selectSetting("About Spare") }
+                device.waitForIdle(); Thread.sleep(800)
+                scenario.onActivity { activity ->
+                    val panel = activity.window.decorView.findViewWithTag<SettingsPanel>("settings-panel")
+                    val code = panel.findViewWithTag<View>("settings-qr"); val shown = android.graphics.Rect()
+                    assertEquals("QR code for https://ko-fi.com/mot1us", code.contentDescription.toString())
+                    assertTrue("The whole code is on screen: $shown", code.getGlobalVisibleRect(shown) && shown.width() == code.width && shown.height() == code.height)
+                    assertFalse(code.isFocusable)
+                    assertTrue(panel.findViewWithTag<View>("settings-option:Performance report").hasFocus())
+                }
+                device.takeScreenshot(File(context.getExternalFilesDir(null), "settings-about.png"))
+                scenario.onActivity { activity ->
+                    val panel = activity.window.decorView.findViewWithTag<SettingsPanel>("settings-panel"); panel.selectSetting("Playback")
+                    assertNull("Other pages carry no code", panel.findViewWithTag<View>("settings-qr"))
+                }
+                // On is the theme's own extra color, not its accent.
+                fun hasColor(shot: android.graphics.Bitmap, color: Int): Boolean { for (x in 0 until shot.width) for (y in 0 until shot.height) if (shot.getPixel(x, y) or 0xFF000000.toInt() == color) return true; return false }
+                for (palette in GuideTheme.palettes.filter { it.name in setOf("Monochrome", "Synthwave", "Ocean", "Crimson") }) {
+                    store.theme = palette.name
+                    scenario.onActivity { activity ->
+                        MainActivity::class.java.getDeclaredMethod("appearanceChanged").apply { isAccessible = true }.invoke(activity)
+                        activity.window.decorView.findViewWithTag<SettingsPanel>("settings-panel").apply { selectSetting("Guide"); focusOption("Switch categories on highlight") }
+                    }
+                    device.waitForIdle(); Thread.sleep(800)
+                    scenario.onActivity { activity ->
+                        listOf("Switch categories on highlight", "Open channels full screen").forEach { title ->
+                            val row = activity.window.decorView.findViewWithTag<View>("settings-option:$title")
+                            val shot = android.graphics.Bitmap.createBitmap(row.width, row.height, android.graphics.Bitmap.Config.ARGB_8888); row.draw(android.graphics.Canvas(shot))
+                            assertEquals("${palette.name} · $title · focused ${row.isFocused}", row.isSelected, hasColor(shot, palette.on))
+                        }
+                    }
+                    device.takeScreenshot(File(context.getExternalFilesDir(null), "settings-on-${palette.name.lowercase()}.png"))
+                }
+                // The chosen buttons in the Sports bar keep their line when a theme is applied.
+                scenario.onActivity { activity ->
+                    listOf("sports-league:NFL", "sports-league:NBA").forEach { tag ->
+                        val chosen = activity.window.decorView.findViewWithTag<View>(tag); assertTrue(tag, chosen.isSelected && !chosen.isFocused)
+                        val shot = android.graphics.Bitmap.createBitmap(chosen.width, chosen.height, android.graphics.Bitmap.Config.ARGB_8888); chosen.draw(android.graphics.Canvas(shot))
+                        val line = (shot.height * 3 / 4 until shot.height).any { y -> shot.getPixel(shot.width / 2, y) == GuideTheme.current.accent }
+                        assertTrue("$tag keeps its line after a theme change", line)
+                    }
+                }
+                store.theme = "Monochrome"
+                scenario.onActivity { MainActivity::class.java.getDeclaredMethod("appearanceChanged").apply { isAccessible = true }.invoke(it) }
                 for (page in listOf("Playback", "Theme")) {
                     scenario.onActivity { it.window.decorView.findViewWithTag<SettingsPanel>("settings-panel").selectSetting(page) }
                     device.waitForIdle(); Thread.sleep(800); device.takeScreenshot(File(context.getExternalFilesDir(null), "settings-${page.lowercase()}.png"))
@@ -8248,6 +8293,57 @@ class SpareDeviceTest {
                     MainActivity::class.java.getDeclaredMethod("continueStartOver").apply { isAccessible = true }.invoke(activity)
                 }
                 waitFor(scenario) { path() == "/live/test/test-secret/1.mp4" && startOver(it) == null }
+            } } finally { store.saveSources(emptyList()); store.removeCache(source) }
+        }
+    }
+    /** 0.65.3 to 0.66.0 read every channel's name on the screen thread when OK opened the details: with 15,000 channels an onn closed Spare. */
+    @Test fun okOpensTheDetailsAtOnceInAVeryLargePlaylist() {
+        FixtureServer().use { server ->
+            val source = Source(name = "Large fixture", kind = "xtream", url = server.base, username = "test", password = "test-secret", allowHttp = true)
+            val now = System.currentTimeMillis()
+            val playing = Channel("xc:1", "4K: Big Sports UHD", "Sports", "${server.base}/live/test/test-secret/1.mp4", reportedQuality = VideoInfo(3840, 2160, 60f))
+            val copy = Channel("xc:2", "Big Sports HD", "Sports", "${server.base}/live/test/test-secret/2.mp4", catchupDays = 2, catchupMode = "xc")
+            // Every other channel keeps catch-up too, the most names there can be to read.
+            val rest = (3..16000).map { Channel("xc:$it", "US: Channel Número $it FHD", "Group ${it % 60}", "${server.base}/live/test/test-secret/$it.mp4", catchupDays = 2, catchupMode = "xc") }
+            store.saveSources(listOf(source)); store.active = source.id
+            store.cache(source, Guide(listOf(playing, copy) + rest, mapOf(playing.id to listOf(Programme(playing.id, "Evening show", now - 20 * 60000L, now + 3 * 3600000L))))); store.markPlaylistRefreshed(source)
+            try { ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                var player: Player? = null
+                waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.let { p -> player = p; p.repeatMode = Player.REPEAT_MODE_ONE; p.isPlaying } == true }
+                scenario.onActivity { activity ->
+                    MainActivity::class.java.getDeclaredMethod("tune", Channel::class.java).apply { isAccessible = true }.invoke(activity, playing)
+                    MainActivity::class.java.getDeclaredMethod("showGuide", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(activity, false)
+                }
+                waitFor(scenario) { player?.currentMediaItem?.localConfiguration?.uri?.path == "/live/test/test-secret/1.mp4" && player?.isPlaying == true }
+                fun details(open: Boolean) = MainActivity::class.java.getDeclaredMethod(if (open) "showDetails" else "closeDetails").apply { isAccessible = true }
+                scenario.onActivity { details(true).invoke(it); details(false).invoke(it) }
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("channel-start-over")?.isShown != true }
+                var took = 0L
+                scenario.onActivity { activity ->
+                    // As if the playlist had just been read again: nothing about this channel is remembered.
+                    val guide = MainActivity::class.java.getDeclaredField("guide").apply { isAccessible = true }
+                    val saved = guide.get(activity) as Guide; guide.set(activity, saved.copy(channels = saved.channels.toList()))
+                    val start = android.os.SystemClock.elapsedRealtime(); details(true).invoke(activity); took = android.os.SystemClock.elapsedRealtime() - start
+                }
+                android.util.Log.i("SpareTest", "details opened in $took ms")
+                assertTrue("OK holds the screen thread for $took ms", took < 250)
+                // Found in the background, the other version's catch-up still adds From start.
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("channel-start-over")?.isShown == true }
+                // However long the search takes, OK opens the details without waiting for it.
+                val release = java.util.concurrent.CountDownLatch(1)
+                try {
+                    scenario.onActivity { activity ->
+                        details(false).invoke(activity)
+                        activity.siblingSearch = { _, _ -> release.await(20, java.util.concurrent.TimeUnit.SECONDS); listOf(copy) }
+                        val guide = MainActivity::class.java.getDeclaredField("guide").apply { isAccessible = true }
+                        val saved = guide.get(activity) as Guide; guide.set(activity, saved.copy(channels = saved.channels.toList()))
+                    }
+                    device.pressDPadCenter()
+                    waitFor(scenario) { it.window.decorView.findViewWithTag<View>("playback-details")?.isShown == true }
+                    scenario.onActivity { assertTrue("Not offered until found", it.window.decorView.findViewWithTag<View>("channel-start-over")?.isShown != true) }
+                    release.countDown()
+                    waitFor(scenario) { it.window.decorView.findViewWithTag<View>("channel-start-over")?.isShown == true }
+                } finally { release.countDown() }
             } } finally { store.saveSources(emptyList()); store.removeCache(source) }
         }
     }

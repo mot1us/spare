@@ -71,10 +71,16 @@ object FullEpg {
 
     /** A channel name without accents, a leading country tag ("US: ", "UK | ") or picture-quality tags, letters and digits only. */
     internal fun nameKey(value: String): String {
-        val plain = Normalizer.normalize(value.lowercase(Locale.ROOT), Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "")
-        return plain.replace(Regex("^[a-z]{2,3}\\s*[:|]\\s*"), "").replace(Regex("\\b(4k|uhd|fhd|hd|sd|hevc|h265|50fps|60fps)\\b"), " ")
-            .replace(Regex("[^\\p{L}\\p{N}+]"), "")
+        val plain = Normalizer.normalize(value.lowercase(Locale.ROOT), Normalizer.Form.NFD).replace(ACCENTS, "")
+        return plain.replace(COUNTRY, "").replace(QUALITY, " ").replace(PUNCTUATION, "")
     }
+    // Compiled once: names are cleaned for whole lineups, and compiling these for each name cost more than the cleaning.
+    private val ACCENTS = Regex("\\p{Mn}+")
+    private val COUNTRY = Regex("^[a-z]{2,3}\\s*[:|]\\s*")
+    private val QUALITY = Regex("\\b(4k|uhd|fhd|hd|sd|hevc|h265|50fps|60fps)\\b")
+    private val PUNCTUATION = Regex("[^\\p{L}\\p{N}+]")
+    private val PUNCTUATION_RUN = Regex("[^\\p{L}\\p{N}+]+")
+    private val EVENT_SLOT = Regex("^([^:|]{2,40}?\\b[0-9]{1,3})\\s*[:|]")
 
     /**
      * The guide's name for a stream number names this channel: the same name, or for an event slot the same slot ("ESPN+ 19:"
@@ -83,10 +89,10 @@ object FullEpg {
      */
     internal fun sameChannel(guideName: String?, channel: Channel): Boolean {
         if (guideName.isNullOrBlank()) return false
-        fun norm(value: String) = value.lowercase().replace(Regex("[^\\p{L}\\p{N}+]+"), " ").trim()
+        fun norm(value: String) = value.lowercase().replace(PUNCTUATION_RUN, " ").trim()
         val lineup = listOf(channel.name, EventChannelNames.name(channel)).distinct()
         if (norm(guideName) in lineup.map(::norm)) return true
-        fun slot(value: String) = Regex("^([^:|]{2,40}?\\b[0-9]{1,3})\\s*[:|]").find(value)?.groupValues?.get(1)?.let(::norm)
+        fun slot(value: String) = EVENT_SLOT.find(value)?.groupValues?.get(1)?.let(::norm)
         val guideSlot = slot(guideName) ?: return false
         return lineup.any { slot(it) == guideSlot }
     }

@@ -255,6 +255,7 @@ class MainActivity : Activity() {
     private val sportsLookupWorkers = workers.pool("sports-lookup", threads = 2)
     // From start has its own worker: on the import pool it waited behind a Library import, which can run for minutes.
     private val startOverWorker = workers.pool("start-over")
+    private val siblingWorker = workers.pool("channel-versions")
     private var sportsMatchTask: java.util.concurrent.Future<*>? = null
     private var pendingSportsTune: String? = null
     private var sportsCalendar: SportsCalendarPanel? = null
@@ -917,6 +918,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        LastExit.install(applicationContext)
         NavigationSound.prepare(applicationContext)
         Log.setLogLevel(Log.LOG_LEVEL_OFF)
         store = SecureStore(this)
@@ -4123,10 +4125,32 @@ class MainActivity : Activity() {
         handler.removeCallbacks(updateVodDetails)
         if (details.isVisible && availability.checking) handler.postDelayed(updateVodDetails, 1000)
     }
-    private var catchupGuideSeen: Guide? = null
-    /** Whether another quality version of a channel keeps catch-up, worked out once per channel and guide. */
-    private var siblingArchive: Triple<Guide, String, Boolean>? = null
+    private var catchupChannelsSeen: List<Channel>? = null
     private var catchupInPlaylist = false
+    /** The other quality versions of a channel that keep catch-up, for one lineup. */
+    private class SiblingArchives(val channels: List<Channel>, val channel: String, val found: List<Channel>)
+    private var siblingArchives: SiblingArchives? = null
+    private var siblingsPending: SiblingArchives? = null
+    internal var siblingSearch: (Channel, List<Channel>) -> List<Channel> = StartOvers::siblings
+    /**
+     * Null while they are being looked for: that reads channel names across the whole lineup, so it runs in the background
+     * and the details catch up when it is done. Programme updates keep the lineup, and so the answer.
+     */
+    private fun knownSiblings(channel: Channel): List<Channel>? {
+        val channels = guide.channels
+        siblingArchives?.takeIf { it.channels === channels && it.channel == channel.id }?.let { return it.found }
+        if (siblingsPending?.let { it.channels === channels && it.channel == channel.id } == true) return null
+        val pending = SiblingArchives(channels, channel.id, emptyList()); siblingsPending = pending
+        siblingWorker.execute {
+            val found = runCatching { siblingSearch(channel, channels) }.getOrDefault(emptyList())
+            handler.post {
+                if (closed || siblingsPending !== pending) return@post
+                siblingsPending = null; siblingArchives = SiblingArchives(channels, channel.id, found)
+                if (found.isNotEmpty() && current?.id == channel.id && details.isVisible) refreshDetails()
+            }
+        }
+        return null
+    }
     /**
      * Shows From start when something on air began a few minutes ago and the playing channel keeps an archive, or, for a
      * game, any channel in the playlist does (the search for one runs when it is chosen).
@@ -4135,13 +4159,9 @@ class MainActivity : Activity() {
         val game = playbackGame()?.game
         val start = StartOvers.start(programme, game, now) ?: return false
         if (Catchup.supported(channel) && start >= now - channel.catchupDays * 86400000L) return true
-        if (siblingArchive?.let { it.first === guide && it.second == channel.id } != true) {
-            siblingArchive = Triple(guide, channel.id, StartOvers.siblings(channel, guide.channels).any(Catchup::supported))
-        }
-        if (siblingArchive?.third == true) return true
-        if (game == null) return false
-        if (catchupGuideSeen !== guide) { catchupGuideSeen = guide; catchupInPlaylist = guide.channels.any { !it.media && Catchup.supported(it) } }
-        return catchupInPlaylist
+        if (catchupChannelsSeen !== guide.channels) { catchupChannelsSeen = guide.channels; catchupInPlaylist = guide.channels.any { !it.media && Catchup.supported(it) } }
+        if (!catchupInPlaylist) return false
+        return game != null || !knownSiblings(channel).isNullOrEmpty()
     }
     private fun watchFromStart() {
         val live = current ?: return; val now = System.currentTimeMillis()
@@ -4156,25 +4176,26 @@ class MainActivity : Activity() {
         }.orEmpty()
         val evidenced = (streams?.channels.orEmpty() + confirmed).distinctBy { it.id }
         // Quality versions of the playing channel: a provider often archives only the HD copy, which may have no listing.
-        val siblings = StartOvers.siblings(live, snapshot.channels).filter(Catchup::supported)
-        val candidates = (evidenced + siblings).distinctBy { it.id }
+        val knownSiblings = siblingArchives?.takeIf { it.channels === snapshot.channels && it.channel == live.id }?.found
         val evidencedIds = evidenced.mapTo(hashSetOf()) { it.id }
-        val owners = snapshot.channels.filter { it.id in siblings.mapTo(hashSetOf()) { s -> s.id } }.associate { it.id to owner(it) }
+        val owners = sources
         val programmeTitle = programme?.title.orEmpty()
         // A sibling plays only if its own listing, or the provider's archive listing, shows the same programme at the start;
         // with no listing anywhere, the same channel name stands.
         val confirm = { channel: Channel, start: Long ->
             if (channel.id in evidencedIds) true else {
-                val listing = snapshot.at(channel, start + 60000) ?: owners[channel.id]?.takeIf { it.kind == "xtream" }?.let { selected ->
+                val listing = snapshot.at(channel, start + 60000) ?: owners.firstOrNull { it.id == playlistId(channel) }?.takeIf { it.kind == "xtream" }?.let { selected ->
                     runCatching { Catchup.load(selected, channel, 8000) }.getOrNull()?.firstOrNull { start + 60000 >= it.start && start + 60000 < it.end }
                 }
                 listing == null || StartOvers.sameProgramme(listing, programmeTitle, streams?.game)
             }
         }
         startOverTask?.cancel(true)
-        Diagnostics.action("From start: ${streams?.game?.title ?: programme?.title ?: live.name} · ${evidenced.size} streams, ${evidenced.count(Catchup::supported)} with catch-up, ${siblings.size} other versions with catch-up")
         if (!Catchup.supported(live)) briefNotice("Finding catch-up for this ${if (streams != null) "game" else "programme"}…")
         startOverTask = startOverWorker.submit {
+            val siblings = knownSiblings ?: runCatching { siblingSearch(live, snapshot.channels) }.getOrDefault(emptyList())
+            Diagnostics.action("From start: ${streams?.game?.title ?: programme?.title ?: live.name} · ${evidenced.size} streams, ${evidenced.count(Catchup::supported)} with catch-up, ${siblings.size} other versions with catch-up")
+            val candidates = (evidenced + siblings).distinctBy { it.id }
             val choice = runCatching { StartOvers.choose(live, programme, streams?.game, candidates, snapshot, quality, now, confirm) }
             choice.exceptionOrNull()?.let { Diagnostics.action("From start failed: ${it.javaClass.simpleName}") }
             handler.post {
@@ -4512,7 +4533,12 @@ class MainActivity : Activity() {
             }
             "Temporarily hidden channels" -> { panel.page(page, "${unavailable.snapshot().size} channels are temporarily hidden after confirmed missing-stream responses. They return automatically after 15 minutes."); panel.action("Restore channels") { unavailable.clear(); saveUnavailable(); applyFilter(); refresh() } }
             "Refresh playlist & guide" -> { source?.let { renderPlaylistPage(it.id) } ?: panel.page(page, "Add a playlist first.") }
-            "About Spare" -> { panel.page("Spare ${BuildConfig.VERSION_NAME}", "A minimal, free, open-source IPTV player. MIT License · github.com/mot1us/spare\n\nWatching: OK details · Left previous · Hold Left programmes · Back guide\nGuide: Right later · Left earlier / categories · Back live now\nHold OK favorite · Hold Back full screen\n\nNo app accounts, ads, or analytics. Your credentials and guide cache stay in encrypted app storage.\n\nSpare is free. To support it, visit ko-fi.com/mot1us", wide = true); panel.link("Performance report") { renderSettingsPage("Performance report"); panel.focusContent() } }
+            "About Spare" -> {
+                panel.page("Spare ${BuildConfig.VERSION_NAME}", "A minimal, free, open-source IPTV player. MIT License · github.com/mot1us/spare")
+                panel.note("Watching: OK details · Left previous · Hold Left programmes · Back guide\nGuide: Right later · Left earlier / categories · Back live now\nHold OK favorite · Hold Back full screen\n\nNo app accounts, ads, or analytics. Your credentials and guide cache stay in encrypted app storage.")
+                panel.link("Performance report", "What Spare was doing when it felt slow.") { renderSettingsPage("Performance report"); panel.focusContent() }
+                panel.code("Support Spare", "Spare is free. To support it, scan this code or visit\nko-fi.com/mot1us", SUPPORT_LINK)
+            }
             "Performance report" -> {
                 panel.page(page, "What Spare was doing when it felt slow. Reproduce the slowdown, then open this page. Press Down to scroll through the report. Nothing here leaves this TV.", wide = true)
                 panel.action("Start over") { Diagnostics.reset(); debugVideoOutput?.reset(); renderSettingsPage("Performance report"); panel.focusContent() }
@@ -4520,7 +4546,8 @@ class MainActivity : Activity() {
                 val videoSummary = if (videoOutput.isEmpty()) "" else videoOutput.joinToString("\n", prefix = "Video output by screen (decoder counters)\n", postfix = "\n\n")
                 val loads = loadTimes().takeIf { it.isNotBlank() }?.let { "Loading times\n$it\n\n" }.orEmpty()
                 val catchup = Catchup.report(guide.channels).takeIf { it.isNotBlank() }?.let { "$it\n\n" }.orEmpty()
-                panel.scrollingNote(videoSummary + loads + catchup + Diagnostics.report() + "\n\nDown scrolls this report.", "performance-report")
+                val exits = LastExit.report(this).takeIf { it.isNotBlank() }?.let { "$it\n\n" }.orEmpty()
+                panel.scrollingNote(exits + videoSummary + loads + catchup + Diagnostics.report() + "\n\nDown scrolls this report.", "performance-report")
             }
             "Open-source licenses" -> { panel.page(page, "", wide = true); panel.note(listOf("NOTICES.txt", "MIT.txt", "Apache-2.0.txt", "LGPL-2.1.txt").joinToString("\n\n") { assets.open("licenses/$it").bufferedReader().use { reader -> reader.readText() } }) }
             "Exit Spare" -> { panel.page(page, "Close the player."); panel.action("Exit Spare") { finish() } }
@@ -4686,7 +4713,7 @@ class MainActivity : Activity() {
 
         guidePanel.background = GuideTheme.guideBackground(store.guideOpacity, guideSolid)
         fun visit(view: View) {
-            if (view is Button) { view.background = GuideTheme.background(resources.displayMetrics.density, Color.rgb(30, 30, 30)); view.setTextColor(GuideTheme.ink()) }
+            if (view is Button) { view.background = GuideTheme.background(resources.displayMetrics.density, Color.rgb(30, 30, 30), marker = true); view.setTextColor(GuideTheme.ink()) }
             else if (view is ImageButton) view.background = GuideTheme.background(resources.displayMetrics.density)
             else if (view.tag?.toString()?.startsWith("settings-nav:") == true) { view.background = GuideTheme.background(resources.displayMetrics.density); (view as? TextView)?.setTextColor(GuideTheme.ink()) }
             else if (view is SettingsRow) view.theme()
@@ -5212,6 +5239,7 @@ class MainActivity : Activity() {
 
 /** Where screens start beside the resting main menu: its margin, its slim icon column and a gap. */
 private const val DOCK_INSET_DP = 84
+private const val SUPPORT_LINK = "https://ko-fi.com/mot1us"
 private val STREAM_FORMATS = listOf("auto" to "Auto", "ts" to "MPEG-TS", "hls" to "HLS")
 private const val SPORTS_QUICK_RETRIES = 4
 private const val ADDITIONAL_RESTORE_MAX_WAIT_MS = 45000L
