@@ -8462,7 +8462,7 @@ class SpareDeviceTest {
             assertNotNull("The minified app must request the fixture video; requests: ${server.requests.keys.sorted()}", server.requests["/channel1.mp4"])
             device.pressMenu()
             button("Playback").click()
-            val diagnosticsSelector = By.pkg(releasePackage).desc("Playback diagnostics")
+            val diagnosticsSelector = By.pkg(releasePackage).descStartsWith("Playback diagnostics")
             if (!device.hasObject(diagnosticsSelector)) {
                 val content = By.pkg(releasePackage).scrollable(true)
                     .hasDescendant(By.pkg(releasePackage).descStartsWith("Sleep timer"))
