@@ -982,6 +982,56 @@ class SpareDeviceTest {
         }
     }
 
+    @Test fun searchShowsASeriesOnceAndItsPageOffersEachPlaylistAsASource() {
+        FixtureServer(libraryCategories = true, longVideo = true, parallelClients = true).use { server ->
+            val main = Source(name = "Main fixture", kind = "xtream", url = server.base, username = "test", password = "test-secret", allowHttp = true)
+            val second = Source(name = "Second fixture", kind = "xtream", url = server.base, username = "other", password = "other-secret", allowHttp = true)
+            store.saveSources(listOf(main, second)); store.active = main.id; store.bindProvider(main); store.bindProvider(second)
+            fun series(id: Int, name: String) = OnDemand("series:$id", name, "Category 1", kind = "series")
+            val seeded = LibraryCatalog(store)
+            seeded.Writer(main, "series").run { append(listOf(series(1, "Fixture Fiancé (2019)"), series(2, "Other fixture show"))); finish(mapOf("1" to "Fixture shows")) }
+            seeded.Writer(second, "series").run { append(listOf(series(5, "EN - Fixture Fiance"))); finish(mapOf("1" to "Fixture shows")) }
+            seeded.close()
+            fun grid(activity: MainActivity) = activity.window.decorView.findViewWithTag<RecyclerView>("search-poster-grid")
+            fun source(activity: MainActivity, index: Int) = activity.window.decorView.findViewWithTag<TextView>("library-source:$index")
+            fun episodeFocused(activity: MainActivity) = activity.currentFocus?.tag?.toString()?.startsWith("library-item:episode:") == true
+            try { ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.let { p -> p.repeatMode = Player.REPEAT_MODE_ONE; p.isPlaying } == true }
+                device.pressBack(); waitFor(scenario) { channelList(it)?.hasFocus() == true }
+                scenario.onActivity {
+                    it.window.decorView.findViewWithTag<View>("search").performClick()
+                    it.window.decorView.findViewWithTag<EditText>("guide-search-input").setText("Fixture Fiance")
+                }
+                scenario.onActivity { it.window.decorView.findViewWithTag<View>("search-kind:vod").performClick() }
+                waitFor(scenario) { a -> grid(a)?.let { it.isShown && it.adapter?.itemCount == 1 } == true }
+                Thread.sleep(3000)
+                scenario.onActivity { a -> assertEquals("Still one card after every source answered", 1, grid(a).adapter?.itemCount); grid(a).getChildAt(0).requestFocus(); grid(a).getChildAt(0).performClick() }
+                waitFor(scenario) { episodeFocused(it) }
+                scenario.onActivity { a ->
+                    assertEquals(listOf("Main fixture", "Second fixture"), (0..1).map { source(a, it)?.text?.toString() })
+                    assertTrue("The active playlist's copy opens", source(a, 0).isSelected)
+                }
+                // Up reaches the sources, Right and OK change to the other playlist's copy, whose episodes take the remote.
+                device.pressDPadUp(); waitFor(scenario) { it.currentFocus === source(it, 0) }
+                device.pressDPadUp(); waitFor(scenario) { it.currentFocus?.tag == "library-tab:series" }
+                device.pressDPadDown(); waitFor(scenario) { it.currentFocus === source(it, 0) }
+                device.pressDPadRight(); waitFor(scenario) { it.currentFocus === source(it, 1) }
+                device.pressDPadCenter(); waitFor(scenario) { source(it, 1)?.isSelected == true && episodeFocused(it) }
+                device.pressDPadCenter()
+                waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.currentMediaItem?.localConfiguration?.uri?.path?.startsWith("/series/other/other-secret/") == true }
+                // Stopping returns to the copy that was playing with its sources; Back from there to the same result.
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("on-demand-controls")?.isShown == true }
+                device.pressBack(); waitFor(scenario) { it.window.decorView.findViewWithTag<View>("on-demand-controls")?.isShown != true }
+                Thread.sleep(500); device.pressBack()
+                waitFor(scenario) { source(it, 1)?.isSelected == true && it.window.decorView.findViewWithTag<View>("library-sources").isShown }
+                device.pressBack()
+                waitFor(scenario) { a -> grid(a)?.let { it.isShown && it.adapter?.itemCount == 1 } == true }
+                // A series opened in Library has no source row.
+                scenario.onActivity { a -> assertFalse(a.window.decorView.findViewWithTag<View>("library-sources").isShown) }
+            } } finally { store.saveSources(emptyList()); store.removeCache(main); store.removeCache(second) }
+        }
+    }
+
     @Test fun backFromASearchResultReturnsToTheResults() {
         store.performanceOverlay = false
         FixtureServer(libraryCategories = true, longVideo = true, parallelClients = true).use { server ->

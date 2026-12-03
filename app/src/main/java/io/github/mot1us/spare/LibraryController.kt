@@ -24,6 +24,7 @@ class LibraryController(private val activity: Activity, private val store: Secur
     private var epoch = 0
     private var kind = "movie"
     private var parentSeries: OnDemand? = null
+        set(value) { field = value; if (value == null) panel.sources(emptyList()) }
     private var archive: Channel? = null
     private var directCatchup = false
     private var fromBeginning = false
@@ -212,11 +213,13 @@ class LibraryController(private val activity: Activity, private val store: Secur
     var searchEntry: OnDemand? = null
         private set
     val atSearchEntry: Boolean get() = searchEntry?.let { entry -> opened && (detailItem?.id == entry.id || detailItem == null && parentSeries?.id == entry.id) } == true
-    fun leaveSearchEntry() { searchEntry = null }
+    /** Every copy of the series Search opened ([SeriesCopies]); its page offers them as sources. */
+    private var searchCopies = emptyList<OnDemand>()
+    fun leaveSearchEntry() { searchEntry = null; searchCopies = emptyList() }
     /** Back from a title started on the page Search opened returns to that page. */
-    fun reopenSearchEntry() { searchEntry?.let { openSearchResult(it, fromSearch = true) } }
-    fun openSearchResult(item: OnDemand, restart: Boolean = false, season: Int? = null, episode: Int? = null, fromSearch: Boolean = false) {
-        searchEntry = if (fromSearch) item else null
+    fun reopenSearchEntry() { searchEntry?.let { openSearchResult(it, fromSearch = true, copies = searchCopies) } }
+    fun openSearchResult(item: OnDemand, restart: Boolean = false, season: Int? = null, episode: Int? = null, fromSearch: Boolean = false, copies: List<OnDemand> = emptyList()) {
+        searchEntry = if (fromSearch) item else null; searchCopies = copies
         if (item.playlistId.isNotBlank()) selectPlaylist(resolveSource(item.playlistId))
         val selected = selectedSource() ?: return
         prepareFavorites(selected)
@@ -235,7 +238,7 @@ class LibraryController(private val activity: Activity, private val store: Secur
         episodeList = entries; playSelected(item); return true
     }
     fun open(mode: String = if (kind == "catchup") "movie" else kind, focusContent: Boolean = false, keepCategory: Boolean = false) {
-        searchEntry = null
+        leaveSearchEntry()
         if (!keepCategory || mode != kind) { shelfCategory = null; gridFromHome = false; homeSearch = false }
         // A hidden tab cannot keep a category download ahead of the selected tab.
         if (mode != kind) {
@@ -743,23 +746,29 @@ class LibraryController(private val activity: Activity, private val store: Secur
     private fun episodes(selected: Source, series: OnDemand, force: Boolean = false) {
         if (parentSeries?.id != series.id) episodeList = emptyList()
         detailItem = null; parentSeries = series
-        presentFavorites()
+        presentFavorites(); offerSources(selected, series)
         val cacheKey = "${selected.id}:${series.id}"
         val cached = episodeCache[cacheKey]
         if (cached != null) {
             if (startRequestedEpisode(cached)) return
             episodeList = cached; showItems(cached, "Series", "${counted(cached.size, "episode")} · Back returns to Series", force); panel.seriesArtwork(series, seriesSpots[cacheKey]); presentFavorites()
             if (!force) { panel.focusRows(); return }
-        } else { panel.submit(emptyList()); panel.page(series.title, "Loading seasons and episodes…", true) }
+        } else { panel.submit(emptyList()); panel.page(series.title, "Loading seasons and episodes…", true); panel.focusSources() }
         val began = Timings.now()
         request { token -> runCatching { VodCatalog.seriesInfo(selected, series).also { Timings.since("Series info", began) } }.onSuccess { (info, entries) -> ui(token) {
             seriesSpots[cacheKey] = spotlight(info.copy(category = series.category))
             while (seriesSpots.size > 200) seriesSpots.remove(seriesSpots.keys.first())
             if (entries.size <= 2000) { episodeCache[cacheKey] = entries; while (episodeCache.size > 5) episodeCache.remove(episodeCache.keys.first()) } else episodeCache.remove(cacheKey)
             if (startRequestedEpisode(entries)) return@ui
-            episodeList = entries; showItems(entries, "Series", "${counted(entries.size, "episode")} · Back returns to Series", false); panel.seriesArtwork(series, seriesSpots[cacheKey]); presentFavorites(); if (!force) panel.focusRows()
+            episodeList = entries; showItems(entries, "Series", "${counted(entries.size, "episode")} · Back returns to Series", false); panel.seriesArtwork(series, seriesSpots[cacheKey]); presentFavorites(); if (!force) panel.focusEpisodes()
             if (favoriteState.contains(series.id)) editFavorites(selected) { it.update(series, entries, System.currentTimeMillis()) }
-        } }.onFailure { ui(token) { panel.page(series.title, "${if (cached != null) "Using saved episodes · " else "Episodes unavailable · "}${SourceErrors.message(it)} · Refresh to retry.", false); if (!force) panel.focusRows() } } }
+        } }.onFailure { ui(token) { panel.page(series.title, "${if (cached != null) "Using saved episodes · " else "Episodes unavailable · "}${SourceErrors.message(it)} · Refresh to retry.", false); if (!force) panel.focusEpisodes() } } }
+    }
+    private fun offerSources(selected: Source, series: OnDemand) {
+        fun same(copy: OnDemand) = copy.id == series.id && (copy.playlistId.isBlank() || copy.playlistId == selected.id)
+        val copies = searchCopies.takeIf { it.size > 1 && it.any(::same) }.orEmpty()
+        val names = SeriesCopies.names(copies) { copy -> resolveSource(copy.playlistId)?.name ?: "Playlist" }
+        panel.sources(copies.mapIndexed { i, copy -> names[i] to { if (!same(copy)) openSearchResult(copy, fromSearch = true, copies = copies) } }, copies.indexOfFirst(::same))
     }
     private var upNextRows: List<BrowserRow>? = null
     private var returnToUpNext = false

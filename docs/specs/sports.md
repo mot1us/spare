@@ -179,6 +179,13 @@ identifier. A previous live match is a search hint, not proof that an archive
 exists. Quality ranks replay choices but does not exclude an otherwise available
 archive; playback rechecks expiration and the owning source's HTTP consent.
 
+Playback asks the archive for the game within its listing (`SportsReplays.game`), since a
+guide may list a two-hour match as a block of four hours or more: from five minutes before
+the start, to ten minutes after the scores showed it end or, if that was not seen, a long
+game of its sport plus a margin (15 minutes for soccer, an hour otherwise). A shorter
+listing, one that starts after the game did (a delayed broadcast) and one for a race,
+tournament or fight night keep their own times.
+
 When no listing shows a completed game, a stream that carried it live (its guide
 listing or a channel named for it) is its replay if the provider keeps catch-up
 on that channel; another quality version of such a stream ("ESPN HD" for "4K:

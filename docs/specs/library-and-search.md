@@ -93,6 +93,16 @@ only by their category (words may fall between name and category) in that order.
 Upcoming programme matching is limited to three hours.
 Identical provider-local IDs from different playlists remain distinct selections.
 
+Search shows one card per series (`SeriesCopies`): copies in several playlists, or
+listed several times in one, whose names match without version, language and year
+tags. Remakes (release years more than one apart) and versions tagged for different
+countries stay apart; a copy without a year or country goes with the others only when
+they agree. The active playlist's copy opens. Its page, opened from Search, has a Source
+row between its name and its episodes naming up to six copies by playlist (plus quality
+or category for two from one playlist), with the shown one marked. Choosing another
+opens that copy's own episodes, progress and Watchlist state; Back still returns to the
+same result. Up from the episodes reaches the row. A series opened in Library has none.
+
 The live programme's “Watch from beginning” action uses `VodStart` to match an
 exact normalized movie/series title and compatible release year in saved indexes.
 Quality variants of one title may select a preferred variant; remakes or
@@ -197,3 +207,5 @@ establishes an exhaustive current provider inventory.
 
 - 2026-11-10: Established the existing Library, Search, history, and provider
   catch-up contracts from implementation and regression coverage.
+- 2026-12-02 (0.67.0): Search groups the copies of a series and its page offers each as a
+  source (`SeriesCopiesTest`, `searchShowsASeriesOnceAndItsPageOffersEachPlaylistAsASource`).

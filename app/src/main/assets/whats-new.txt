@@ -3,6 +3,11 @@
 # "New: …" for something added, "Fixed: …" for a bug fix. Plain words, no technical detail.
 # scripts/version.py fails if the current version has no entry here.
 
+## 0.67.0
+New: Search shows a series once when several playlists have it.
+New: The series page opened from Search has a Source row to pick the playlist.
+Fixed: Sports replays start just before the game instead of in a block hours long.
+
 ## 0.66.1
 Fixed: OK during a game or channel no longer freezes or closes Spare with a large playlist.
 New: Switches that are on have their own color in every theme.

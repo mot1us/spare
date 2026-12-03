@@ -37,7 +37,7 @@ data class BrowserRow(val key: String, val title: String, val detail: String = "
  * describes the title under the cursor, then full-width poster rows or a grid. The main menu sits to the left.
  */
 @SuppressLint("ViewConstructor", "SetTextI18n")
-class MediaBrowserPanel(context: Context, button: (String, () -> Unit) -> Button, private val mode: (String) -> Unit,
+class MediaBrowserPanel(context: Context, private val button: (String, () -> Unit) -> Button, private val mode: (String) -> Unit,
     refresh: () -> Unit) : LinearLayout(context) {
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
     private fun label(size: Float) = TextView(context).apply { textSize = size; setTextColor(Color.WHITE); typeface = AppFont.face() }
@@ -137,6 +137,9 @@ class MediaBrowserPanel(context: Context, button: (String, () -> Unit) -> Button
     private val detailPane = LinearLayout(context).apply { orientation = VERTICAL; visibility = GONE; tag = "library-details" }
     private var detailGeneration = 0
     private val body = LinearLayout(context)
+    /** A series several playlists have, opened from Search: one button per copy, between the page's name and its episodes. */
+    private val sourceRow = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL; tag = "library-sources"; visibility = GONE }
+    private var sourceButtons = emptyList<Button>()
     private val lists = LinearLayout(context).apply { orientation = VERTICAL }
     private var artworkHttp = false
     private var rememberedKey: String? = null
@@ -188,7 +191,7 @@ class MediaBrowserPanel(context: Context, button: (String, () -> Unit) -> Button
                 KeyEvent.KEYCODE_DPAD_DOWN -> {
                     if (event.action == KeyEvent.ACTION_DOWN) {
                         hideKeyboard()
-                        when { detailPane.isVisible -> detailPane.findViewWithTag<View>("library-play")?.requestFocus(); search.isVisible -> search.requestFocus(); else -> focusRows() }
+                        when { detailPane.isVisible -> detailPane.findViewWithTag<View>("library-play")?.requestFocus(); search.isVisible -> search.requestFocus(); sourceRow.isVisible -> focusSources(); else -> focusRows() }
                     }
                     true
                 }
@@ -230,6 +233,7 @@ class MediaBrowserPanel(context: Context, button: (String, () -> Unit) -> Button
         addView(loading, LayoutParams(-1, dp(3)))
         addView(titleLine, LayoutParams(-1, dp(28)).apply { leftMargin = dp(6) })
         addView(search, LayoutParams(-1, dp(36)).apply { bottomMargin = dp(4) })
+        addView(sourceRow, LayoutParams(-1, dp(40)).apply { leftMargin = dp(6); bottomMargin = dp(4) })
         addView(body, LayoutParams(-1, 0, 1f))
         addView(detailPane, LayoutParams(-1, 0, 1f))
         categories.adapter = object : RecyclerView.Adapter<Holder>() {
@@ -289,7 +293,7 @@ class MediaBrowserPanel(context: Context, button: (String, () -> Unit) -> Button
         }
         categories.setOnKeyInterceptListener { event ->
             // Up from the first category leaves for the tab line.
-            if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_DPAD_UP && categories.selectedPosition <= 0) { if (event.repeatCount == 0) focusToolbar(); true } else false
+            if (event.action == KeyEvent.ACTION_DOWN && event.keyCode == KeyEvent.KEYCODE_DPAD_UP && categories.selectedPosition <= 0) { if (event.repeatCount == 0) leaveUp(); true } else false
         }
         rows.setOnKeyInterceptListener { event ->
             if (event.action != KeyEvent.ACTION_DOWN) return@setOnKeyInterceptListener false
@@ -298,7 +302,7 @@ class MediaBrowserPanel(context: Context, button: (String, () -> Unit) -> Button
             val position = rows.selectedPosition
             when (event.keyCode) {
                 // Up from the top row leaves for the search box or the tab line; a held key stops at the top instead.
-                KeyEvent.KEYCODE_DPAD_UP -> if (position < columns) { if (event.repeatCount == 0) { if (search.isVisible) search.requestFocus() else focusToolbar() }; true } else false
+                KeyEvent.KEYCODE_DPAD_UP -> if (position < columns) { if (event.repeatCount == 0) leaveUp(); true } else false
                 KeyEvent.KEYCODE_DPAD_LEFT -> if (!grid || position % columns == 0) { if (event.repeatCount == 0) focusBrowseRail(); true } else false
                 // Page and Channel keys jump a screen of posters at a time through long catalogs.
                 KeyEvent.KEYCODE_PAGE_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_CHANNEL_UP -> { if (shownRows.isNotEmpty()) {
@@ -320,7 +324,7 @@ class MediaBrowserPanel(context: Context, button: (String, () -> Unit) -> Button
         search.addTextChangedListener(object : TextWatcher { override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {} ; override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { showSearchBox(); if (!changingSearch) { searchHandler.removeCallbacks(searchLater); searchHandler.postDelayed(searchLater, 180) } }; override fun afterTextChanged(s: Editable?) {} })
         search.setOnEditorActionListener { _, _, _ -> hideKeyboard(); focusAt(rows, 0); true }
         search.setOnClickListener { if (!archive) globalSearch?.invoke(search.text.toString()) else (context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(search, InputMethodManager.SHOW_IMPLICIT) }
-        search.setOnKeyListener { _, key, event -> when (key) { KeyEvent.KEYCODE_DPAD_CENTER -> if (!archive && globalSearch != null) { if (event.action == KeyEvent.ACTION_UP) globalSearch?.invoke(search.text.toString()); true } else false; KeyEvent.KEYCODE_DPAD_DOWN -> { if (event.action == KeyEvent.ACTION_DOWN) { hideKeyboard(); focusRows() }; true }; KeyEvent.KEYCODE_DPAD_UP -> { if (event.action == KeyEvent.ACTION_DOWN) { hideKeyboard(); focusToolbar() }; true }; else -> false } }
+        search.setOnKeyListener { _, key, event -> when (key) { KeyEvent.KEYCODE_DPAD_CENTER -> if (!archive && globalSearch != null) { if (event.action == KeyEvent.ACTION_UP) globalSearch?.invoke(search.text.toString()); true } else false; KeyEvent.KEYCODE_DPAD_DOWN -> { if (event.action == KeyEvent.ACTION_DOWN) { hideKeyboard(); if (sourceRow.isVisible) focusSources() else focusRows() }; true }; KeyEvent.KEYCODE_DPAD_UP -> { if (event.action == KeyEvent.ACTION_DOWN) { hideKeyboard(); focusToolbar() }; true }; else -> false } }
     }
     private fun cell(size: Float, height: Int) = label(size).apply {
         isFocusableInTouchMode = true; isClickable = true; gravity = Gravity.CENTER_VERTICAL; maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END
@@ -516,7 +520,37 @@ class MediaBrowserPanel(context: Context, button: (String, () -> Unit) -> Button
     private fun updateBrowseControls() {
         categories.isVisible = body.isVisible && categoryNames.isNotEmpty()
         sortButton.isVisible = body.isVisible && catalogQuery != null
+        sourceRow.isVisible = body.isVisible && sourceButtons.isNotEmpty()
     }
+    private fun leaveUp() { if (sourceRow.isVisible) focusSources() else if (search.isVisible) search.requestFocus() else focusToolbar() }
+    fun sources(choices: List<Pair<String, () -> Unit>>, current: Int = -1) {
+        if (choices.isEmpty() && sourceButtons.isEmpty()) return
+        sourceRow.removeAllViews()
+        if (choices.isNotEmpty()) sourceRow.addView(label(12f).apply { text = "Source"; setTextColor(Color.LTGRAY); setPadding(0, 0, dp(12), 0) }, LayoutParams(-2, -2))
+        sourceButtons = choices.take(MAX_SOURCES).mapIndexed { index, (name, choose) ->
+            button(name) { wantContent(); choose() }.apply {
+                tag = "library-source:$index"; isSelected = index == current; maxLines = 1; maxWidth = dp(260); ellipsize = android.text.TextUtils.TruncateAt.END
+                contentDescription = "Source · $name" + if (index == current) ", showing" else ""
+                setOnFocusChangeListener { _, active -> if (active) { ++focusEpoch; pending = null; catalogFocusRequested = false } }
+                setOnKeyListener { _, key, event -> when (key) {
+                    KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                        if (event.action == KeyEvent.ACTION_DOWN) (index + if (key == KeyEvent.KEYCODE_DPAD_LEFT) -1 else 1).let { if (it < 0) navigation?.invoke() else sourceButtons.getOrNull(it)?.requestFocus() }
+                        true
+                    }
+                    KeyEvent.KEYCODE_DPAD_DOWN -> { if (event.action == KeyEvent.ACTION_DOWN) focusRows(); true }
+                    KeyEvent.KEYCODE_DPAD_UP -> { if (event.action == KeyEvent.ACTION_DOWN) { if (search.isVisible) search.requestFocus() else focusToolbar() }; true }
+                    else -> false
+                } }
+                sourceRow.addView(this, LayoutParams(-2, dp(34)).apply { marginEnd = dp(8) })
+            }
+        }
+        styleSources(); updateBrowseControls()
+    }
+    private fun styleSources() = sourceButtons.forEach { it.background = GuideTheme.background(resources.displayMetrics.density); it.setTextColor(GuideTheme.ink()); it.setPadding(dp(14), 0, dp(14), 0); it.minWidth = 0; it.minimumWidth = 0 }
+    /** The copy now shown, which also holds the remote while its episodes load or when they can't. */
+    fun focusSources() { if (sourceRow.isVisible) { wantContent(); (sourceButtons.firstOrNull { it.isSelected } ?: sourceButtons.firstOrNull())?.requestFocus() } }
+    /** Episodes have arrived: they take the remote, unless the viewer has moved along the sources meanwhile. */
+    fun focusEpisodes() { if (!sourceRow.hasFocus() || navKeyAt <= contentWantedAt) focusRows() }
     private fun focusBrowseRail() { if (categories.isVisible) focusCategories() else navigation?.invoke() }
     private fun focusCategories() {
         hideKeyboard(); ++focusEpoch; pending = null; catalogFocusRequested = false
@@ -524,7 +558,7 @@ class MediaBrowserPanel(context: Context, button: (String, () -> Unit) -> Button
     }
     /** Entering Library from the main menu lands on the first poster as soon as one is shown, not on a menu or filter. */
     fun requestContentFocus() { wantContent(); if (loadingView.showing) { catalogFocusRequested = true; loadingView.requestFocus(); return }; if (shelvesShown) { catalogFocusRequested = false; shelves.post { if (shelvesShown) shelves.focusCurrent() }; return }; catalogFocusRequested = true; if (contentsAvailable && shownRows.isNotEmpty()) { catalogFocusRequested = false; focusRows() } }
-    fun focusRows() { wantContent(); if (loadingView.showing) { catalogFocusRequested = true; loadingView.requestFocus(); return }; if (shelvesShown) { shelves.focusCurrent(); return }; if (catalogQuery != null && (!contentsAvailable || shownRows.isEmpty())) { catalogFocusRequested = true; return }; if (shownRows.isEmpty()) search.requestFocus() else focusAt(rows, shownRows.indexOfFirst { it.key == rememberedKey }.coerceAtLeast(0)) }
+    fun focusRows() { wantContent(); if (loadingView.showing) { catalogFocusRequested = true; loadingView.requestFocus(); return }; if (shelvesShown) { shelves.focusCurrent(); return }; if (catalogQuery != null && (!contentsAvailable || shownRows.isEmpty())) { catalogFocusRequested = true; return }; if (shownRows.isEmpty()) (if (sourceRow.isVisible) focusSources() else search.requestFocus()) else focusAt(rows, shownRows.indexOfFirst { it.key == rememberedKey }.coerceAtLeast(0)) }
     /** Seven posters across (or one list row): each column gets an equal share of the grid's width. */
     private fun sizeColumns() {
         rows.setNumColumns(columns)
@@ -559,6 +593,7 @@ class MediaBrowserPanel(context: Context, button: (String, () -> Unit) -> Button
             android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(shade(0xFF), shade(0xF2), shade(0x8C), shade(0x10))),
             android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(shade(0xFF), shade(0x00), shade(0x00)))))
         loading.indeterminateTintList = android.content.res.ColorStateList.valueOf(GuideTheme.current.accent)
+        styleSources()
         categories.adapter?.notifyItemRangeChanged(0, categoryNames.size + 1); rows.adapter?.notifyItemRangeChanged(0, shownRows.size); shelves.refreshTiles()
     }
     fun allowArtworkHttp(value: Boolean) { artworkHttp = value; shelves.http = value }
@@ -696,6 +731,7 @@ class MediaBrowserPanel(context: Context, button: (String, () -> Unit) -> Button
     fun closeImages() { searchHandler.removeCallbacksAndMessages(null); images.close(); backdrops.close() }
     private class Holder(val text: TextView) : RecyclerView.ViewHolder(text)
     private companion object {
+        const val MAX_SOURCES = 6
         const val HERO_COMPACT_DP = 44; const val HERO_SPOTLIGHT_DP = 200; const val HERO_SERIES_DP = 250; const val CATEGORY_WIDTH_DP = 200
         /** The panel's own left and right padding beside the main menu, plus the grid's padding. */
         const val LIBRARY_INSET_DP = 84 + 24 + 32

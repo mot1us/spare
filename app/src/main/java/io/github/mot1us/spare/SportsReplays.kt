@@ -8,8 +8,12 @@ import kotlin.math.abs
  */
 data class SportsReplay(val channel: Channel, val programme: Programme) {
     val expires: Long get() = programme.start + channel.catchupDays * 86400000L
-    fun item(game: SportsGame, http: Boolean, now: Long): OnDemand? = Catchup.url(channel, programme, http, now)?.let {
-        OnDemand("catchup:${channel.id}:${programme.start}", game.title, channel.name, it, "catchup", playlistId = channel.playlistId)
+    /** The archive request: the game within its listing (see [SportsReplays.game]). [finished]: when the scores showed it end, if known. */
+    fun item(game: SportsGame, http: Boolean, now: Long, finished: Long? = null): OnDemand? {
+        val part = SportsReplays.game(game, programme, finished)
+        return Catchup.url(channel, part, http, now)?.let {
+            OnDemand("catchup:${channel.id}:${part.start}", game.title, channel.name, it, "catchup", playlistId = channel.playlistId)
+        }
     }
 }
 
@@ -109,21 +113,46 @@ object SportsReplays {
     internal fun window(game: SportsGame, finished: Long?, now: Long): Programme? {
         val start = game.start.takeIf { it > 0 } ?: return null
         val league = SportsLeagues.byId[game.leagueId]
-        val path = league?.path.orEmpty()
         val end = when {
             finished != null && finished > start -> finished + 10 * 60000L
             league?.fights == true -> start + 6 * 3600000L
             league?.field == true -> game.end.takeIf { it - start in 1..8 * 3600000L } ?: return null
-            path.startsWith("football/college") -> start + 255 * 60000L
-            path.startsWith("football/") -> start + 4 * 3600000L
-            path.startsWith("baseball/") -> start + 225 * 60000L
-            path.startsWith("basketball/") || path.startsWith("hockey/") || path.startsWith("australian-football/") -> start + 3 * 3600000L
-            path.startsWith("soccer/") -> start + 165 * 60000L
-            path.startsWith("rugby") -> start + 135 * 60000L
-            else -> start + 4 * 3600000L
+            else -> start + longGame(league)
         }.coerceAtMost(now - StartOvers.EDGE_MS)
         return if (end - start >= 30 * 60000L) Programme("", game.title, start, end) else null
     }
+    /** A long game of its sport, overtime or extra time included. */
+    private fun longGame(league: SportsLeague?): Long {
+        val path = league?.path.orEmpty()
+        return 60000L * when {
+            path.startsWith("football/college") -> 255
+            path.startsWith("football/") -> 240
+            path.startsWith("baseball/") -> 225
+            path.startsWith("basketball/") || path.startsWith("hockey/") || path.startsWith("australian-football/") -> 180
+            path.startsWith("soccer/") -> 165
+            path.startsWith("rugby") -> 135
+            else -> 240
+        }
+    }
+    /**
+     * The game within the listing it was found in. Some guides list a game as one long block (four hours or more for a
+     * two-hour match, with the build-up before it or a repeat joined after it), which left the viewer hunting for kick-off in
+     * a file that was slow to seek: the archive is asked for from just before the start to a generous end instead. A shorter
+     * listing, and one that starts after the game did (a delayed broadcast), keep their own times. Races, tournaments and
+     * fight nights have no single start, so they keep theirs too.
+     */
+    fun game(game: SportsGame, listing: Programme, finished: Long? = null): Programme {
+        val league = SportsLeagues.byId[game.leagueId]
+        if (game.start <= 0 || league?.events == true) return listing
+        val start = maxOf(listing.start, game.start - LEAD_IN_MS)
+        val shown = maxOf(listing.start, game.start)
+        val seen = finished?.takeIf { it > game.start && listing.start <= game.start }?.plus(10 * 60000L)
+        // Overtime runs on in most sports, a soccer match not past extra time and penalties: too much is better than no ending.
+        val margin = if (league?.path.orEmpty().startsWith("soccer/")) 15 * 60000L else 60 * 60000L
+        val end = minOf(listing.end, seen ?: (shown + longGame(league) + margin))
+        return if (end - start < 30 * 60000L) listing else listing.copy(start = start, end = end)
+    }
+    private const val LEAD_IN_MS = 5 * 60000L
     /** Search the archive inventory, prioritizing broadcasters/teams without excluding other feeds. */
     fun candidates(game: SportsGame, guide: Guide, favorites: Set<String>, now: Long, limit: Int = 6, knownFeeds: Set<String> = emptySet()): List<Channel> {
         data class Candidate(val channel: Channel, val score: Int, val family: String)

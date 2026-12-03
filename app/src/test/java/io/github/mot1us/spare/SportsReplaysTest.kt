@@ -151,4 +151,26 @@ class SportsReplaysTest {
         val busy = { candidate: Channel -> if (candidate.id == hd.id) listOf(Programme(hd.id, "College Football: Ohio State at Michigan", game.start - 600000L, game.end)) else emptyList() }
         assertEquals("A version whose listing shows another game is left out", listOf(sd.id), SportsReplays.fromFeeds(game, listOf(uhd, hd, sd), setOf(uhd.id), busy, null, now).map { it.channel.id })
     }
+    @Test fun aLongListingPlaysFromJustBeforeKickOffToTheEndOfTheGame() {
+        val late = java.time.Instant.parse("2026-12-02T23:30:00Z").toEpochMilli()
+        val match = game.copy(competition = "EPL", start = late - 4 * 3600000L, end = late - 2 * 3600000L)
+        // A four and a half hour block that starts an hour before kick-off.
+        val block = Programme(channel.id, "Premier League", match.start - 60 * 60000L, match.start + 210 * 60000L)
+        val part = SportsReplays.game(match, block)
+        assertEquals("Five minutes before kick-off", match.start - 5 * 60000L, part.start)
+        assertEquals("Extra time and penalties still fit", match.start + 180 * 60000L, part.end)
+        val seen = SportsReplays.game(match, block, match.start + 112 * 60000L)
+        assertEquals("Seen to finish: ten minutes past the end", match.start + 122 * 60000L, seen.end)
+        val item = SportsReplay(channel, block).item(match, false, late, match.start + 112 * 60000L)!!
+        assertTrue(item.url, item.url.contains("/timeshift/user/pass/127/2026-12-02:19-25/"))
+        val plain = Programme(channel.id, "Premier League", match.start - 5 * 60000L, match.start + 120 * 60000L)
+        assertEquals("An ordinary listing is not cut", plain, SportsReplays.game(match, plain))
+        val delayed = Programme(channel.id, "Premier League", match.start + 60 * 60000L, match.start + 200 * 60000L)
+        assertEquals("A delayed broadcast keeps its own times", delayed, SportsReplays.game(match, delayed, match.start + 112 * 60000L))
+        val overtime = game.copy(start = late - 6 * 3600000L)
+        val football = Programme(channel.id, "NFL", overtime.start - 10 * 60000L, overtime.start + 290 * 60000L)
+        assertEquals("A long overtime game keeps its ending", football.end, SportsReplays.game(overtime, football).end)
+        val race = game.copy(competition = "F1")
+        assertEquals(block, SportsReplays.game(race, block))
+    }
 }

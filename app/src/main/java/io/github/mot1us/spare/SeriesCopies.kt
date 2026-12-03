@@ -1,0 +1,48 @@
+package io.github.mot1us.spare
+
+/**
+ * One series that several playlists list, or one playlist lists more than once ("90 Day" and "4K: 90 Day"). Search shows it
+ * once; its page names each source, so another copy can be chosen when one has fewer episodes or will not play.
+ */
+internal object SeriesCopies {
+    /** A language or country in front of a title: "EN - Show", "[UK] Show", "US| Show". Capitals only, so "Us: …" is a title. */
+    private val tag = Regex("^\\s*[\\[(|]*\\s*(USA|US|UK|GB|ENG|EN|CA|AU)(?:\\s*[\\])|:]+\\s*|\\s+[-–—]\\s+)")
+    private fun untagged(item: OnDemand) = tag.replace(item.title, "").ifBlank { item.title }
+    /** The country whose version this says it is; a language says nothing about that. */
+    private fun country(item: OnDemand) = when (tag.find(item.title)?.groupValues?.get(1)) {
+        "US", "USA" -> "us"; "UK", "GB" -> "uk"; "CA" -> "ca"; "AU" -> "au"; else -> ""
+    }
+
+    /** Every series with its copies, in the order the first of each was found; anything else stays on its own. */
+    fun group(items: List<OnDemand>): List<List<OnDemand>> {
+        val groups = LinkedHashMap<String, MutableList<OnDemand>>()
+        items.forEachIndexed { index, item ->
+            val name = if (item.kind == "series") VodStart.titleKey(item.copy(title = untagged(item))) else ""
+            groups.getOrPut(if (name.length >= 2) name else "#$index") { mutableListOf() }.add(item)
+        }
+        return groups.values.flatMap { copies ->
+            // Versions made for different countries, or a remake years later, are different series with one name.
+            apart(copies, { country(it) }) { it.size <= 1 }.flatMap { same ->
+                apart(same, VodStart::release) { years -> years.size <= 1 || years.maxOf { it.toInt() } - years.minOf { it.toInt() } <= 1 }
+            }
+        }
+    }
+    /** All together when what they say agrees (saying nothing agrees with anything), otherwise by what each says. */
+    private fun apart(items: List<OnDemand>, says: (OnDemand) -> String, agree: (Set<String>) -> Boolean): List<List<OnDemand>> =
+        if (agree(items.map(says).filter(String::isNotBlank).toSet())) listOf(items) else items.groupBy(says).values.toList()
+
+    /** Button names: the playlist; copies from one playlist add what tells them apart (quality, category or their full name). */
+    fun names(items: List<OnDemand>, playlist: (OnDemand) -> String): List<String> {
+        val names = items.map(playlist)
+        return items.mapIndexed { i, item ->
+            val alike = items.filterIndexed { j, _ -> names[j] == names[i] }
+            fun tellsApart(text: (OnDemand) -> String) = text(item).isNotBlank() && alike.count { text(it) == text(item) } == 1
+            if (alike.size == 1) names[i] else names[i] + " · " + when {
+                tellsApart { MovieVersions.label(it.title).text } -> MovieVersions.label(item.title).text
+                tellsApart { it.category } -> item.category
+                tellsApart { it.title } -> item.title
+                else -> "${alike.indexOfFirst { it === item } + 1}"
+            }
+        }
+    }
+}

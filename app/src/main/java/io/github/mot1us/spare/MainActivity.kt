@@ -2743,16 +2743,19 @@ class MainActivity : Activity() {
             val pick = copies.minByOrNull { copy -> order.indexOf(copy.playlistId).let { if (it < 0) order.size else it } } ?: copies.first()
             if (copies.size > 1) pick.copy(title = MovieVersions.title(pick.title)) else pick
         }
-        val titles = movies.map { item ->
+        // One card per series too: the active playlist's copy opens, and its page offers the others as sources.
+        val titles = SeriesCopies.group(movies).map { found ->
+            val copies = if (found.size == 1) found else found.map { it.copy(playlistId = owner(it)?.id ?: it.playlistId) }.sortedBy { copy -> order.indexOf(copy.playlistId).let { if (it < 0) order.size else it } }
+            val item = copies.first()
             val key = if (item.playlistId.isBlank() || item.playlistId == playlists.legacySource) item.id else "${item.playlistId}:${item.id}"
             val provider = owner(item)
             val subtitle = listOfNotNull(item.year, item.genre, if (item.kind == "episode") "Season ${item.season} · Episode ${item.episode}" else null,
-                provider?.name?.takeIf { showPlaylist }).filter(String::isNotBlank).joinToString(" · ")
+                copies.mapNotNull { owner(it)?.name }.distinct().joinToString(", ").takeIf { showPlaylist }).filter(String::isNotBlank).joinToString(" · ")
             // No badge on the poster: Search names the kind above the grid, as Library's spotlight does.
-            val content = LibraryPosterTile.Content(item.title, subtitle, item.poster)
+            val content = LibraryPosterTile.Content(if (copies.size > 1) MovieVersions.title(item.title) else item.title, subtitle, item.poster)
             PlaylistSearchPoster(key, item.kind, content, provider?.allowHttp == true) {
                 val back = SearchReturn(query, "vod", searchPanel.kindShown, key)
-                clearGuideSearch(); showGuide(false); nowPlaying.hide(immediate = true); library.openSearchResult(item, fromSearch = true); showNavigation("library")
+                clearGuideSearch(); showGuide(false); nowPlaying.hide(immediate = true); library.openSearchResult(item, fromSearch = true, copies = copies.takeIf { it.size > 1 }.orEmpty()); showNavigation("library")
                 searchReturn = back
             }
         }.distinctBy { it.key }
@@ -3527,7 +3530,7 @@ class MainActivity : Activity() {
         if (guide.channels.none { it.id == replay.channel.id && it.url == replay.channel.url }) { toast("Playlist changed · find this replay again"); return }
         val now = System.currentTimeMillis()
         val window = SportsReplays.extend(game, replay, guide.programmes[guide.key(replay.channel)].orEmpty(), now)
-        val item = window.item(game, selected.allowHttp, now) ?: run { toast("This replay has expired or is unavailable"); findSportsReplay(game); return }
+        val item = window.item(game, selected.allowHttp, now, sportsFinishedAt[game.key]) ?: run { toast("This replay has expired or is unavailable"); findSportsReplay(game); return }
         if (::multiview.isInitialized) multiview.close()
         library.dismiss(); playOnDemand(item.copy(playlistId = selected.id), 0); sportsReplayGame = game
     }

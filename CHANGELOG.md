@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.67.0 — 2026-12-02
+
+- Search shows a series once when several playlists have it (owner request: one show gave two results, one per playlist). The active playlist's copy opens, and a Source row above its episodes names the others, so another can be chosen when one has fewer episodes or won't play. A series one playlist lists twice (a 4K copy, or a second category) is grouped too. Remakes and versions for different countries stay separate. Back returns to the same result.
+- A Sports replay plays the game and not the whole block its guide listing covers (tester report: a soccer replay was over four hours long, slow to seek, and the match was hard to find in it). Listings up to 90 minutes early, hours too long or joined to a repeat were played in full. The replay now starts five minutes before the game and ends after it, with room for extra time. Shorter listings, delayed broadcasts, races, tournaments and fight nights keep their own times.
+
 ## 0.66.1 — 2026-12-02
 
 - **Pressing OK while watching no longer freezes or closes Spare with a large playlist** (owner report; reproduced on an onn 4K Pro with 15,340 channels). Since 0.65.3, opening the details checked whether another quality version of the channel keeps catch-up, to offer From start, by reading every channel's name on the screen thread. That took over five seconds and Android closed Spare as not responding. The check now runs in the background, reads only channels that keep catch-up, and is remembered for the playlist; choosing From start does the same. Reading names (also used to match an XMLTV guide) no longer rebuilds its text patterns for every channel.
