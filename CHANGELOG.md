@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.68.0 — 2026-12-02
+
+- Hold Left while watching now browses every channel of the category you were in, and not only the one playing (friend's request, a TiviMate habit). Left from the programmes enters the channel column; moving through it shows each channel's programmes and catch-up, Right goes into them, and OK watches the channel. Favorites, Local and All channels work the same way. The day filter moved to the right of the programmes.
+
 ## 0.67.1 — 2026-12-02
 
 - Finished games in Sports no longer stay on their loading bar (owner report; reproduced on an onn 4K Pro). The replay search went through the provider's whole archive for one game before the next had a turn, asked for the same channels again for each game, and lost its work on every key press, score update or rebuffer. Games now take turns and share every listing. Streams that carried the game live come first, then their other quality versions and the card's other streams. A card says "No replay found yet" after its likely channels, or when the provider does not answer, while the search goes on.

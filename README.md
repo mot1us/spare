@@ -44,7 +44,7 @@ After that, Spare updates itself. New versions appear under **Settings → Updat
 
 **Live TV**
 - A fast guide with categories, favorites, local channels and search, including voice search.
-- Hold Left while watching to see the channel's programmes, with catch-up shows marked so you can replay them.
+- Hold Left while watching to see the channel's programmes, with catch-up shows marked so you can replay them. Press Left again to browse the other channels of your category the same way.
 - Frame-rate matching, audio tracks, subtitles, and Multiview with two or four channels at once.
 
 **Movies and Series**
@@ -63,7 +63,7 @@ After that, Spare updates itself. New versions appear under **Settings → Updat
 | Watching | Hold Down (Hold Up if the games bar is at the top) | Open the Sports games bar |
 | Watching a game from Sports | Hold Up / Hold Down | Open the games bar at the top / bottom |
 | Watching | Left | Last channel |
-| Watching | Hold Left | This channel's programmes and catch-up |
+| Watching | Hold Left | This channel's programmes and catch-up; Left again for the category's other channels |
 | Watching | Back | Open the guide |
 | Sports | OK on a game | Play it |
 | Sports | Hold OK | Choose a stream, set a reminder (on a league: add it to the list) |

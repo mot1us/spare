@@ -843,6 +843,78 @@ class SpareDeviceTest {
         }
     }
 
+    /** Friend's request (a TiviMate habit): Hold Left covered only the channel playing. */
+    @Test fun holdingLeftAlsoBrowsesTheOtherChannelsOfTheCategory() {
+        FixtureServer(historyListings = true, longVideo = true, parallelClients = true).use { server ->
+            val source = Source(name = "History section fixture", kind = "xtream", url = server.base, username = "test", password = "test-secret", allowHttp = true)
+            fun channel(n: Int, group: String) = Channel("xc:$n", "$group channel $n", group, "${server.base}/live/test/test-secret/$n.mp4", catchupDays = 3, catchupMode = "xc")
+            val channels = listOf(channel(1, "News"), channel(7, "Sports"), channel(2, "News"), channel(3, "News"))
+            store.saveSources(listOf(source)); store.active = source.id
+            val now = System.currentTimeMillis()
+            store.cache(source, Guide(channels, channels.associate { it.id to listOf(Programme(it.id, "On ${it.name}", now - 600000, now + 1800000)) })); store.markPlaylistRefreshed(source)
+            fun tags(activity: MainActivity) = generateSequence(activity.currentFocus) { it.parent as? View }.mapNotNull { it.tag as? String }.toList()
+            fun onChannel(activity: MainActivity, n: Int) = "history-channel:xc:$n" in tags(activity)
+            fun onProgramme(activity: MainActivity, n: Int) = tags(activity).any { it.startsWith("library-item:history:xc:$n:") }
+            fun programmes(activity: MainActivity) = activity.window.decorView.findViewWithTag<RecyclerView>("library-items").let { list -> (0 until list.childCount).map { (list.getChildAt(it).tag as? String).orEmpty() } }
+            fun playing(activity: MainActivity) = find<PlayerView>(activity.window.decorView)!!.player!!.currentMediaItem!!.localConfiguration!!.uri.path
+            fun holdLeft() {
+                val down = android.os.SystemClock.uptimeMillis()
+                instrumentation.sendKeySync(KeyEvent(down, down, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_LEFT, 0))
+                Thread.sleep(ViewConfiguration.getLongPressTimeout() + 400L)
+                instrumentation.sendKeySync(KeyEvent(down, android.os.SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_LEFT, 0))
+            }
+            try { ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.isPlaying == true && channelList(it)?.isShown != true }
+                scenario.onActivity { activity ->
+                    MainActivity::class.java.getDeclaredField("group").apply { isAccessible = true }.set(activity, "News")
+                    MainActivity::class.java.getDeclaredMethod("applyFilter").apply { isAccessible = true }.invoke(activity)
+                }
+                var path: String? = null
+                scenario.onActivity { path = playing(it) }
+                val first = listOf(1, 2, 3).first { path!!.endsWith("/$it.mp4") }; assertEquals(1, first)
+                holdLeft()
+                waitFor(scenario) { onProgramme(it, 1) && programmes(it).size >= 4 }
+                // Left from the programmes: the category's channels, on the one playing, and no other category's.
+                device.pressDPadLeft(); waitFor(scenario) { onChannel(it, 1) }
+                scenario.onActivity { activity ->
+                    assertEquals("News · 3 channels", activity.window.decorView.findViewWithTag<TextView>("history-section").text.toString())
+                    assertNull(activity.window.decorView.findViewWithTag<View>("history-channel:xc:7"))
+                    assertTrue(activity.window.decorView.findViewWithTag<TextView>("history-channel:xc:2").text.contains("On News channel 2"))
+                }
+                // Each channel under the cursor shows its own programmes; the cursor stays and the picture keeps playing.
+                device.pressDPadDown()
+                waitFor(scenario) { a -> onChannel(a, 2) && programmes(a).let { p -> p.size >= 4 && p.all { it.startsWith("library-item:history:xc:2:") } } }
+                Thread.sleep(700)
+                device.takeScreenshot(File(context.getExternalFilesDir(null), "hold-left-channels.png"))
+                scenario.onActivity { assertTrue("${tags(it)}", onChannel(it, 2)); assertEquals("Browsing keeps the channel", path, playing(it)) }
+                // Right goes into them, Right again to the days, and Left all the way back.
+                device.pressDPadRight(); waitFor(scenario) { onProgramme(it, 2) }
+                device.pressDPadRight(); waitFor(scenario) { tags(it).any { tag -> tag.startsWith("library-category:") } }
+                device.pressDPadLeft(); waitFor(scenario) { onProgramme(it, 2) }
+                device.pressDPadLeft(); waitFor(scenario) { onChannel(it, 2) }
+                // OK on a channel watches it, full screen.
+                device.pressDPadCenter()
+                waitFor(scenario) { playing(it)?.endsWith("/2.mp4") == true && it.window.decorView.findViewWithTag<View>("library-panel")?.isShown != true && channelList(it)?.isShown != true }
+                // A channel moved past too quickly to rest on, then Right: its programmes, not the last one's.
+                waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.isPlaying == true }
+                holdLeft(); waitFor(scenario) { onProgramme(it, 2) }
+                device.pressDPadLeft(); waitFor(scenario) { onChannel(it, 2) }
+                device.pressDPadDown(); device.pressDPadRight()
+                waitFor(scenario) { onProgramme(it, 3) }
+                scenario.onActivity { activity -> activity.currentFocus!!.performClick() }
+                // The programme on now of another channel watches that channel.
+                waitFor(scenario) { playing(it)?.endsWith("/3.mp4") == true && it.window.decorView.findViewWithTag<View>("library-panel")?.isShown != true }
+                // Back closes the list to the channel playing.
+                waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.isPlaying == true }
+                holdLeft(); waitFor(scenario) { onProgramme(it, 3) }
+                device.pressDPadLeft(); waitFor(scenario) { onChannel(it, 3) }
+                device.pressBack()
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("library-panel")?.isShown != true && channelList(it)?.isShown != true }
+                scenario.onActivity { assertTrue(playing(it)!!.endsWith("/3.mp4")) }
+            } } finally { store.saveSources(emptyList()); store.removeCache(source) }
+        }
+    }
+
     @Test fun libraryRowsBelowTheScreenReadTheirTitlesAndPostersAhead() {
         FixtureServer(libraryCategories = true, longVideo = true, parallelClients = true, shelfCategories = 12).use { server ->
             val source = Source(name = "Library fixture", kind = "xtream", url = server.base, username = "test", password = "test-secret", allowHttp = true)

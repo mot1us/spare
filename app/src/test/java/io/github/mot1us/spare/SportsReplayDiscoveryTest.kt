@@ -233,18 +233,19 @@ class SportsReplayDiscoveryTest {
     }
 
     @Test fun gamesTakeTurnsAndShareEveryListingSoOneSearchNeverHoldsBackTheRest() {
-        val main = MainQueue(); val results = mutableListOf<Result>(); val calls = ConcurrentLinkedQueue<String>()
+        val main = MainQueue(); val results = mutableListOf<Result>(); val calls = ConcurrentLinkedQueue<String>(); var foundAfter = 0
         val feeds = (1..60).map { channel.copy(id = "xc:$it", name = "Feed $it", group = "Other", url = "https://example.com/live/user/pass/$it.ts") }
         val second = game.copy(eventId = "second", teams = listOf("nfl:DAL", "nfl:NYG").map { SportsCatalog.byId.getValue(it) }, start = game.start - 600000)
         val unrelated = listing().copy(title = "Other programme", start = game.start - 4 * 3600000, end = game.start - 3 * 3600000)
-        val discovery = SportsReplayDiscovery({ _, generation, game, replay, checked -> results.add(Result(generation, game, replay, checked)) }, {},
+        val discovery = SportsReplayDiscovery({ _, generation, game, replay, checked ->
+            results.add(Result(generation, game, replay, checked)); if (game.key == second.key && replay.isNotEmpty()) foundAfter = calls.size }, {},
             main::post, { initial }, { _, candidate, _ -> calls.add(candidate.id)
                 if (candidate.id == "xc:3") listOf(listing().copy(title = "NFL: Dallas Cowboys vs New York Giants", start = second.start, end = second.end)) else listOf(unrelated) })
         try {
             discovery.update(source, 1, Guide(feeds, emptyMap()), listOf(game, second), game, true)
             // The first game is on no channel. Its own first batch already answers for the second one.
             main.await { results.any { it.game.key == second.key && it.replays.isNotEmpty() } }
-            assertTrue("Found after ${calls.size} channels", calls.size <= 12)
+            assertEquals(6, foundAfter)
             main.await { discovery.checkedKeys.contains(game.key) }
             assertEquals("No channel is asked twice", calls.size, calls.toSet().size); assertEquals(60, calls.size)
         } finally { discovery.close() }

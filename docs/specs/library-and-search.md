@@ -172,6 +172,14 @@ start at the reached position when seekable, otherwise from where it ended), and
 90 seconds of live it returns to the live stream. Go live, Back and Stop return to the
 stream that was playing, with the game's other streams kept. Progress is not saved.
 
+Hold Left while watching (`LibraryController.openHistory`) lists the channel's programmes. Beside
+them stand the channels of the section last browsed (category, Favorites, Local or All channels;
+the channel's own category when it is not in that section, as after Sports). Left from the
+programmes enters that column; the channel the cursor rests on (0.25 s) shows its saved guide, and
+0.4 s later its provider is asked once for the archive (16 channels are kept while the list is
+open). OK on a channel, or on its programme on now, watches it; Right enters its programmes and
+Right again the days. Browsing keeps the picture playing; Back closes to it.
+
 Xtream archive listing tries `get_simple_data_table`, then the legacy spelling
 `get_simple_date_table` when the first fails or is empty. Both share one deadline;
 a working first response avoids a second request. Each response is bounded to
@@ -214,3 +222,5 @@ establishes an exhaustive current provider inventory.
   source (`SeriesCopiesTest`, `searchShowsASeriesOnceAndItsPageOffersEachPlaylistAsASource`).
 - 2026-12-02 (0.67.1): Episodes of a found series stay under Episodes; From start needs a found
   archive (`SeriesCopiesTest`, `fromStartIsNotOfferedForAGameWithoutCatchup`).
+- 2026-12-02 (0.68.0): Hold Left browses the section's channels
+  (`holdingLeftAlsoBrowsesTheOtherChannelsOfTheCategory`).

@@ -80,6 +80,21 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
         tag = "library-categories"; visibility = GONE; isFocusableInTouchMode = true; isClickable = true
         setPadding(dp(8), dp(8), dp(8), dp(8)); elevation = dp(8).toFloat()
     }
+    /** Hold Left's channel column: the section the viewer was in. The channel under the cursor shows its programmes. */
+    private val channelTitle = label(12f).apply { tag = "history-section"; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setTextColor(Color.LTGRAY); setPadding(dp(14), dp(10), dp(8), dp(2)) }
+    private val channelList = VerticalGridView(context).apply {
+        setNumColumns(1); itemAnimator = null; overScrollMode = OVER_SCROLL_NEVER
+        tag = "history-channels"; setPadding(dp(8), dp(6), dp(8), dp(8))
+    }
+    private val channelPane = LinearLayout(context).apply { orientation = VERTICAL; visibility = GONE }
+    private var channelRows = emptyList<Channel>()
+    private var channelNote: (Channel) -> String = { "" }
+    private var channelShown = ""
+    private var channelPicked: ((Channel) -> Unit)? = null
+    private var channelWaiting: Channel? = null
+    /** The programmes follow the cursor once it rests: a held key only passes over the channels. */
+    private val channelSettled = Runnable { channelWaiting?.let { waiting -> channelWaiting = null; showChannel(waiting) } }
+    private var channelSelected: ((Channel) -> Unit)? = null
     private val rows = VerticalGridView(context).apply { preserveFocusAfterLayout = false; setNumColumns(PosterGridLayout.COLUMNS); itemAnimator = null; overScrollMode = OVER_SCROLL_NEVER; tag = "library-items"; recycledViewPool.setMaxRecycledViews(0, PosterGridLayout.COLUMNS * 4)
         // Leave room for the focused poster's lift instead of clipping it at the grid edge.
         clipChildren = false; clipToPadding = false; setPadding(dp(12), dp(12), dp(12), dp(12)) }
@@ -217,6 +232,8 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
         }, FrameLayout.LayoutParams(-1, -1))
         body.orientation = HORIZONTAL
         body.addView(categories, LayoutParams(dp(CATEGORY_WIDTH_DP), -1).apply { marginEnd = dp(8) })
+        channelPane.addView(channelTitle, LayoutParams(-1, -2)); channelPane.addView(channelList, LayoutParams(-1, 0, 1f))
+        body.addView(channelPane, 0, LayoutParams(dp(CHANNEL_WIDTH_DP), -1).apply { marginEnd = dp(8) })
         lists.addView(empty)
         lists.addView(rows, LayoutParams(-1, 0, 1f))
         lists.addView(shelves, LayoutParams(-1, 0, 1f))
@@ -261,11 +278,45 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
                     val position = holder.bindingAdapterPosition
                     if (position == RecyclerView.NO_POSITION) return@setOnKeyListener true
                     when (key) {
-                        KeyEvent.KEYCODE_DPAD_RIGHT -> { if (event.action == KeyEvent.ACTION_DOWN) focusRows(); true }
-                        KeyEvent.KEYCODE_DPAD_LEFT -> { if (event.action == KeyEvent.ACTION_DOWN) navigation?.invoke(); true }
+                        KeyEvent.KEYCODE_DPAD_RIGHT -> { if (event.action == KeyEvent.ACTION_DOWN && !channelPane.isVisible) focusRows(); true }
+                        KeyEvent.KEYCODE_DPAD_LEFT -> { if (event.action == KeyEvent.ACTION_DOWN) { if (channelPane.isVisible) focusRows() else navigation?.invoke() }; true }
                         else -> false
                     }
                 }
+            }
+        }
+        channelList.adapter = object : RecyclerView.Adapter<Holder>() {
+            init { setHasStableIds(true) }
+            override fun getItemId(position: Int) = Channel.stableLongId(channelRows[position].id)
+            override fun getItemCount() = channelRows.size
+            override fun onCreateViewHolder(parent: ViewGroup, type: Int) = Holder(cell(13f, 48))
+            override fun onBindViewHolder(holder: Holder, position: Int) {
+                val channel = channelRows[position]; val note = channelNote(channel)
+                holder.text.background = GuideTheme.background(resources.displayMetrics.density, 0x44323D4B)
+                holder.text.setTextColor(GuideTheme.ink()); holder.text.typeface = AppFont.face(); holder.text.textSize = 13f * GuideTheme.textScale
+                holder.text.text = if (note.isEmpty()) channel.name else android.text.SpannableString("${channel.name}\n$note").apply { setSpan(android.text.style.RelativeSizeSpan(.8f), channel.name.length, length, 0) }
+                holder.text.tag = "history-channel:${channel.id}"; holder.text.isSelected = channel.id == channelShown
+                holder.text.contentDescription = "Channel · ${channel.name}" + if (note.isEmpty()) "" else ". $note"
+                holder.text.setOnClickListener { channelPicked?.invoke(channel) }
+                holder.text.setOnFocusChangeListener { _, active -> if (active) {
+                    ++focusEpoch; pending = null; catalogFocusRequested = false
+                    channelWaiting = channel; searchHandler.removeCallbacks(channelSettled); searchHandler.postDelayed(channelSettled, 250)
+                } }
+            }
+        }
+        channelList.setOnKeyInterceptListener { event ->
+            if (event.action != KeyEvent.ACTION_DOWN) return@setOnKeyInterceptListener false
+            val position = channelList.selectedPosition
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_DPAD_UP -> if (position <= 0) { if (event.repeatCount == 0) leaveUp(); true } else false
+                KeyEvent.KEYCODE_DPAD_LEFT -> { if (event.repeatCount == 0) navigation?.invoke(); true }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> { if (event.repeatCount == 0) { settleChannel(); if (shownRows.isNotEmpty()) focusRows() }; true }
+                KeyEvent.KEYCODE_PAGE_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_CHANNEL_UP -> { if (channelRows.isNotEmpty()) {
+                    val page = (channelList.height / (channelList.getChildAt(0)?.height?.takeIf { it > 0 } ?: channelList.height)).coerceAtLeast(1)
+                    val down = event.keyCode == KeyEvent.KEYCODE_PAGE_DOWN || event.keyCode == KeyEvent.KEYCODE_CHANNEL_DOWN
+                    focusAt(channelList, (position + if (down) page else -page).coerceIn(0, channelRows.lastIndex))
+                }; true }
+                else -> false
             }
         }
         rows.adapter = object : RecyclerView.Adapter<PosterHolder>() {
@@ -304,6 +355,7 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
                 // Up from the top row leaves for the search box or the tab line; a held key stops at the top instead.
                 KeyEvent.KEYCODE_DPAD_UP -> if (position < columns) { if (event.repeatCount == 0) leaveUp(); true } else false
                 KeyEvent.KEYCODE_DPAD_LEFT -> if (!grid || position % columns == 0) { if (event.repeatCount == 0) focusBrowseRail(); true } else false
+                KeyEvent.KEYCODE_DPAD_RIGHT -> if (channelPane.isVisible) { if (event.repeatCount == 0 && categories.isVisible) focusCategories(); true } else false
                 // Page and Channel keys jump a screen of posters at a time through long catalogs.
                 KeyEvent.KEYCODE_PAGE_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_CHANNEL_UP -> { if (shownRows.isNotEmpty()) {
                     val tile = rows.getChildAt(0)?.height?.takeIf { it > 0 } ?: rows.height
@@ -497,6 +549,7 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
     fun refreshPosters() { rows.adapter?.notifyItemRangeChanged(0, shownRows.size) }
     fun archiveMode(value: Boolean) {
         archive = value; if (!value) loading.isVisible = false
+        channels("", null)
         archiveHome.isVisible = value; spotMode()
         sectionControls.filter { it !== archiveHome }.forEach { it.isVisible = !value }
         showSearchBox()
@@ -551,14 +604,44 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
     fun focusSources() { if (sourceRow.isVisible) { wantContent(); (sourceButtons.firstOrNull { it.isSelected } ?: sourceButtons.firstOrNull())?.requestFocus() } }
     /** Episodes have arrived: they take the remote, unless the viewer has moved along the sources meanwhile. */
     fun focusEpisodes() { if (!sourceRow.hasFocus() || navKeyAt <= contentWantedAt) focusRows() }
-    private fun focusBrowseRail() { if (categories.isVisible) focusCategories() else navigation?.invoke() }
+    /**
+     * Hold Left: [list] (the section the viewer was in) stands beside the programmes, at [current]. [selected] is called for
+     * the channel the cursor rests on, [picked] for OK. The days move to the programmes' other side. Null hides the column.
+     */
+    @SuppressLint("NotifyDataSetChanged")
+    fun channels(title: String, list: List<Channel>?, current: String = "", note: (Channel) -> String = { "" }, selected: ((Channel) -> Unit)? = null, picked: ((Channel) -> Unit)? = null) {
+        searchHandler.removeCallbacks(channelSettled); channelWaiting = null
+        channelNote = note; channelSelected = selected; channelPicked = picked; channelShown = current; channelTitle.text = title
+        val shown = list.orEmpty().isNotEmpty()
+        if (channelRows !== list) { channelRows = list.orEmpty(); channelList.adapter?.notifyDataSetChanged() }
+        if (channelPane.isVisible != shown) {
+            channelPane.isVisible = shown
+            body.removeView(categories)
+            body.addView(categories, if (shown) body.childCount else 1, LayoutParams(dp(if (shown) DAY_WIDTH_DP else CATEGORY_WIDTH_DP), -1).apply { if (shown) marginStart = dp(8) else marginEnd = dp(8) })
+        }
+        if (shown) channelRows.indexOfFirst { it.id == current }.takeIf { it >= 0 }?.let(channelList::setSelectedPosition)
+    }
+    val channelsFocused get() = channelList.hasFocus()
+    private fun settleChannel() { searchHandler.removeCallbacks(channelSettled); channelSettled.run() }
+    private fun showChannel(channel: Channel) {
+        if (channel.id == channelShown || !channelPane.isVisible) return
+        val before = channelRows.indexOfFirst { it.id == channelShown }; channelShown = channel.id
+        // Only the mark of the channel shown changes; rebinding a row would take the cursor off it.
+        listOf(before, channelRows.indexOfFirst { it.id == channel.id }).forEach { position ->
+            channelList.findViewHolderForAdapterPosition(position)?.itemView?.isSelected = channelRows.getOrNull(position)?.id == channelShown
+        }
+        channelSelected?.invoke(channel)
+    }
+    /** Scrolls the list to [key] without taking the cursor from where it is. */
+    fun showRow(key: String) { val at = shownRows.indexOfFirst { it.key == key }; if (at >= 0) { rememberedKey = key; rows.setSelectedPosition(at) } }
+    private fun focusBrowseRail() { if (channelPane.isVisible) focusAt(channelList, channelRows.indexOfFirst { it.id == channelShown }.coerceAtLeast(0)) else if (categories.isVisible) focusCategories() else navigation?.invoke() }
     private fun focusCategories() {
         hideKeyboard(); ++focusEpoch; pending = null; catalogFocusRequested = false
         focusAt(categories, if (group == null) 0 else categoryNames.indexOf(group).plus(1).coerceAtLeast(0))
     }
     /** Entering Library from the main menu lands on the first poster as soon as one is shown, not on a menu or filter. */
     fun requestContentFocus() { wantContent(); if (loadingView.showing) { catalogFocusRequested = true; loadingView.requestFocus(); return }; if (shelvesShown) { catalogFocusRequested = false; shelves.post { if (shelvesShown) shelves.focusCurrent() }; return }; catalogFocusRequested = true; if (contentsAvailable && shownRows.isNotEmpty()) { catalogFocusRequested = false; focusRows() } }
-    fun focusRows() { wantContent(); if (loadingView.showing) { catalogFocusRequested = true; loadingView.requestFocus(); return }; if (shelvesShown) { shelves.focusCurrent(); return }; if (catalogQuery != null && (!contentsAvailable || shownRows.isEmpty())) { catalogFocusRequested = true; return }; if (shownRows.isEmpty()) (if (sourceRow.isVisible) focusSources() else search.requestFocus()) else focusAt(rows, shownRows.indexOfFirst { it.key == rememberedKey }.coerceAtLeast(0)) }
+    fun focusRows() { wantContent(); if (loadingView.showing) { catalogFocusRequested = true; loadingView.requestFocus(); return }; if (shelvesShown) { shelves.focusCurrent(); return }; if (catalogQuery != null && (!contentsAvailable || shownRows.isEmpty())) { catalogFocusRequested = true; return }; if (shownRows.isEmpty()) (if (sourceRow.isVisible) focusSources() else if (channelPane.isVisible) focusBrowseRail() else search.requestFocus()) else focusAt(rows, shownRows.indexOfFirst { it.key == rememberedKey }.coerceAtLeast(0)) }
     /** Seven posters across (or one list row): each column gets an equal share of the grid's width. */
     private fun sizeColumns() {
         rows.setNumColumns(columns)
@@ -594,6 +677,7 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
             android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(shade(0xFF), shade(0x00), shade(0x00)))))
         loading.indeterminateTintList = android.content.res.ColorStateList.valueOf(GuideTheme.current.accent)
         styleSources()
+        channelList.adapter?.notifyItemRangeChanged(0, channelRows.size)
         categories.adapter?.notifyItemRangeChanged(0, categoryNames.size + 1); rows.adapter?.notifyItemRangeChanged(0, shownRows.size); shelves.refreshTiles()
     }
     fun allowArtworkHttp(value: Boolean) { artworkHttp = value; shelves.http = value }
@@ -733,6 +817,7 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
     private companion object {
         const val MAX_SOURCES = 6
         const val HERO_COMPACT_DP = 44; const val HERO_SPOTLIGHT_DP = 200; const val HERO_SERIES_DP = 250; const val CATEGORY_WIDTH_DP = 200
+        const val CHANNEL_WIDTH_DP = 230; const val DAY_WIDTH_DP = 130
         /** The panel's own left and right padding beside the main menu, plus the grid's padding. */
         const val LIBRARY_INSET_DP = 84 + 24 + 32
     }

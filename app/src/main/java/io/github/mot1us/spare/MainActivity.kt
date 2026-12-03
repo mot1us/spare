@@ -1459,13 +1459,24 @@ class MainActivity : Activity() {
         applyDockPreference(); applyTheme(); updateTimes(); showGuide(true)
     }
     private fun openLibrary() = openBrowser(false)
+    /** The channels around [channel] as the guide lists them: the category, Favorites, Local or All channels last browsed. */
+    private fun historySection(channel: Channel): LibraryController.HistorySection {
+        val listed = adapter.channels
+        val here = listed.any { it.id == channel.id }
+        // A channel from Sports, Search or a number may not be in that list: its own category stands in.
+        val channels = if (here) listed else guide.channels.filter { it.group == channel.group && it.playlistId == channel.playlistId && !it.media }
+        val title = if (!here) channel.group.ifBlank { "Channels" } else if (query.isNotBlank()) "Search" else if (localOnly) "Local" else if (favoritesOnly) "Favorites" else group ?: "All channels"
+        return LibraryController.HistorySection(title, channels, channel.id) { chosen ->
+            library.dismiss(); if (chosen.id != current?.id || onDemand != null) tune(chosen); showGuide(false)
+        }
+    }
     private fun openCatchup(channel: Channel? = null) = openBrowser(true, channel)
     private fun openBrowser(archive: Boolean, channel: Channel? = null, history: Boolean = false) {
         showGuide(false); nowPlaying.hide(immediate = true); demandControls.visibility = View.GONE
         Diagnostics.action(if (history) "Programme list opened" else if (archive) "Catch-up opened" else "Library opened")
         root.bringChildToFront(library.panel)
         if (settingsPanel?.opened == true) hideSettings()
-        if (archive) { if (channel != null && history) library.openHistory(channel) else if (channel != null) library.openCatchup(channel, direct = true) else library.open("catchup") } else { library.selectPlaylist(sources.firstOrNull { it.id == browsePlaylist && it.enabled } ?: source); library.resume() }
+        if (archive) { if (channel != null && history) library.openHistory(channel, historySection(channel)) else if (channel != null) library.openCatchup(channel, direct = true) else library.open("catchup") } else { library.selectPlaylist(sources.firstOrNull { it.id == browsePlaylist && it.enabled } ?: source); library.resume() }
         showNavigation(if (archive) "guide-mode" else "library")
         fadeIn(library.panel)
     }
@@ -4584,7 +4595,7 @@ class MainActivity : Activity() {
             "Refresh playlist & guide" -> { source?.let { renderPlaylistPage(it.id) } ?: panel.page(page, "Add a playlist first.") }
             "About Spare" -> {
                 panel.page("Spare ${BuildConfig.VERSION_NAME}", "A minimal, free, open-source IPTV player. MIT License · github.com/mot1us/spare")
-                panel.note("Watching: OK details · Left previous · Hold Left programmes · Back guide\nGuide: Right later · Left earlier / categories · Back live now\nHold OK favorite · Hold Back full screen\n\nNo app accounts, ads, or analytics. Your credentials and guide cache stay in encrypted app storage.")
+                panel.note("Watching: OK details · Left previous · Hold Left programmes, Left again channels · Back guide\nGuide: Right later · Left earlier / categories · Back live now\nHold OK favorite · Hold Back full screen\n\nNo app accounts, ads, or analytics. Your credentials and guide cache stay in encrypted app storage.")
                 panel.link("Performance report", "What Spare was doing when it felt slow.") { renderSettingsPage("Performance report"); panel.focusContent() }
                 panel.code("Support Spare", "Spare is free. To support it, scan this code or visit\nko-fi.com/mot1us", SUPPORT_LINK)
             }
