@@ -3,6 +3,9 @@
 # "New: …" for something added, "Fixed: …" for a bug fix. Plain words, no technical detail.
 # scripts/version.py fails if the current version has no entry here.
 
+## 0.68.1
+Fixed: Browsing channels in Hold Left stays on what is on now instead of jumping to the oldest programme.
+
 ## 0.68.0
 New: Hold Left while watching, then Left: browse your category's channels with their programmes and catch-up.
 

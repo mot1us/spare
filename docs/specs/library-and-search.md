@@ -177,7 +177,7 @@ them stand the channels of the section last browsed (category, Favorites, Local 
 the channel's own category when it is not in that section, as after Sports). Left from the
 programmes enters that column; the channel the cursor rests on (0.25 s) shows its saved guide, and
 0.4 s later its provider is asked once for the archive (16 channels are kept while the list is
-open). OK on a channel, or on its programme on now, watches it; Right enters its programmes and
+open); the list stays on the programme on now as older ones arrive. OK on a channel, or on its programme on now, watches it; Right enters its programmes and
 Right again the days. Browsing keeps the picture playing; Back closes to it.
 
 Xtream archive listing tries `get_simple_data_table`, then the legacy spelling

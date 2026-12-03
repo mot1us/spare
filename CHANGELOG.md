@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.68.1 — 2026-12-02
+
+- Browsing channels in Hold Left keeps the programme list on what is on now (seen on an onn 4K Pro). It jumped to the oldest programme when the provider's earlier listings arrived.
+
 ## 0.68.0 — 2026-12-02
 
 - Hold Left while watching now browses every channel of the category you were in, and not only the one playing (friend's request, a TiviMate habit). Left from the programmes enters the channel column; moving through it shows each channel's programmes and catch-up, Right goes into them, and OK watches the channel. Favorites, Local and All channels work the same way. The day filter moved to the right of the programmes.

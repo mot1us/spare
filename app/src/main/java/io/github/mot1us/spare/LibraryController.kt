@@ -925,8 +925,9 @@ class LibraryController(private val activity: Activity, private val store: Secur
                 }
             }
             // The first list starts on the programme on now; a fuller list from the provider keeps the viewer's row.
-            val start = if (first) ProgrammeHistory.focus(entries)?.let(::key) else null
             val browsing = panel.channelsFocused
+            // While the viewer is on the channels, the list keeps to what is on now as older programmes arrive above it.
+            val start = if (first || browsing) ProgrammeHistory.focus(entries)?.let(::key) else null
             panel.submit(rows, entries.associate { key(it) to it.day }, reset = first, posters = false, focusKey = start)
             if (focus && !browsing) panel.focusRows() else if (!browsing && !first) panel.focusRows() else if (start != null) panel.showRow(start)
         }

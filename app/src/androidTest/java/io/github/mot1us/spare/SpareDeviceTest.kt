@@ -887,6 +887,12 @@ class SpareDeviceTest {
                 Thread.sleep(700)
                 device.takeScreenshot(File(context.getExternalFilesDir(null), "hold-left-channels.png"))
                 scenario.onActivity { assertTrue("${tags(it)}", onChannel(it, 2)); assertEquals("Browsing keeps the channel", path, playing(it)) }
+                // The provider's older programmes arrived meanwhile: the list stays on what is on now, not on the oldest.
+                scenario.onActivity { activity ->
+                    val list = activity.window.decorView.findViewWithTag<androidx.leanback.widget.VerticalGridView>("library-items")
+                    val at = list.findViewHolderForAdapterPosition(list.selectedPosition)!!.itemView
+                    assertTrue("${at.contentDescription}", at.contentDescription.startsWith("Live"))
+                }
                 // Right goes into them, Right again to the days, and Left all the way back.
                 device.pressDPadRight(); waitFor(scenario) { onProgramme(it, 2) }
                 device.pressDPadRight(); waitFor(scenario) { tags(it).any { tag -> tag.startsWith("library-category:") } }
