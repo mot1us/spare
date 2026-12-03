@@ -257,13 +257,12 @@ class MainActivity : Activity() {
     private val startOverWorker = workers.pool("start-over")
     private var sportsMatchTask: java.util.concurrent.Future<*>? = null
     private var pendingSportsTune: String? = null
-    private var sportsManager: SettingsPanel? = null
     private var sportsCalendar: SportsCalendarPanel? = null
     private var calendarSchedule: SportsCalendarLoader? = null
     private var calendarSnapshot = LiveSportsSnapshot.EMPTY
     internal var calendarSportsLoader: (java.time.LocalDate, Set<String>) -> LiveSportsSnapshot = { day, leagues -> SportsSchedule.load(emptySet(), requestedDate = day, enabledLeagues = leagues, calendarOnly = true) }
-    private var sportsManagerReturnGuide = false
-    private var sportsManagerReturnSettings = false
+    /** Settings was opened by the cog in Sports. */
+    private var settingsFromSports = false
     private var sportsPreferencesChanged = false
     private var sportsTask: java.util.concurrent.Future<*>? = null
     private var sportsMatchEpoch = 0
@@ -1286,7 +1285,7 @@ class MainActivity : Activity() {
             override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) { if (dy != 0) epgScrollDown = dy > 0 }
         })
         content.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
-        sportsPanel = SportsPanel(this, ::button, ::sportsTeams, { team ->
+        sportsPanel = SportsPanel(this, ::button, ::sportsSettings, { team ->
             if (sportsCalendar?.opened == true) dropSportsCalendar()
             ++sportsMatchEpoch; sportsMatchTask?.cancel(true); clearSportsPlayback()
             val previous = sportsTeam; val previousDate = SportsSchedule.selectedDate(previous); sportsTeam = team; store.sportsTeam = team.orEmpty()
@@ -1441,7 +1440,7 @@ class MainActivity : Activity() {
         showGuide(false); nowPlaying.hide(immediate = true); demandControls.visibility = View.GONE
         Diagnostics.action(if (history) "Programme list opened" else if (archive) "Catch-up opened" else "Library opened")
         root.bringChildToFront(library.panel)
-        if (settingsPanel?.opened == true) settingsPanel?.visibility = View.GONE
+        if (settingsPanel?.opened == true) hideSettings()
         if (archive) { if (channel != null && history) library.openHistory(channel) else if (channel != null) library.openCatchup(channel, direct = true) else library.open("catchup") } else { library.selectPlaylist(sources.firstOrNull { it.id == browsePlaylist && it.enabled } ?: source); library.resume() }
         showNavigation(if (archive) "guide-mode" else "library")
         fadeIn(library.panel)
@@ -1580,7 +1579,7 @@ class MainActivity : Activity() {
         scheduleScoreDelay()
         if (!::scoreStrip.isInitialized || !::library.isInitialized) return
         val show = started && !closed && !guideVisible && current != null && onDemand == null && !multiview.active && !details.isVisible &&
-            settingsPanel?.opened != true && sportsManager?.opened != true && sportsCalendar?.opened != true && !library.opened && !searchPanel.isVisible && !vodStartPanel.isVisible && !retryPanel.isVisible &&
+            settingsPanel?.opened != true && sportsCalendar?.opened != true && !library.opened && !searchPanel.isVisible && !vodStartPanel.isVisible && !retryPanel.isVisible &&
             !reminderBanner.isVisible && !gameWatchPanel.isVisible && (scoreStripOpen || store.scoreOverlayPinned)
         if (!show) { if (scoreStrip.isVisible) { cancelScoreTune(); scoreStripOpen = false; scoreStrip.suspend() }; return }
         val wasVisible = scoreStrip.isVisible
@@ -1675,7 +1674,7 @@ class MainActivity : Activity() {
         navigationRail.visibility = View.VISIBLE; navigationRail.activate(key); root.bringChildToFront(navigationRail); navigationRail.focusChanged(navigationRail.hasFocus()); updateDockHint()
     }
     private fun openSection(sports: Boolean) {
-        settingsPanel?.visibility = View.GONE
+        hideSettings()
         if (library.opened) library.dismiss()
         if (onDemand != null) returnToLive()
         if (sports) { sportsTeam = "live"; sportsBrowseLeague = null; liveSportsQuickRetries = SPORTS_QUICK_RETRIES }
@@ -2634,7 +2633,7 @@ class MainActivity : Activity() {
     private fun searchWithQuery(initial: String) = openSearch(initial, voice = true)
     private fun openSearch(initial: String, voice: Boolean) {
         if (vodRequest != null) closeVodStart(restore = false)
-        settingsPanel?.visibility = View.GONE
+        hideSettings()
         if (::library.isInitialized && library.opened) library.dismiss()
         if (onDemand != null) returnToLive()
         sportsVisible = false
@@ -3249,111 +3248,106 @@ class MainActivity : Activity() {
         sportsPanel.focusCalendar()
     }
     private fun dropSportsCalendar() { calendarSchedule?.cancel(); calendarSchedule?.stopPrefetch(); sportsCalendar?.visibility = View.GONE; sportsPanel.hideCalendar() }
-    private fun sportsTeams() {
-        suspendSportsOverlay()
-        sportsManagerReturnGuide = guideVisible; sportsManagerReturnSettings = settingsPanel?.opened == true
-        if (sportsManagerReturnSettings) settingsPanel?.visibility = View.GONE
-        showGuide(false); nowPlaying.hide(immediate = true); closeDetails()
-        val panel = sportsManager ?: SettingsPanel(this, ::renderSportsManager, ::closeSportsManager, "Sports").also {
-            sportsManager = it; it.tag = "sports-manager"; it.leaveNavigation = ::closeSportsManager
-            root.addView(it, FrameLayout.LayoutParams(-1, -1))
-        }
-        panel.background = GuideTheme.guideBackground(store.guideOpacity)
-        root.bringChildToFront(panel); panel.open(SPORTS_SECTIONS.map { it.first }.filter { it != "Your teams" } + SportsLeagues.all.filter { !it.events }.map { it.name }); syncScoreStrip()
+    /** The cog in Sports: Settings at its Sports page. Closing it returns to Sports, with the cursor on the cog. */
+    private fun sportsSettings() {
+        closeDetails(); openSettings(); settingsFromSports = settingsReturnGuide && sportsVisible
+        settingsPanel?.selectSetting("Sports")
     }
-    /** Open the one Sports settings screen at [section]; "Your teams" goes to the first chosen league's teams. */
-    private fun openSportsSettings(section: String) {
-        if (sportsManager?.opened != true) sportsTeams()
-        val page = if (section == "Your teams") (SportsLeagues.all.firstOrNull { it.id in store.sportsLeagues && !it.events } ?: SportsLeagues.all.first()).name else section
-        sportsManager?.selectSetting(page); sportsManager?.focusContent()
-    }
-    private fun openSportsQuality() {
-        if (sportsManager?.opened != true) sportsTeams()
-        sportsManager?.selectSetting("Stream quality")
-    }
-    private fun delayLabel(seconds: Int) = if (seconds == 0) "Off · immediate scores" else "$seconds seconds"
+    private fun openSportsQuality() { sportsSettings(); renderSettingsPage("Stream quality"); settingsPanel?.focusContent() }
+    private fun delayLabel(seconds: Int) = if (seconds == 0) "Off" else "$seconds seconds"
     private fun spoilers() = SportsSpoilers(store.hideCompletedScores, store.hideLiveScores)
     // The games bar and calendar pick up the change on their next refresh (the bar's preferences key includes it).
     private fun spoilersChanged() { sportsPanel.setSpoilers(spoilers()); updateScoreStrip() }
-    private fun openSportsScoreDelay() { if (sportsManager?.opened != true) sportsTeams(); sportsManager?.selectSetting("Score delay") }
     private fun renderScoreDelay(panel: SettingsPanel, channel: Channel? = null) {
-        val chosen = channel?.let { store.channelScoreDelay(scoreDelayKey(it)) } ?: store.sportsScoreDelay
+        fun chosen() = channel?.let { store.channelScoreDelay(scoreDelayKey(it)) } ?: store.sportsScoreDelay
         panel.page(if (channel == null) "Sports score delay" else "Score delay · ${channel.name}", "Delay scoreboard scores and game clocks to match your stream. Cards, hero, calendar and Sports overlay use the same delay. A new delay may need time to collect scores; game reminders and video playback keep their timing.")
-        if (channel == null) {
-            current?.let { playing -> panel.action("Current channel", store.channelScoreDelay(scoreDelayKey(playing))?.let(::delayLabel) ?: "Uses default · ${delayLabel(chosen)}") { renderScoreDelay(panel, playing); panel.focusContent() } }
-            panel.note("Default for all games")
-        } else {
-            panel.onDetailBack { panel.selectSetting("Score delay") }
-            panel.action("Use default delay", delayLabel(store.sportsScoreDelay), store.channelScoreDelay(scoreDelayKey(channel)) == null) { store.setChannelScoreDelay(scoreDelayKey(channel), null); scoreDelayChanged(); renderScoreDelay(panel, channel); panel.focusOption("Use default delay") }
-        }
-        fun choose(seconds: Int, focus: String) {
+        fun choose(seconds: Int) {
             if (channel == null) store.sportsScoreDelay = seconds else store.setChannelScoreDelay(scoreDelayKey(channel), seconds)
-            scoreDelayChanged(); renderScoreDelay(panel, channel); panel.focusOption(focus)
+            scoreDelayChanged()
+        }
+        if (channel == null) {
+            current?.let { playing -> panel.link("Current channel", "A delay for ${playing.name} only", value = { store.channelScoreDelay(scoreDelayKey(playing))?.let(::delayLabel) ?: "Uses default" }) { renderScoreDelay(panel, playing); panel.focusContent() } }
+            panel.heading("Default for all games")
+        } else {
+            panel.onDetailBack { renderSettingsPage("Score delay"); panel.focusOption("Current channel") }
+            panel.pick("Use default delay", "The default is ${delayLabel(store.sportsScoreDelay).lowercase()}.", { store.channelScoreDelay(scoreDelayKey(channel)) == null }) { store.setChannelScoreDelay(scoreDelayKey(channel), null); scoreDelayChanged() }
         }
         listOf(0, 15, 30, 45, 60, 90, 120, 180, 300).forEach { seconds ->
-            val title = delayLabel(seconds)
-            panel.action(title, selected = chosen == seconds && (channel == null || store.channelScoreDelay(scoreDelayKey(channel)) != null)) { choose(seconds, title) }
+            panel.pick(delayLabel(seconds), if (seconds == 0) "Scores show as soon as they arrive." else "", { chosen() == seconds && (channel == null || store.channelScoreDelay(scoreDelayKey(channel)) != null) }) { choose(seconds) }
         }
-        panel.action("−5 seconds", "Fine tune · ${delayLabel(chosen)}") { choose((chosen - 5).coerceAtLeast(0), "−5 seconds") }
-        panel.action("+5 seconds", "Fine tune · ${delayLabel(chosen)}") { choose((chosen + 5).coerceAtMost(SportsScoreDelay.MAX_SECONDS), "+5 seconds") }
+        panel.heading("Fine tune")
+        panel.action("−5 seconds", value = { delayLabel(chosen()) }) { choose((chosen() - 5).coerceAtLeast(0)) }
+        panel.action("+5 seconds", value = { delayLabel(chosen()) }) { choose((chosen() + 5).coerceAtMost(SportsScoreDelay.MAX_SECONDS)) }
     }
-    private fun renderSportsManager(page: String) {
-        val panel = sportsManager ?: return
-        if (page == "Stream quality") { renderSportsQuality(panel); return }
-        if (page == "Score delay") { renderScoreDelay(panel); return }
-        if (page == "Sports overlay") {
-            panel.page(page, "Hold Down while watching to open the games bar (Hold Up if it sits at the top; during a game either arrow, and it opens at that edge). Left/Right browse games, OK watches one, Back closes it. To keep it on screen, choose Sports overlay in a channel's OK menu.")
-            panel.action("Show sports overlay", if (store.scoreOverlayPinned) "Visible until closed" else "Open from OK → Sports overlay", store.scoreOverlayPinned) { store.scoreOverlayPinned = !store.scoreOverlayPinned; syncScoreStrip(); panel.refresh("Show sports overlay") }
-            listOf("Top", "Bottom").forEach { position -> panel.action(position, selected = store.scoreOverlayPosition == position) { store.scoreOverlayPosition = position; syncScoreStrip(); panel.refresh(position) } }
-            panel.note("Hide after · how long it stays without a button press")
-            listOf(5 to "5 seconds", 8 to "8 seconds", 15 to "15 seconds", 30 to "30 seconds", 60 to "1 minute", 0 to "Never").forEach { (seconds, label) ->
-                panel.action(label, if (seconds == 0) "Stays until you press Back" else "", store.gamesBarHideSeconds == seconds) {
-                    store.gamesBarHideSeconds = seconds; syncScoreStrip(); panel.refresh(label)
-                }
+    private fun hideAfterLabel(seconds: Int) = when (seconds) { 0 -> "Never"; 60 -> "1 minute"; else -> "$seconds seconds" }
+    /** Every Sports setting on one page, under headings; the cog in Sports and Settings › Sports open this same page (owner, 2026-12-02). */
+    private fun renderSportsSettings(panel: SettingsPanel) {
+        panel.page("Sports", "Leagues, teams, scores and how games play. The cog in Sports opens this same page.")
+        // Opened by the cog, Back goes straight back to Sports.
+        if (settingsFromSports) panel.onDetailBack(::closeSettings)
+        fun open(title: String, help: String, value: () -> String = { "" }) = panel.link(title, help, value = value) { renderSettingsPage(title); panel.focusContent() }
+        panel.heading("Leagues and teams")
+        open("Leagues", "The leagues shown in Sports. NFL RedZone appears whenever NFL is on; its availability follows your playlist provider.", { "${store.sportsLeagues.size} on" })
+        open("Your teams", "Follow teams in each league.", { if (store.followedTeams.isEmpty()) "None yet" else "${store.followedTeams.size} followed" })
+        panel.toggle("Show only my teams", "Sports shows games with a team you follow.", { store.sportsFollowedOnly }) { store.sportsFollowedOnly = !store.sportsFollowedOnly; sportsPreferencesChanged = true }
+        panel.heading("Watching")
+        panel.toggle("Play best stream on selection", "OK on a live game plays the highest-resolution matching stream. Known FPS breaks resolution ties. Failed starts can try another match, up to three attempts. Upcoming and completed games keep their reminder and replay options.", { store.sportsAutoPlay }) { store.sportsAutoPlay = !store.sportsAutoPlay }
+        open("Stream quality", "Frame rates to prefer among streams at the same resolution.")
+        open("Sports stream recovery", "Switch to another confirmed feed when a game keeps buffering.", { if (store.sportsAutoFailover) "After ${store.sportsFailoverSeconds} s" else "Off" })
+        panel.heading("Scores")
+        panel.toggle("Hide completed-game scores", "Finished games keep their score hidden until you choose to see it.", { store.hideCompletedScores }) { store.hideCompletedScores = !store.hideCompletedScores; spoilersChanged() }
+        panel.toggle("Hide live scores", "Games in progress show their clock but not the score.", { store.hideLiveScores }) { store.hideLiveScores = !store.hideLiveScores; spoilersChanged() }
+        open("Score delay", "Match scores to your stream, for all games or only the current channel.", { delayLabel(store.sportsScoreDelay) })
+        panel.heading("Games bar")
+        panel.toggle("Show sports overlay", "Keeps the games bar on screen while you watch, until you close it. When off, open it from OK → Sports overlay, or hold Down (Hold Up if it sits at the top; during a game either arrow). Left/Right browse games, OK watches one, Back closes it.", { store.scoreOverlayPinned }) { store.scoreOverlayPinned = !store.scoreOverlayPinned; syncScoreStrip() }
+        open("Overlay position", "The edge of the screen the games bar sits on.", { store.scoreOverlayPosition })
+        open("Hide after", "How long the games bar stays without a button press.", { hideAfterLabel(store.gamesBarHideSeconds) })
+        panel.heading("Reminders and reset")
+        open("Saved reminders", "Game reminders you have set.", { if (reminders.events.isEmpty()) "None" else "${reminders.events.size}" })
+        panel.link("Reset Sports settings", "Clear teams and reminders, choose leagues again and restore Sports defaults.") { confirmSportsReset() }
+    }
+    private fun renderLeagues(panel: SettingsPanel) {
+        panel.page("Your leagues", "Choose the leagues shown in Sports. Changes save automatically.")
+        // The main leagues; the 0.61.0 additions are each turned on below, so a slow box never loads every scoreboard at once.
+        panel.action("Main leagues", "Use NFL, MLB, NBA, NHL, soccer's big three, UFC, PFL and college.", { if (store.sportsLeagues == SportsLeagues.standard) "In use" else "" }) { store.sportsLeagues = SportsLeagues.standard; sportsPreferencesChanged = true }
+        SportsLeagues.all.forEach { league -> panel.toggle(league.name, when (league.path.substringBefore('/')) { "racing" -> "Racing · race weekends"; "golf" -> "Golf · tournaments and leaders"; "tennis" -> "Tennis · tournaments"; else -> "" }, { league.id in store.sportsLeagues }) {
+            val chosen = store.sportsLeagues.toMutableSet(); if (!chosen.add(league.id)) chosen.remove(league.id)
+            if (chosen.isEmpty()) toast("Keep at least one league selected") else {
+                store.sportsLeagues = chosen; sportsPreferencesChanged = true
+                if (sportsBrowseLeague !in chosen) sportsBrowseLeague = null
+                if (sportsTeam?.startsWith("league:") == true && sportsTeam?.removePrefix("league:") !in chosen) sportsTeam = "today"
             }
-            return
+        } }
+    }
+    private fun renderTeamLeagues(panel: SettingsPanel) {
+        panel.page("Your teams", "Choose a league, then the teams you follow in it.")
+        // The leagues shown in Sports come first.
+        SportsLeagues.all.filter { !it.events }.sortedBy { it.id !in store.sportsLeagues }.forEach { league ->
+            val teams = SportsCatalog.teams.filter { league.id in it.competitions }
+            panel.link(league.name, value = { teams.count { it.id in store.followedTeams }.let { if (it == 0) "" else "$it followed" } }) { renderLeagueTeams(panel, league); panel.focusContent() }
         }
-        if (page == "Preferences") {
-            panel.page("Your sports", "Choose leagues and teams on the left. Enable automatic playback to watch a live game directly from its card. Upcoming and completed games keep their reminder and replay options.")
-            panel.action("Play best stream on selection", "Play the highest-resolution matching stream. Known FPS breaks resolution ties. Failed starts can try another match, up to three attempts.", selected = store.sportsAutoPlay) { store.sportsAutoPlay = !store.sportsAutoPlay; panel.refresh("Play best stream on selection") }
-            panel.action("Show only my teams", selected = store.sportsFollowedOnly) { store.sportsFollowedOnly = !store.sportsFollowedOnly; sportsPreferencesChanged = true; panel.refresh("Show only my teams") }
-            panel.action("Hide completed-game scores", selected = store.hideCompletedScores) { store.hideCompletedScores = !store.hideCompletedScores; spoilersChanged(); panel.refresh("Hide completed-game scores") }
-            panel.action("Hide live scores", "Games in progress show their clock but not the score", selected = store.hideLiveScores) { store.hideLiveScores = !store.hideLiveScores; spoilersChanged(); panel.refresh("Hide live scores") }
-            panel.action("Score delay", delayLabel(store.sportsScoreDelay) + " default · Optional current-channel override") { panel.selectSetting("Score delay") }
-            panel.note("NFL RedZone appears whenever NFL is enabled. Its availability follows your playlist provider; it is not a scheduled matchup.")
-            panel.action("Reset Sports settings", "Clear teams and reminders, choose leagues again and restore Sports defaults") { confirmSportsReset() }
-            panel.note("Saved reminders")
-            if (reminders.events.isEmpty()) panel.note("Choose an upcoming game to set a reminder.")
-            reminders.events.forEach { event ->
-                val name = event.teams.mapNotNull { SportsCatalog.byId[it]?.name }.joinToString(" vs ")
-                panel.action("Remove · $name", GuideClock.sportsDate(event.start)) { reminders.remove("${event.league}:${event.id}"); saveGameReminders(); panel.refresh() }
-            }
-        } else if (page == "Leagues") {
-            panel.page("Your leagues", "Choose the leagues shown in Sports. Changes save automatically.")
-            // The main leagues; the 0.61.0 additions are each turned on below, so a slow box never loads every scoreboard at once.
-            panel.action("Main leagues", "NFL, MLB, NBA, NHL, soccer's big three, UFC, PFL and college", selected = store.sportsLeagues == SportsLeagues.standard) { store.sportsLeagues = SportsLeagues.standard; sportsPreferencesChanged = true; panel.refresh("Main leagues") }
-            SportsLeagues.all.forEach { league -> panel.action(league.name, when (league.path.substringBefore('/')) { "racing" -> "Racing · race weekends"; "golf" -> "Golf · tournaments and leaders"; "tennis" -> "Tennis · tournaments"; else -> "" }, selected = league.id in store.sportsLeagues) {
-                val chosen = store.sportsLeagues.toMutableSet(); if (!chosen.add(league.id)) chosen.remove(league.id)
-                if (chosen.isEmpty()) toast("Keep at least one league selected") else {
-                    store.sportsLeagues = chosen; sportsPreferencesChanged = true
-                    if (sportsBrowseLeague !in chosen) sportsBrowseLeague = null
-                    if (sportsTeam?.startsWith("league:") == true && sportsTeam?.removePrefix("league:") !in chosen) sportsTeam = "today"
-                    panel.refresh(league.name)
-                }
-            } }
-        } else {
-            val league = SportsLeagues.all.firstOrNull { it.name == page } ?: return
-            val teams = SportsCatalog.teams.filter { league.id in it.competitions }.sortedBy { it.name }
-            panel.page("${league.name} teams", "Choose your teams. Changes save automatically.")
-            panel.choices(teams.map { it.name }, { teams[it].id in store.followedTeams }) { index ->
-                val chosen = store.followedTeams.toMutableSet(); if (!chosen.add(teams[index].id)) chosen.remove(teams[index].id)
-                store.followedTeams = chosen; sportsPreferencesChanged = true
-            }
+    }
+    private fun renderLeagueTeams(panel: SettingsPanel, league: SportsLeague) {
+        val teams = SportsCatalog.teams.filter { league.id in it.competitions }.sortedBy { it.name }
+        panel.page("${league.name} teams", "Choose your teams. Changes save automatically.")
+        panel.onDetailBack { renderSettingsPage("Your teams"); panel.focusOption(league.name) }
+        panel.choices(teams.map { it.name }, { teams[it].id in store.followedTeams }) { index ->
+            val chosen = store.followedTeams.toMutableSet(); if (!chosen.add(teams[index].id)) chosen.remove(teams[index].id)
+            store.followedTeams = chosen; sportsPreferencesChanged = true
+        }
+    }
+    private fun renderReminders(panel: SettingsPanel) {
+        panel.page("Saved reminders", "Choose an upcoming game in Sports to set a reminder.")
+        if (reminders.events.isEmpty()) panel.note("No reminders saved.")
+        reminders.events.forEach { event ->
+            val name = event.teams.mapNotNull { SportsCatalog.byId[it]?.name }.joinToString(" vs ")
+            panel.action("Remove · $name", caption = GuideClock.sportsDate(event.start)) { reminders.remove("${event.league}:${event.id}"); saveGameReminders(); renderSettingsPage("Saved reminders"); panel.focusContent() }
         }
     }
     private fun confirmSportsReset() {
-        val panel = sportsManager ?: return
+        val panel = settingsPanel ?: return
         panel.page("Reset Sports settings?", "This clears followed teams and saved reminders, returns to the main leagues, turns off My teams only and automatic playback, resets this playlist’s stream quality, hides completed scores and shows live ones. Sports will open on Today.")
+        panel.onDetailBack { panel.refresh("Reset Sports settings") }
         panel.action("Cancel") { panel.refresh("Reset Sports settings") }
         panel.action("Reset Sports") {
             store.scoreOverlayPinned = false; store.scoreOverlayPosition = "Bottom"; scoreStripOpen = false; cancelScoreTune(); scoreStrip.suspend()
@@ -3366,11 +3360,10 @@ class MainActivity : Activity() {
         }
         panel.focusOption("Cancel")
     }
-    private fun closeSportsManager() {
-        sportsManager?.visibility = View.GONE
+    /** Every way out of Settings: Sports picks up what changed in its settings. */
+    private fun hideSettings() {
+        settingsPanel?.visibility = View.GONE; settingsFromSports = false
         if (sportsPreferencesChanged) { sportsPreferencesChanged = false; ensureSportsLeague(); liveSportsAttempt = 0; checkLiveSports(force = true); scheduleSports() }
-        if (sportsManagerReturnSettings) { settingsPanel?.visibility = View.VISIBLE; settingsPanel?.let { root.bringChildToFront(it); it.selectSetting("Sports") } }
-        else { showGuide(sportsManagerReturnGuide); if (sportsVisible && guideVisible) { if (!store.sportsLeaguesChosen) store.sportsLeagues = OnboardingPanel.DEFAULT_LEAGUES; sportsPanel.teamsButton.requestFocus() } }
     }
     private fun showGameInfo(game: SportsGame) {
         if (redZoneAutoPending && !sportsPanel.redZoneFocused) { redZoneAutoPending = false; ++sportsMatchEpoch; sportsMatchTask?.cancel(true); sportsPanel.finishTuning() }
@@ -4329,9 +4322,9 @@ class MainActivity : Activity() {
         listOf(loadingPanel, playbackLoading, retryPanel, refreshBar).forEach { it.visibility = View.GONE }
         updateGroups(); applyFilter(); showGuide(true); status.text = "Add a playlist in Settings to start watching"
     }
-    private fun playbackMenu() {
+    private fun playbackMenu() { clearSportsPlayback(); openSettings() }
+    private fun openSettings() {
         clearGuideSearch()
-        clearSportsPlayback()
         if (::demandControls.isInitialized) demandControls.visibility = View.GONE
         val existing = settingsPanel
         if (existing?.opened == true) { existing.focusNavigation(); return }
@@ -4346,19 +4339,22 @@ class MainActivity : Activity() {
         syncScoreStrip()
     }
     private fun closeSettings() {
-        settingsPanel?.visibility = View.GONE
+        val fromSports = settingsFromSports && sportsVisible
+        hideSettings()
         if (settingsReturnLibrary && library.opened) { root.bringChildToFront(library.panel); showNavigation(if (library.browsingCatchup) "guide-mode" else "library"); library.panel.focusToolbar() } else showGuide(settingsReturnGuide)
-        if (settingsReturnGuide) { ++focusEpoch; if (store.hiddenDock) focusChannel() else settingsButton.requestFocus() }
+        if (fromSports && guideVisible) { ++focusEpoch; if (!store.sportsLeaguesChosen) store.sportsLeagues = OnboardingPanel.DEFAULT_LEAGUES; sportsPanel.settingsButton.requestFocus() }
+        else if (settingsReturnGuide) { ++focusEpoch; if (store.hiddenDock) focusChannel() else settingsButton.requestFocus() }
     }
     private fun renderSettingsPage(page: String) {
         val panel = settingsPanel ?: return
         if (page != "Theme") themeEditor = null
         if (page != "Local channels") localEditor = null
         val parent = when (page) {
-            "Frame-rate matching", "Audio track", "Subtitles", "Stream format", "Sports stream recovery", "Playback diagnostics", "Temporarily hidden channels" -> "Playback"
+            "Surround sound", "Audio track", "Subtitles", "Stream format", "Playback diagnostics", "Temporarily hidden channels" -> "Playback"
+            "Leagues", "Your teams", "Stream quality", "Sports stream recovery", "Score delay", "Overlay position", "Hide after", "Saved reminders" -> "Sports"
             "Developer tools" -> "Playback diagnostics"
             "Performance report" -> "About Spare"
-            "Navigation dock", "Time format" -> "Guide"
+            "Guide video", "Navigation dock", "Time format" -> "Guide"
             "Category order" -> "Categories"
             else -> null
         }
@@ -4369,11 +4365,11 @@ class MainActivity : Activity() {
         when (page) {
             "Playlists" -> {
                 panel.page("Playlists", "Choose a playlist to update it, change its schedule, edit it or switch it off. Each one keeps itself up to date in the background. Logins stay encrypted on this TV.")
-                sources.forEach { selected -> panel.action(selected.name, playlistRowDetail(selected), selected.enabled) { renderPlaylistPage(selected.id); panel.focusContent() } }
-                panel.action("Add playlist", "M3U link or Xtream login") { editSource(null) }
+                sources.forEach { selected -> panel.link(selected.name, "Update it, change its schedule, edit it or switch it off.", playlistFreshness(selected), { if (!selected.enabled) "Off" else if (selected.id == source?.id) "Main playlist" else "On" }) { renderPlaylistPage(selected.id); panel.focusContent() } }
+                panel.link("Add playlist", "M3U link or Xtream login") { editSource(null) }
             }
             "Local channels" -> {
-                panel.page(page, "Enter a U.S. city or state. Matches update automatically from your playlist; location stays on this device.")
+                panel.page(page, "Enter a U.S. city or state. Matches update automatically from your playlist; location stays on this device.", wide = true)
                 val editor = LocalChannelsEditor(this, store.localLocation, { value ->
                     store.localLocation = value; localLineup = null; requestLocalMatches(); if (localOnly) applyFilter()
                 }, { localOnly = true; favoritesOnly = false; group = null; sportsVisible = false; closeSettings(); applyFilter(); showGuide(true) }, { localStations }, localWorker)
@@ -4381,30 +4377,38 @@ class MainActivity : Activity() {
             }
             "Playback" -> {
                 panel.page(page, "Player controls for live TV, catch-up, movies and series. Changes keep this settings surface open.")
-                panel.action("Sleep timer", SleepTimer.label(sleepAt, System.currentTimeMillis()), sleepAt > 0) {
-                    setSleepTimer(SleepTimer.next(sleepAt, System.currentTimeMillis())); refresh("Sleep timer")
+                fun open(title: String, help: String = "", value: () -> String = { "" }) = panel.link(title, help, value = value) { renderSettingsPage(title); panel.focusContent() }
+                panel.action("Sleep timer", "Stops playback after a while. Select to change.", { SleepTimer.label(sleepAt, System.currentTimeMillis()) }) { setSleepTimer(SleepTimer.next(sleepAt, System.currentTimeMillis())) }
+                panel.heading("Picture")
+                panel.toggle("Frame-rate matching", { "Match the TV refresh rate to the current stream. Your TV may briefly go black when changing modes. Off leaves display timing to Android." + if (!store.frameRateMatching && store.frameRateMatchingStalled) "\n\nSpare switched it off after the picture kept stalling with it on." else "" }, { store.frameRateMatching }) {
+                    store.frameRateMatching = !store.frameRateMatching; frameRates.enabled = store.frameRateMatching
+                    if (store.frameRateMatching && !multiview.active) (if (onDemand != null) lastVideoInfo?.fps else videoInfo[current?.id]?.fps)?.let(frameRates::request)
                 }
-                panel.action("Tunneled playback", when {
-                    store.tunneledPlayback -> "On · the TV’s video hardware times frames"
-                    store.tunnelingFailed -> "Off · Spare switched it off after a playback problem with it"
-                    else -> "Off"
-                }, store.tunneledPlayback) {
+                panel.toggle("Tunneled playback", { "The TV’s video hardware times frames." + if (!store.tunneledPlayback && store.tunnelingFailed) "\n\nSpare switched it off after a playback problem with it." else "" }, { store.tunneledPlayback }) {
                     store.tunneledPlayback = !store.tunneledPlayback
                     if (current != null || onDemand != null) playAttempt(PlaybackPhase.RECONNECTING)
-                    refresh("Tunneled playback")
                 }
-                panel.action("Surround sound", if (store.decodeAudioOnBox) "Decoded on this box · for a TV or soundbar that stays silent" else "Sent on as is · the TV or receiver decodes Dolby and DTS", store.decodeAudioOnBox) {
-                    store.decodeAudioOnBox = !store.decodeAudioOnBox; AudioOutput.decodeOnBox = store.decodeAudioOnBox
-                    if (current != null || onDemand != null) playAttempt(PlaybackPhase.RECONNECTING)
-                    refresh("Surround sound")
-                }
-                listOf("Frame-rate matching", "Audio track", "Subtitles", "Stream format", "Sports stream recovery", "Playback diagnostics", "Temporarily hidden channels").forEach { label ->
-                    panel.action(label, when (label) { "Frame-rate matching" -> if (store.frameRateMatching) "On" else if (store.frameRateMatchingStalled) "Off · switched off after the picture kept stalling with it on" else "Off"; "Subtitles" -> "Channel tracks, app defaults, size and style"; "Stream format" -> playbackSource()?.let(store::streamFormat).orEmpty(); "Sports stream recovery" -> if (store.sportsAutoFailover) "After ${store.sportsFailoverSeconds}s buffering" else "Off"; else -> "" }) { renderSettingsPage(label); panel.focusContent() }
-                }
+                panel.heading("Sound and subtitles")
+                open("Surround sound", "Send Dolby and DTS on to the TV or receiver, or decode them on this box.", { if (store.decodeAudioOnBox) "Decoded on this box" else "Sent on as is" })
+                open("Audio track", "Choose the language or version you hear.")
+                open("Subtitles", "Channel tracks, app defaults, size and style.")
+                panel.heading("Streams")
+                open("Stream format", "Auto tries the provider’s alternate transport format when a channel cannot open.", { playbackSource()?.let(store::streamFormat)?.let(::streamFormatLabel).orEmpty() })
+                open("Temporarily hidden channels", "Channels hidden for 15 minutes after the provider said their stream was missing.")
+                open("Playback diagnostics", "Current stream information and playback history.")
                 panel.note("Live buffering adapts to available data. Sustained stalls reconnect automatically; OK offers other streams for recognized games.")
             }
+            "Surround sound" -> {
+                panel.page(page, "Where Dolby and DTS sound is decoded.")
+                listOf("Sent on as is" to "The TV or receiver decodes Dolby and DTS.", "Decoded on this box" to "For a TV or soundbar that stays silent.").forEachIndexed { index, (label, help) -> panel.pick(label, help, { store.decodeAudioOnBox == (index == 1) }) {
+                    if (store.decodeAudioOnBox != (index == 1)) {
+                        store.decodeAudioOnBox = index == 1; AudioOutput.decodeOnBox = store.decodeAudioOnBox
+                        if (current != null || onDemand != null) playAttempt(PlaybackPhase.RECONNECTING)
+                    }
+                } }
+            }
             "Playback diagnostics" -> {
-                panel.page(page, "Current stream information · Provider addresses and credentials are never shown.")
+                panel.page(page, "Current stream information · Provider addresses and credentials are never shown.", wide = true)
                 panel.note(playbackDiagnostics())
                 panel.action("Refresh diagnostics") { refresh("Refresh diagnostics") }
                 panel.action("Copy redacted playback report", "Local clipboard only · No provider addresses or credentials") {
@@ -4412,64 +4416,59 @@ class MainActivity : Activity() {
                     toast("Playback report copied")
                 }
                 panel.action("Clear playback history") { playbackJournal.clear(); refresh("Clear playback history") }
-                panel.action("Developer tools") { renderSettingsPage("Developer tools"); panel.focusContent() }
+                panel.link("Developer tools") { renderSettingsPage("Developer tools"); panel.focusContent() }
                 panel.note(playbackJournal.report(BuildConfig.VERSION_NAME))
             }
             "Developer tools" -> {
                 panel.page(page, "Local measurements for playback and the guide. Leave off for normal viewing.")
-                panel.action("Performance overlay", if (store.performanceOverlay) "On · retune for decoder and settle timing" else "Off", store.performanceOverlay) {
-                    store.performanceOverlay = !store.performanceOverlay
-                    syncPerformanceOverlay()
-                    refresh("Performance overlay")
-                }
+                panel.toggle("Performance overlay", "Retune for decoder and settle timing.", { store.performanceOverlay }) { store.performanceOverlay = !store.performanceOverlay; syncPerformanceOverlay() }
             }
             "Guide" -> {
                 panel.page(page, "How the guide behaves. Colors, fonts, spacing and opacity are in Theme.")
-                panel.action("Clear recent searches", if (store.recentSearches.isEmpty()) "None saved" else "${store.recentSearches.size} saved on this TV") {
-                    store.recentSearches = emptyList(); searchPanel.recent = emptyList(); refresh("Clear recent searches")
-                }
-                panel.action("Navigation sound", if (store.navigationSound) "Soft · a quiet tick as the cursor moves" else "Off", store.navigationSound) {
-                    store.navigationSound = !store.navigationSound; refresh("Navigation sound")
-                }
-                panel.action("Switch categories on highlight", if (store.guideAutoCategories) "On · show channels as you browse" else "Off · press OK to select", store.guideAutoCategories) {
-                    store.guideAutoCategories = !store.guideAutoCategories; cancelCategoryPreview(); refresh("Switch categories on highlight")
-                }
-                panel.action("Guide video", if (store.smallPreview) "Small preview · the channel plays in a box at the top right" else "Behind the guide · the channel fills the screen behind it", store.smallPreview) {
-                    store.smallPreview = !store.smallPreview; appearanceChanged(); refresh("Guide video")
-                }
-                panel.action("Open channels full screen", if (store.guideOpenFullscreen) "On · OK plays full screen" else "Off · preview first; select again for full screen", store.guideOpenFullscreen) {
-                    store.guideOpenFullscreen = !store.guideOpenFullscreen; refresh("Open channels full screen")
-                }
-                panel.action("Loop guide channels", if (store.guideLoopChannels) "On · last channel wraps to first" else "Off · stop at either end", store.guideLoopChannels) {
-                    store.guideLoopChannels = !store.guideLoopChannels; refresh("Loop guide channels")
-                }
-                panel.action("Fast scrolling", if (store.guideFastScroll) "On · holding Up or Down speeds up after a second" else "Off · one channel at a time", store.guideFastScroll) {
-                    store.guideFastScroll = !store.guideFastScroll; refresh("Fast scrolling")
-                }
-                listOf("Navigation dock", "Time format").forEach { label -> panel.action(label) { renderSettingsPage(label); panel.focusContent() } }
+                fun open(title: String, help: String, value: () -> String) = panel.link(title, help, value = value) { renderSettingsPage(title); panel.focusContent() }
+                panel.heading("Browsing")
+                panel.toggle("Switch categories on highlight", "Show a category’s channels as you move over it. Off waits for OK.", { store.guideAutoCategories }) { store.guideAutoCategories = !store.guideAutoCategories; cancelCategoryPreview() }
+                panel.toggle("Open channels full screen", "OK plays full screen. Off previews first; select again for full screen.", { store.guideOpenFullscreen }) { store.guideOpenFullscreen = !store.guideOpenFullscreen }
+                panel.toggle("Loop guide channels", "The last channel wraps to the first. Off stops at either end.", { store.guideLoopChannels }) { store.guideLoopChannels = !store.guideLoopChannels }
+                panel.toggle("Fast scrolling", "Holding Up or Down speeds up after a second. Off moves one channel at a time.", { store.guideFastScroll }) { store.guideFastScroll = !store.guideFastScroll }
+                panel.toggle("Navigation sound", "A quiet tick as the cursor moves.", { store.navigationSound }) { store.navigationSound = !store.navigationSound }
+                panel.heading("Appearance")
+                open("Guide video", "Where the channel plays while the guide is open.", { if (store.smallPreview) "Small preview" else "Behind the guide" })
+                open("Navigation dock", "Whether the main menu stays on screen.", { if (store.hiddenDock) "Hidden" else "Always open" })
+                open("Time format", "The clock used throughout the guide, channel details and Sports.", { if (store.clock24) "24 hour" else "12 hour" })
+                panel.heading("Searches")
+                panel.action("Clear recent searches", "Recent searches are saved only on this TV.", { if (store.recentSearches.isEmpty()) "None saved" else "${store.recentSearches.size} saved" }) { store.recentSearches = emptyList(); searchPanel.recent = emptyList() }
+            }
+            "Guide video" -> {
+                panel.page(page, "Where the channel plays while the guide is open.")
+                listOf("Behind the guide" to "The channel fills the screen behind it.", "Small preview" to "The channel plays in a box at the top right.").forEachIndexed { index, (label, help) -> panel.pick(label, help, { store.smallPreview == (index == 1) }) { store.smallPreview = index == 1; appearanceChanged() } }
             }
             "Navigation dock" -> {
                 panel.page(page, "Left or Back from categories opens the main menu. Right returns to your current screen; OK opens an item.")
-                listOf("Hidden dock", "Always open").forEachIndexed { index, label -> panel.action(label, selected = store.hiddenDock == (index == 0)) {
-                    store.hiddenDock = index == 0; applyDockPreference(); refresh(label)
-                } }
+                listOf("Hidden dock", "Always open").forEachIndexed { index, label -> panel.pick(label, chosen = { store.hiddenDock == (index == 0) }) { store.hiddenDock = index == 0; applyDockPreference() } }
+            }
+            "Leagues" -> renderLeagues(panel)
+            "Your teams" -> renderTeamLeagues(panel)
+            "Stream quality" -> renderSportsQuality(panel)
+            "Score delay" -> renderScoreDelay(panel)
+            "Saved reminders" -> renderReminders(panel)
+            "Overlay position" -> {
+                panel.page(page, "The edge of the screen the games bar sits on.")
+                listOf("Top", "Bottom").forEach { position -> panel.pick(position, chosen = { store.scoreOverlayPosition == position }) { store.scoreOverlayPosition = position; syncScoreStrip() } }
+            }
+            "Hide after" -> {
+                panel.page(page, "How long the games bar stays without a button press.")
+                listOf(5, 8, 15, 30, 60, 0).forEach { seconds -> panel.pick(hideAfterLabel(seconds), if (seconds == 0) "Stays until you press Back." else "", { store.gamesBarHideSeconds == seconds }) { store.gamesBarHideSeconds = seconds; syncScoreStrip() } }
             }
             "Sports stream recovery" -> {
                 panel.page(page, "When a matched live game keeps buffering, switch to another confirmed feed from the saved results. Uses one player; no stream probes. Disabled during multiview and on-demand playback. At most three recovery rounds in ten minutes; failed feeds are not revisited.")
-                panel.action("Automatic switching", if (store.sportsAutoFailover) "On" else "Off", store.sportsAutoFailover) { store.sportsAutoFailover = !store.sportsAutoFailover; sportsRecovery.pause(); refresh("Automatic switching") }
-                listOf(10, 15, 20, 30).forEach { seconds -> panel.action("$seconds seconds", "Continuous buffering before switching", store.sportsFailoverSeconds == seconds) { store.sportsFailoverSeconds = seconds; sportsRecovery.pause(); refresh("$seconds seconds") } }
-            }
-            "Frame-rate matching" -> {
-                panel.page(page, "Match the TV refresh rate to the current stream. Your TV may briefly go black when changing modes. Off leaves display timing to Android.")
-                listOf("On", "Off").forEachIndexed { index, label -> panel.action(label, selected = store.frameRateMatching == (index == 0)) {
-                    store.frameRateMatching = index == 0; frameRates.enabled = store.frameRateMatching
-                    if (store.frameRateMatching && !multiview.active) (if (onDemand != null) lastVideoInfo?.fps else videoInfo[current?.id]?.fps)?.let(frameRates::request)
-                    refresh(label)
-                } }
+                panel.toggle("Automatic switching", on = { store.sportsAutoFailover }) { store.sportsAutoFailover = !store.sportsAutoFailover; sportsRecovery.pause() }
+                panel.heading("Buffering before switching")
+                listOf(10, 15, 20, 30).forEach { seconds -> panel.pick("$seconds seconds", chosen = { store.sportsFailoverSeconds == seconds }) { store.sportsFailoverSeconds = seconds; sportsRecovery.pause() } }
             }
             "Categories" -> {
                 panel.page(page, "Choose which provider categories appear in your guide. Presets use the provider’s country/language labels.")
-                panel.action("Category order") { renderSettingsPage("Category order"); panel.focusContent() }
+                panel.link("Category order", value = { source?.let { if (store.usaFirst(it)) "USA first" else "Provider order" }.orEmpty() }) { renderSettingsPage("Category order"); panel.focusContent() }
                 CategoryPresets.names.forEachIndexed { index, label -> panel.action(label) {
                     if (index == 4) { renderCategoryChoices(); panel.focusContent() }
                     else { val chosen = if (index == 0) emptySet() else CategoryPresets.select(providerGroups, index); if (index > 0 && chosen.isEmpty()) panel.note("No matching labels. Choose categories manually.") else { saveFilters(filters.copy(groups = chosen)); refresh(label) } }
@@ -4478,17 +4477,17 @@ class MainActivity : Activity() {
             "Category order" -> {
                 panel.page(page, "Provider order is preserved within each region.")
                 val selected = source
-                if (selected == null) panel.note("Add a playlist first.") else listOf("Provider order", "USA first").forEachIndexed { index, label -> panel.action(label, selected = store.usaFirst(selected) == (index == 1)) { store.setUsaFirst(selected, index == 1); groupsForChannels = null; updateGroups(); refresh(label) } }
+                if (selected == null) panel.note("Add a playlist first.") else listOf("Provider order", "USA first").forEachIndexed { index, label -> panel.pick(label, chosen = { store.usaFirst(selected) == (index == 1) }) { store.setUsaFirst(selected, index == 1); groupsForChannels = null; updateGroups() } }
             }
             "Theme" -> {
-                panel.page("Theme studio", "Choose a quick preset, or open Advanced to edit every detail. Changes save automatically.")
+                panel.page("Theme studio", "Choose a quick preset, or open Advanced to edit every detail. Changes save automatically.", wide = true)
                 val editor = ThemeEditor(this, store, { if (!closed) appearanceChanged() }, { panel.focusNavigation() })
                 themeEditor = editor; panel.custom(editor, 390)
             }
             "Time format" -> {
                 panel.page(page, "Use the same clock format throughout the guide, channel details, and Sports.")
-                listOf("12 hour · 7:30 PM", "24 hour · 19:30").forEachIndexed { index, label -> panel.action(label, selected = store.clock24 == (index == 1)) {
-                    store.clock24 = index == 1; GuideClock.use24Hour = store.clock24; updateTimes(); adapter.refreshRows(); if (details.isVisible) refreshDetails(); scheduleSports(); refresh(label)
+                listOf("12 hour · 7:30 PM", "24 hour · 19:30").forEachIndexed { index, label -> panel.pick(label, chosen = { store.clock24 == (index == 1) }) {
+                    store.clock24 = index == 1; GuideClock.use24Hour = store.clock24; updateTimes(); adapter.refreshRows(); if (details.isVisible) refreshDetails(); scheduleSports()
                 } }
             }
             "Audio track" -> {
@@ -4497,30 +4496,25 @@ class MainActivity : Activity() {
                 // Every track in words. One this box cannot play says so rather than being left out; the playing one says how its sound leaves the box.
                 player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.forEach { group -> for (index in 0 until group.length) {
                     val format = group.getTrackFormat(index); val label = AudioOutput.describe(format).ifBlank { "Track ${index + 1}" }
-                    if (!group.isTrackSupported(index)) { panel.action(label, "This box can’t play it") {}; continue }
+                    if (!group.isTrackSupported(index)) { panel.action(label, caption = "This box can’t play it") {}; continue }
                     val playing = group.isTrackSelected(index)
-                    panel.action(label, if (playing) audioRoute.replaceFirstChar { it.uppercase() } else "", playing) { player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().clearOverridesOfType(C.TRACK_TYPE_AUDIO).setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, index)).setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false).build(); refresh(label) }
+                    panel.pick(label, if (playing) audioRoute.replaceFirstChar { it.uppercase() } else "", { playing }) { player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().clearOverridesOfType(C.TRACK_TYPE_AUDIO).setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, index)).setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false).build(); refresh(label) }
                 } }
             }
             "Subtitles" -> renderCaptionSettings()
-            "Sports" -> {
-                // One set of Sports settings: these open the same screen as Sports › Leagues and teams, at that section.
-                panel.page("Sports", "Leagues, teams and Sports preferences. These are the same settings as Leagues and teams in Sports.")
-                SPORTS_SECTIONS.forEach { section -> panel.action(section.first, section.second) { openSportsSettings(section.first) } }
-                panel.action("Open live sports") { closeSettings(); openSection(true) }
-            }
-            "Updates" -> { panel.page(page, "Spare ${BuildConfig.VERSION_NAME}. Updates are downloaded from verified GitHub releases. Android may request installation permission or confirmation."); panel.action(availableUpdate?.let { "Update $it" } ?: "Check for updates") { updater.offer() }
+            "Sports" -> renderSportsSettings(panel)
+            "Updates" -> { panel.page(page, "Spare ${BuildConfig.VERSION_NAME}. Updates are downloaded from verified GitHub releases. Android may request installation permission or confirmation.", wide = true); panel.action(availableUpdate?.let { "Update $it" } ?: "Check for updates") { updater.offer() }
                 whatsNewReleases().takeIf { it.isNotEmpty() }?.let { notes -> panel.note("What's new"); panel.scrollingNote(WhatsNew.text(notes), "whats-new") } }
             "Stream format" -> {
                 panel.page(page, "Auto tries the provider’s alternate transport format when a channel cannot open.")
                 val selected = playbackSource()
-                if (selected?.kind != "xtream") panel.note("Available for Xtream playlists.") else listOf("auto" to "Auto", "ts" to "MPEG-TS", "hls" to "HLS").forEach { (format, label) -> panel.action(label, selected = store.streamFormat(selected) == format) { store.setStreamFormat(selected, format); if (onDemand == null) current?.let(::tune); refresh(label) } }
+                if (selected?.kind != "xtream") panel.note("Available for Xtream playlists.") else STREAM_FORMATS.forEach { (format, label) -> panel.pick(label, chosen = { store.streamFormat(selected) == format }) { store.setStreamFormat(selected, format); if (onDemand == null) current?.let(::tune) } }
             }
             "Temporarily hidden channels" -> { panel.page(page, "${unavailable.snapshot().size} channels are temporarily hidden after confirmed missing-stream responses. They return automatically after 15 minutes."); panel.action("Restore channels") { unavailable.clear(); saveUnavailable(); applyFilter(); refresh() } }
             "Refresh playlist & guide" -> { source?.let { renderPlaylistPage(it.id) } ?: panel.page(page, "Add a playlist first.") }
-            "About Spare" -> { panel.page("Spare ${BuildConfig.VERSION_NAME}", "A minimal, free, open-source IPTV player. MIT License · github.com/mot1us/spare\n\nWatching: OK details · Left previous · Hold Left programmes · Back guide\nGuide: Right later · Left earlier / categories · Back live now\nHold OK favorite · Hold Back full screen\n\nNo app accounts, ads, or analytics. Your credentials and guide cache stay in encrypted app storage.\n\nSpare is free. To support it, visit ko-fi.com/mot1us"); panel.action("Performance report") { renderSettingsPage("Performance report"); panel.focusContent() } }
+            "About Spare" -> { panel.page("Spare ${BuildConfig.VERSION_NAME}", "A minimal, free, open-source IPTV player. MIT License · github.com/mot1us/spare\n\nWatching: OK details · Left previous · Hold Left programmes · Back guide\nGuide: Right later · Left earlier / categories · Back live now\nHold OK favorite · Hold Back full screen\n\nNo app accounts, ads, or analytics. Your credentials and guide cache stay in encrypted app storage.\n\nSpare is free. To support it, visit ko-fi.com/mot1us", wide = true); panel.link("Performance report") { renderSettingsPage("Performance report"); panel.focusContent() } }
             "Performance report" -> {
-                panel.page(page, "What Spare was doing when it felt slow. Reproduce the slowdown, then open this page. Press Down to scroll through the report. Nothing here leaves this TV.")
+                panel.page(page, "What Spare was doing when it felt slow. Reproduce the slowdown, then open this page. Press Down to scroll through the report. Nothing here leaves this TV.", wide = true)
                 panel.action("Start over") { Diagnostics.reset(); debugVideoOutput?.reset(); renderSettingsPage("Performance report"); panel.focusContent() }
                 val videoOutput = debugVideoOutput?.lines().orEmpty()
                 val videoSummary = if (videoOutput.isEmpty()) "" else videoOutput.joinToString("\n", prefix = "Video output by screen (decoder counters)\n", postfix = "\n\n")
@@ -4528,10 +4522,11 @@ class MainActivity : Activity() {
                 val catchup = Catchup.report(guide.channels).takeIf { it.isNotBlank() }?.let { "$it\n\n" }.orEmpty()
                 panel.scrollingNote(videoSummary + loads + catchup + Diagnostics.report() + "\n\nDown scrolls this report.", "performance-report")
             }
-            "Open-source licenses" -> { panel.page(page, ""); panel.note(listOf("NOTICES.txt", "MIT.txt", "Apache-2.0.txt", "LGPL-2.1.txt").joinToString("\n\n") { assets.open("licenses/$it").bufferedReader().use { reader -> reader.readText() } }) }
+            "Open-source licenses" -> { panel.page(page, "", wide = true); panel.note(listOf("NOTICES.txt", "MIT.txt", "Apache-2.0.txt", "LGPL-2.1.txt").joinToString("\n\n") { assets.open("licenses/$it").bufferedReader().use { reader -> reader.readText() } }) }
             "Exit Spare" -> { panel.page(page, "Close the player."); panel.action("Exit Spare") { finish() } }
         }
     }
+    private fun streamFormatLabel(format: String) = STREAM_FORMATS.firstOrNull { it.first == format }?.second ?: format
     private fun refreshSummary(selected: Source): String {
         fun saved(value: Long) = if (value <= 0) "not yet" else GuideClock.sportsDate(value)
         return (if (PlaylistRefresh.running(selected.id)) PlaylistRefresh.stage(selected.id) + "\n" else "") +
@@ -4543,9 +4538,8 @@ class MainActivity : Activity() {
         (Timings.summary(listOf("Channels", "Saved guide", "Decrypt lineup", "Parse lineup", "Decrypt epg", "Parse guide")).takeIf { it.isNotBlank() }?.let { "\nLast start: $it" }.orEmpty() +
             Timings.summary(listOf("All movies", "All series", "Category list", "First titles", "Category", "Movie details", "Series info")).takeIf { it.isNotBlank() }?.let { "\nProvider replies: $it" }.orEmpty() +
             LibraryFrames.summary()?.let { "\nLibrary frames (last visit): $it" }.orEmpty()).trimStart()
-    /** One line under a playlist's name in Settings › Playlists: whether it's on and how fresh it is. */
-    private fun playlistRowDetail(selected: Source): String {
-        val state = when { !selected.enabled -> "Off"; selected.id == source?.id -> "Main playlist"; else -> "On" }
+    /** One line under a playlist's name in Settings › Playlists: how fresh it is. */
+    private fun playlistFreshness(selected: Source): String {
         val last = store.playlistRefreshed(selected); val age = System.currentTimeMillis() - last
         val fresh = when {
             PlaylistRefresh.running(selected.id) -> "Updating now…"
@@ -4555,9 +4549,9 @@ class MainActivity : Activity() {
             age < 86400000L -> "Updated ${age / 3600000L} h ago"
             else -> "Updated ${age / 86400000L} d ago"
         }
-        return "$state · $fresh" + if (RefreshPolicy.onlyGuideLink(store.refreshError(selected))) " · Guide link unavailable" else ""
+        return fresh + if (RefreshPolicy.onlyGuideLink(store.refreshError(selected))) " · Guide link unavailable" else ""
     }
-    private fun updateScheduleDetail(hours: Int, onLaunch: Boolean) = RefreshPolicy.label(hours) + if (onLaunch) " · and when Spare starts" else ""
+    private fun updateScheduleDetail(hours: Int, onLaunch: Boolean) = RefreshPolicy.label(hours) + if (onLaunch) " · at start" else ""
     /** A playlist's own page: everything about one playlist in one place, as TiviMate and other IPTV players lay it out. */
     private fun renderPlaylistPage(id: String, focus: String? = null) {
         val panel = settingsPanel ?: return
@@ -4567,17 +4561,15 @@ class MainActivity : Activity() {
         panel.onDetailBack { renderSettingsPage("Playlists"); panel.focusOption(selected.name) }
         panel.note(refreshSummary(selected), "refresh-status:${selected.id}")
         panel.action("Update now", "Download the channel list and TV guide again. What you're watching keeps playing.") { refreshCurrent(selected); renderPlaylistPage(id, "Update now") }
-        panel.action("Use this playlist", if (selected.enabled) "On · in the Guide, Search and Sports" else "Off · hidden everywhere until you switch it on", selected.enabled) {
-            setPlaylistEnabled(selected, !selected.enabled); renderPlaylistPage(id, "Use this playlist")
-        }
+        panel.toggle("Use this playlist", "Shows it in the Guide, Search and Sports. Off hides it everywhere.", { sources.firstOrNull { it.id == id }?.enabled == true }) { setPlaylistEnabled(selected, !selected.enabled); renderPlaylistPage(id, "Use this playlist") }
         if (selected.enabled && !main) panel.action("Make main playlist", "The guide opens on it and lists its categories first") { closeSettings(); load(selected) }
-        if (selected.enabled) panel.action("Browse channels") { closeSettings(); browsePlaylist = selected.id; group = null; favoritesOnly = false; localOnly = false; sportsVisible = false; applyFilter(); showGuide(true); focusChannel() }
-        panel.action("Channel list updates", updateScheduleDetail(policy.playlistHours, policy.playlistOnLaunch)) { renderUpdateSchedule(id, epg = false); panel.focusContent() }
-        panel.action("TV guide updates", updateScheduleDetail(policy.epgHours, policy.epgOnLaunch)) { renderUpdateSchedule(id, epg = true); panel.focusContent() }
-        panel.action("Connection limit", if (selected.maxStreams == 0) "Not set · Spare plays up to four at once in Multiview" else "${selected.maxStreams} streams at once") {
+        if (selected.enabled) panel.action("Browse channels", "Open the Guide on this playlist’s channels.") { closeSettings(); browsePlaylist = selected.id; group = null; favoritesOnly = false; localOnly = false; sportsVisible = false; applyFilter(); showGuide(true); focusChannel() }
+        panel.link("Channel list updates", "How often Spare downloads the channels and categories.", value = { updateScheduleDetail(policy.playlistHours, policy.playlistOnLaunch) }) { renderUpdateSchedule(id, epg = false); panel.focusContent() }
+        panel.link("TV guide updates", "How often Spare downloads the programme listings.", value = { updateScheduleDetail(policy.epgHours, policy.epgOnLaunch) }) { renderUpdateSchedule(id, epg = true); panel.focusContent() }
+        panel.action("Connection limit", "How many streams your provider allows at once. Not set plays up to four in Multiview. Select to change.", { if (selected.maxStreams == 0) "Not set" else "${selected.maxStreams} at once" }) {
             configurePlaylists(sources.map { if (it.id == selected.id) selected.copy(maxStreams = (selected.maxStreams + 1) % 5) else it }); renderPlaylistPage(id, "Connection limit")
         }
-        panel.action("Edit or remove", "Name, address and login") { editSource(selected) }
+        panel.link("Edit or remove", "Name, address and login") { editSource(selected) }
         focus?.let(panel::focusOption)
     }
     private fun renderUpdateSchedule(id: String, epg: Boolean, focus: String? = null) {
@@ -4591,10 +4583,10 @@ class MainActivity : Activity() {
         val current = if (epg) policy.epgHours else policy.playlistHours; val standard = if (epg) RefreshPolicy.EPG_HOURS else RefreshPolicy.PLAYLIST_HOURS
         RefreshPolicy.intervals.forEach { hours ->
             val label = RefreshPolicy.label(hours)
-            panel.action(label, if (hours == standard) "Default" else "", hours == current) { set(if (epg) policy.copy(epgHours = hours) else policy.copy(playlistHours = hours), label) }
+            panel.pick(label, if (hours == standard) "The default." else "", { hours == current }) { set(if (epg) policy.copy(epgHours = hours) else policy.copy(playlistHours = hours), label) }
         }
         val launch = if (epg) policy.epgOnLaunch else policy.playlistOnLaunch
-        panel.action("Also when Spare starts", if (launch) "On · every time Spare opens" else if (current > 0) "Off · an overdue update still runs when Spare opens" else "Off", launch) {
+        panel.toggle("Also when Spare starts", "Updates every time Spare opens. When off, an overdue update still runs then.", { launch }) {
             set(if (epg) policy.copy(epgOnLaunch = !launch) else policy.copy(playlistOnLaunch = !launch), "Also when Spare starts")
         }
         focus?.let(panel::focusOption)
@@ -4614,45 +4606,44 @@ class MainActivity : Activity() {
     private fun renderCaptionSettings() {
         val panel = settingsPanel ?: return
         panel.onDetailBack { renderSettingsPage("Playback"); panel.focusOption("Subtitles") }
-        fun refresh(label: String) { renderCaptionSettings(); panel.focusOption(label) }
         if (onDemand != null) {
             panel.page("Subtitles", "For ${onDemand?.title}. The app default applies to other on-demand titles.")
-            panel.action("Subtitle appearance", "${store.subtitleSize} · ${store.subtitleStyle}") { renderSubtitleAppearance(); panel.focusContent() }
-            listOf(null to "Use app default", CaptionTracks.OFF to "Off", CaptionTracks.AUTO to "Automatic").forEach { (mode, label) -> panel.action(label, selected = demandSubtitleMode == mode) { setSubtitleMode(mode); refresh(label) } }
-            CaptionTracks.choices(player.currentTracks).forEach { choice -> panel.action(choice.label(), selected = demandSubtitleMode == choice.key) { setSubtitleMode(choice.key); refresh(choice.label()) } }
+            panel.link("Subtitle appearance", value = { "${store.subtitleSize} · ${store.subtitleStyle}" }) { renderSubtitleAppearance(); panel.focusContent() }
+            listOf(null to "Use app default", CaptionTracks.OFF to "Off", CaptionTracks.AUTO to "Automatic").forEach { (mode, label) -> panel.pick(label, chosen = { demandSubtitleMode == mode }) { setSubtitleMode(mode) } }
+            CaptionTracks.choices(player.currentTracks).forEach { choice -> panel.pick(choice.label(), chosen = { demandSubtitleMode == choice.key }) { setSubtitleMode(choice.key) } }
             return
         }
         panel.page("Channel subtitles", current?.name?.let { "Saved for $it. App default applies to channels without an override." } ?: "Play a channel to choose its subtitles.")
-        panel.action("Subtitle appearance", "${store.subtitleSize} · ${store.subtitleStyle}") { renderSubtitleAppearance(); panel.focusContent() }
+        panel.link("Subtitle appearance", value = { "${store.subtitleSize} · ${store.subtitleStyle}" }) { renderSubtitleAppearance(); panel.focusContent() }
         if (current != null && source != null) {
-            val saved = store.channelCaptions(owner(current) ?: source!!, current!!)
-            panel.action("Use app default", selected = saved == null) { setSubtitleMode(null); refresh("Use app default") }
-            panel.action("Off", selected = saved == CaptionTracks.OFF) { setSubtitleMode(CaptionTracks.OFF); refresh("Off") }
-            panel.action("Automatic", selected = saved == CaptionTracks.AUTO) { setSubtitleMode(CaptionTracks.AUTO); refresh("Automatic") }
+            val channel = current!!
+            fun saved() = (owner(channel) ?: source)?.let { store.channelCaptions(it, channel) }
+            panel.pick("Use app default", chosen = { saved() == null }) { setSubtitleMode(null) }
+            panel.pick("Off", chosen = { saved() == CaptionTracks.OFF }) { setSubtitleMode(CaptionTracks.OFF) }
+            panel.pick("Automatic", chosen = { saved() == CaptionTracks.AUTO }) { setSubtitleMode(CaptionTracks.AUTO) }
             val tracks = CaptionTracks.choices(player.currentTracks)
-            tracks.forEach { choice -> panel.action(choice.label(), selected = saved == choice.key) { setSubtitleMode(choice.key); refresh(choice.label()) } }
+            tracks.forEach { choice -> panel.pick(choice.label(), chosen = { saved() == choice.key }) { setSubtitleMode(choice.key) } }
             if (tracks.isEmpty() || tracks.all { it.compatibility }) panel.note("Automatic tries common embedded caption services. This programme must supply captions for them to appear.")
         }
-        panel.action("App default") { renderDefaultCaptionSettings(); panel.focusContent() }
+        panel.link("App default", value = { if (store.captions) "Automatic" else "Off" }) { renderDefaultCaptionSettings(); panel.focusContent() }
     }
     private fun applySubtitleAppearance() { SubtitleAppearance.apply(video, store.subtitleSize, store.subtitleStyle); if (::multiview.isInitialized) multiview.appearance() }
     private fun renderSubtitleAppearance() {
         val panel = settingsPanel ?: return
         panel.onDetailBack { renderCaptionSettings(); panel.focusOption("Subtitle appearance") }
         panel.page("Subtitle appearance", "Shared by live TV, movies and series. Text tracks use your size and style; Image tracks are resized but retain their original lettering.")
-        panel.note("Size")
-        SubtitleAppearance.sizes.keys.forEach { size -> panel.action(size, selected = store.subtitleSize == size) { store.subtitleSize = size; applySubtitleAppearance(); renderSubtitleAppearance(); panel.focusOption(size) } }
-        panel.note("Style")
-        SubtitleAppearance.styles.forEach { style -> panel.action(style, selected = store.subtitleStyle == style) { store.subtitleStyle = style; applySubtitleAppearance(); renderSubtitleAppearance(); panel.focusOption(style) } }
+        panel.heading("Size")
+        SubtitleAppearance.sizes.keys.forEach { size -> panel.pick(size, chosen = { store.subtitleSize == size }) { store.subtitleSize = size; applySubtitleAppearance() } }
+        panel.heading("Style")
+        SubtitleAppearance.styles.forEach { style -> panel.pick(style, chosen = { store.subtitleStyle == style }) { store.subtitleStyle = style; applySubtitleAppearance() } }
     }
     private fun renderDefaultCaptionSettings() {
         val panel = settingsPanel ?: return
         panel.onDetailBack { renderCaptionSettings(); panel.focusOption("App default") }
         panel.page("Default subtitles · all channels", "Channels with their own subtitle preference keep that preference.")
-        listOf("Off", "Automatic").forEachIndexed { index, label -> panel.action(label, selected = store.captions == (index == 1)) {
+        listOf("Off", "Automatic").forEachIndexed { index, label -> panel.pick(label, chosen = { store.captions == (index == 1) }) {
             val wasEnabled = captionsEnabled(); store.captions = index == 1; captionSawCue = false; captionScanCount = 0; cancelCaptionProbe(); applyCaptionPreference(); reconcileCaptions()
             if (!wasEnabled && captionsEnabled() && playbackUrl.substringBefore('?').endsWith(".m3u8", true)) { saveDemandProgress(); playAttempt() }
-            renderDefaultCaptionSettings(); panel.focusOption(label)
         } }
     }
     private fun saveFilters(next: GuideFilters) {
@@ -4667,19 +4658,19 @@ class MainActivity : Activity() {
     private fun renderSportsQuality(panel: SettingsPanel) {
         panel.page("Sports stream quality", "Watch Best ranks matching streams by resolution first. FPS preferences break ties at the same resolution. All qualities remain playable; playback readings take priority over provider metadata.")
         if (source == null) { panel.note("Add a playlist in Settings to save Sports quality preferences."); return }
-        panel.action("Prefer 60 fps", "Prefer 59.94/60+ FPS among streams at the same resolution") { saveSportsFilters(GuideFilters(excludedFps = FrameRateFilter.sixtyOrBetter)); panel.refresh("Prefer 60 fps") }
+        panel.action("Prefer 60 fps", "Prefer 59.94/60+ FPS among streams at the same resolution") { saveSportsFilters(GuideFilters(excludedFps = FrameRateFilter.sixtyOrBetter)) }
         val profile = sportsStreamFilters()
         val channels = guide.channels.filter { !it.media && (profile.groups.isEmpty() || it.group in profile.groups) }
         val known = channels.count { (it.quality(videoInfo[it.id])?.fps ?: 0f).let { rate -> rate.isFinite() && rate > 0f } }
         val resolutionKnown = channels.count { (it.quality(videoInfo[it.id])?.height ?: 0) > 0 }
         panel.note("${channels.size} channels · $resolutionKnown with known resolution · $known with known FPS", "quality-data-summary")
         panel.note("Resolution first: 4K, FHD, HD, then other available streams. FPS comes from provider metadata or normal playback; Spare never opens extra streams to check it. Missing FPS does not block Watch Best.")
-        panel.note("Frame-rate tie-breaker · select the rates you prefer at the same resolution")
-        FrameRateFilter.choices.forEach { (rate, label) -> panel.action(label, selected = rate !in sportsFilters.excludedFps) {
+        panel.heading("Frame rates you prefer at the same resolution")
+        FrameRateFilter.choices.forEach { (rate, label) -> panel.toggle(label, on = { rate !in sportsFilters.excludedFps }) {
             val excluded = sportsFilters.excludedFps.toMutableSet(); if (!excluded.add(rate)) excluded.remove(rate)
-            saveSportsFilters(sportsFilters.copy(excludedFps = excluded)); panel.refresh(label)
+            saveSportsFilters(sportsFilters.copy(excludedFps = excluded))
         } }
-        panel.action("Reset stream quality") { saveSportsFilters(GuideFilters()); panel.refresh("Reset stream quality") }
+        panel.action("Reset stream quality") { saveSportsFilters(GuideFilters()) }
     }
     private fun configureAppearance() {
         GuideTheme.select(store.theme); GuideTheme.selectStyle(store.themeStyle)
@@ -4698,10 +4689,10 @@ class MainActivity : Activity() {
             if (view is Button) { view.background = GuideTheme.background(resources.displayMetrics.density, Color.rgb(30, 30, 30)); view.setTextColor(GuideTheme.ink()) }
             else if (view is ImageButton) view.background = GuideTheme.background(resources.displayMetrics.density)
             else if (view.tag?.toString()?.startsWith("settings-nav:") == true) { view.background = GuideTheme.background(resources.displayMetrics.density); (view as? TextView)?.setTextColor(GuideTheme.ink()) }
-            else if (view.tag?.toString()?.startsWith("settings-option:") == true) view.background = GuideTheme.background(resources.displayMetrics.density, 0x66323D4B)
+            else if (view is SettingsRow) view.theme()
             if (view is ViewGroup && view !is RecyclerView) for (i in 0 until view.childCount) visit(view.getChildAt(i))
         }
-        visit(root); navigationRail.appearance(); AppFont.apply(root)
+        visit(root); sportsPanel.themeSettingsButton(); navigationRail.appearance(); AppFont.apply(root)
         val nostalgia = store.nostalgiaLoading
         val accent = GuideTheme.current.accent
         if (::library.isInitialized) library.panel.appearance(store.guideOpacity, nostalgia)
@@ -4710,7 +4701,6 @@ class MainActivity : Activity() {
         loadingBar.useNostalgia(nostalgia, accent)
         sportsPanel.nostalgiaLoading(nostalgia)
         settingsPanel?.background = GuideTheme.guideBackground(store.guideOpacity)
-        sportsManager?.background = GuideTheme.guideBackground(store.guideOpacity)
         if (::scoreStrip.isInitialized) scoreStrip.appearance()
         if (::searchPanel.isInitialized) searchPanel.appearance(store.guideOpacity)
         if (::vodStartPanel.isInitialized) vodStartPanel.appearance()
@@ -4832,10 +4822,6 @@ class MainActivity : Activity() {
         }
         // The calendar takes the remote while it has the cursor; in the Sports bar above it, the bar does.
         sportsCalendar?.takeIf { it.opened && it.hasFocus() }?.let { return it.dispatchKeyEvent(event) }
-        sportsManager?.takeIf { it.opened }?.let { panel ->
-            if (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_MENU) { if (event.action == KeyEvent.ACTION_UP) { if (event.keyCode == KeyEvent.KEYCODE_MENU) closeSportsManager() else panel.back() }; return true }
-            return super.dispatchKeyEvent(event)
-        }
         if (::multiview.isInitialized && multiview.visible) {
             if (event.keyCode == KeyEvent.KEYCODE_BACK) { if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) { multiview.close(); showGuide(true) }; return true }
             if (event.keyCode == KeyEvent.KEYCODE_MENU) { if (event.action == KeyEvent.ACTION_UP) { multiview.close(); playbackMenu() }; return true }
@@ -4970,7 +4956,6 @@ class MainActivity : Activity() {
         if (::vodStartPanel.isInitialized && vodStartPanel.isVisible) { closeVodStart(); return }
         if (::searchPanel.isInitialized && searchPanel.isVisible) { finishSearch(true); searchButton.requestFocus(); return }
         if (sportsCalendar?.opened == true) { closeSportsCalendar(); return }
-        if (sportsManager?.opened == true) { sportsManager?.back(); return }
         if (sportsVisible && sportsPanel.watching) { clearSportsPlayback(); sportsMatchTask?.cancel(true); ++sportsMatchEpoch }
 
         if (::multiview.isInitialized && multiview.active) {
@@ -5227,11 +5212,7 @@ class MainActivity : Activity() {
 
 /** Where screens start beside the resting main menu: its margin, its slim icon column and a gap. */
 private const val DOCK_INSET_DP = 84
-/** The sections of the one Sports settings screen, in order, with a short description for Settings › Sports. */
-private val SPORTS_SECTIONS = listOf("Preferences" to "Play on OK, my teams only, spoilers, reminders and reset",
-    "Leagues" to "Leagues shown in Sports", "Your teams" to "Follow teams in each league",
-    "Stream quality" to "Resolution and frame rate for game streams", "Score delay" to "Match scores to your stream",
-    "Sports overlay" to "Compact live scores over playback")
+private val STREAM_FORMATS = listOf("auto" to "Auto", "ts" to "MPEG-TS", "hls" to "HLS")
 private const val SPORTS_QUICK_RETRIES = 4
 private const val ADDITIONAL_RESTORE_MAX_WAIT_MS = 45000L
 private const val SPORTS_QUICK_RETRY_MS = 3000L

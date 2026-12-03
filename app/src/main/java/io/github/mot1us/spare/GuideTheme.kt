@@ -144,18 +144,16 @@ object GuideTheme {
         cornerRadii = floatArrayOf(corner, corner, corner, corner, 0f, 0f, 0f, 0f)
     }
     /** A chosen control's mark: a short line along the bottom edge, in place of a tick (owner, 2026-11-30). */
-    /** [short]: a wide row (a settings option) gets a short line under its left edge instead of one across the whole row. */
-    fun marked(base: android.graphics.drawable.Drawable, density: Float, color: Int, short: Boolean = false) = android.graphics.drawable.LayerDrawable(arrayOf(base,
+    fun marked(base: android.graphics.drawable.Drawable, density: Float, color: Int) = android.graphics.drawable.LayerDrawable(arrayOf(base,
         GradientDrawable().apply { setColor(color); cornerRadius = density * 2 })).apply {
         setLayerHeight(1, (3 * density).toInt())
-        if (short) { setLayerGravity(1, android.view.Gravity.BOTTOM or android.view.Gravity.START); setLayerWidth(1, (40 * density).toInt()); setLayerInset(1, (14 * density).toInt(), 0, 0, (4 * density).toInt()) }
-        else { setLayerGravity(1, android.view.Gravity.BOTTOM or android.view.Gravity.FILL_HORIZONTAL); setLayerInset(1, (10 * density).toInt(), 0, (10 * density).toInt(), (3 * density).toInt()) }
+        setLayerGravity(1, android.view.Gravity.BOTTOM or android.view.Gravity.FILL_HORIZONTAL); setLayerInset(1, (10 * density).toInt(), 0, (10 * density).toInt(), (3 * density).toInt())
     }
     /**
      * [marker]: a chosen button shows a short accent line along its bottom edge instead of a tick in its label, so choosing
      * it never changes its width (owner, 2026-11-30).
      */
-    fun background(density: Float, idle: Int = Color.TRANSPARENT, selected: Int = 0x553F4754, marker: Boolean = false, short: Boolean = false): StateListDrawable {
+    fun background(density: Float, idle: Int = Color.TRANSPARENT, selected: Int = 0x553F4754, marker: Boolean = false): StateListDrawable {
         fun shape(color: Int) = GradientDrawable().apply {
             setColor(color); cornerRadius = radius * density
             setStroke(stroke(density), when {
@@ -167,9 +165,9 @@ object GuideTheme {
         }
         return FocusFade().apply {
             // Focused and chosen: the line stays, in the focused ink, so a choice shows while the cursor is still on it.
-            if (marker) addState(intArrayOf(android.R.attr.state_focused, android.R.attr.state_selected), marked(shape(GuideTheme.current.accent), density, focusText, short))
+            if (marker) addState(intArrayOf(android.R.attr.state_focused, android.R.attr.state_selected), marked(shape(GuideTheme.current.accent), density, focusText))
             addState(intArrayOf(android.R.attr.state_focused), shape(GuideTheme.current.accent))
-            addState(intArrayOf(android.R.attr.state_selected), if (!marker) shape(selected) else marked(shape(selected), density, GuideTheme.current.accent, short))
+            addState(intArrayOf(android.R.attr.state_selected), if (!marker) shape(selected) else marked(shape(selected), density, GuideTheme.current.accent))
             addState(intArrayOf(), shape(idle))
         }
     }

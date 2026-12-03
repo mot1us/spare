@@ -25,7 +25,16 @@ class SportsPanel(context: Context, private val button: (String, () -> Unit) -> 
     private val focused: (SportsGame) -> Unit, filters: () -> Unit, private val leave: () -> Unit) : LinearLayout(context) {
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
     private fun label(size: Float) = TextView(context).apply { textSize = size; typeface = AppFont.face(); setTextColor(Color.WHITE) }
-    val teamsButton = button("Leagues and teams", chooseTeams).apply { tag = "sports-teams"; contentDescription = "Leagues and teams settings" }
+    /** The cog at the end of the bar: every Sports setting, leagues and teams included. */
+    val settingsButton = android.widget.ImageButton(context).apply {
+        tag = "sports-settings"; contentDescription = "Sports settings"; setImageResource(R.drawable.ic_settings)
+        scaleType = android.widget.ImageView.ScaleType.CENTER_INSIDE; isFocusableInTouchMode = true; stateListAnimator = null
+        setPadding(dp(8), dp(8), dp(8), dp(8)); setOnClickListener { chooseTeams() }
+    }
+    /** The cog's colors, like the buttons beside it. */
+    fun themeSettingsButton() {
+        settingsButton.background = GuideTheme.background(resources.displayMetrics.density, Color.rgb(30, 30, 30)); settingsButton.imageTintList = GuideTheme.ink()
+    }
     private val liveButton = button("Top games") { selectSchedule("live") }.apply { tag = "sports-live"; isSelected = true }
     private val todayButton = button("Today") { selectSchedule("today") }.apply { tag = "sports-today" }
     /** Followed teams' games across every league: this past week's results, live now, and the coming week. */
@@ -334,10 +343,10 @@ class SportsPanel(context: Context, private val button: (String, () -> Unit) -> 
     }
     private fun focusSelectedLeague() {
         // Live now and My teams have no league selected: the cursor rests on that button itself.
-        val target = leagueControls[selectedLeague] ?: (if (selectedLeague == null) listOf(liveButton, myTeamsButton).firstOrNull { it.isSelected } else null) ?: leagueControls.values.firstOrNull() ?: teamsButton
+        val target = leagueControls[selectedLeague] ?: (if (selectedLeague == null) listOf(liveButton, myTeamsButton).firstOrNull { it.isSelected } else null) ?: leagueControls.values.firstOrNull() ?: settingsButton
         target.requestFocus(); leagueScroll.post { leagueScroll.requestChildRectangleOnScreen(target, android.graphics.Rect(0, 0, target.width, target.height), false) }
     }
-    private fun barControls(): List<View> = scheduleOptions + leagueControls.values + teamsButton
+    private fun barControls(): List<View> = scheduleOptions + leagueControls.values + settingsButton
     /** Bar: Left/Right move along the row (Left at the start leaves to app navigation), Down enters the games. */
     private fun barKeys(view: View) = view.setOnKeyListener { _, key, event ->
         if (key !in KeyEvent.KEYCODE_DPAD_UP..KeyEvent.KEYCODE_DPAD_RIGHT) return@setOnKeyListener false
@@ -510,8 +519,8 @@ class SportsPanel(context: Context, private val button: (String, () -> Unit) -> 
         scheduleOptions.forEach { filterBar.addView(it, LayoutParams(-2, dp(34)).apply { marginEnd = dp(6) }) }
         filterBar.addView(View(context).apply { setBackgroundColor(0x40FFFFFF) }, LayoutParams(dp(1), dp(22)).apply { marginStart = dp(4); marginEnd = dp(10) })
         filterBar.addView(leagueArea, LayoutParams(0, dp(36), 1f))
-        filterBar.addView(teamsButton, LayoutParams(-2, dp(34)).apply { marginStart = dp(8) })
-        scheduleOptions.forEach(::barKeys); barKeys(teamsButton)
+        filterBar.addView(settingsButton, LayoutParams(dp(36), dp(34)).apply { marginStart = dp(8) })
+        scheduleOptions.forEach(::barKeys); barKeys(settingsButton); themeSettingsButton()
         addView(filterBar, LayoutParams(-1, dp(40)))
         // Below the bar: the cards, streams and their headers, or the calendar over them (see [showCalendar]).
         body.addView(sections, FrameLayout.LayoutParams(-1, -1)); addView(body, LayoutParams(-1, 0, 1f))
@@ -862,7 +871,7 @@ class SportsPanel(context: Context, private val button: (String, () -> Unit) -> 
         val showRedZone = "NFL" in enabledLeagues && SportsDestinations.redZoneDay(now) && selected != "followed"
         if (!watchMode && !actionsOpen) { progress.visibility = if(scanning) VISIBLE else INVISIBLE; status.text = message }
         empty.text = if (scanning) "Checking games…" else if (hidden > 0) "None of your teams play here. Turn off Show only my teams in Sports settings to see all ${counted(hidden, "game")}." else if (selected == "live") "No games today in your leagues. Choose a league, or Calendar, for other days."
-            else if (selected == "followed") (if (followed.isEmpty()) "Follow your teams in Leagues and teams to see their games here." else "None of your teams played this past week or play in the coming week.")
+            else if (selected == "followed") (if (followed.isEmpty()) "Follow your teams in Sports settings to see their games here." else "None of your teams played this past week or play in the coming week.")
             else if (fightLeague && selected == "today") "No fight nights listed right now."
             else "No games on this date. Try another date or league."
         empty.visibility = if(next.isEmpty() && shownCoverage.isEmpty() && !showRedZone && !watchMode && !actionsOpen) VISIBLE else GONE

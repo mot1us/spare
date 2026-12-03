@@ -1648,9 +1648,9 @@ class SpareDeviceTest {
                 device.pressDPadCenter()
                 scenario.onActivity { assertNull(it.window.decorView.findViewWithTag<View>("settings-nav:Guide filters")) }
                 activateSetting(scenario, "Sports"); activateSetting(scenario, "Stream quality")
-                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("sports-manager")?.isShown == true }
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("settings-option:30 fps · includes 29.97")?.isShown == true }
                 scenario.onActivity { activity ->
-                    val manager = activity.window.decorView.findViewWithTag<SettingsPanel>("sports-manager")
+                    val manager = activity.window.decorView.findViewWithTag<SettingsPanel>("settings-panel")
                     assertNull("Resolution is always ranked first", manager.findViewWithTag<View>("settings-option:HD · 720p or better"))
                     manager.findViewWithTag<View>("settings-option:30 fps · includes 29.97").performClick()
                     assertTrue("Changing quality keeps Sports settings open", manager.opened)
@@ -1822,16 +1822,13 @@ class SpareDeviceTest {
                         }
                     } finally { releaseReminderSearch.countDown() }
                     assertFalse(SecureStore(context).sportsAutoPlay)
-                    // Settings › Sports opens the same Sports settings screen as Sports › Leagues and teams.
-                    device.pressMenu(); activateSetting(scenario, "Sports"); activateSetting(scenario, "Preferences")
+                    // Settings › Sports lists the Sports settings directly, the same page the cog in Sports opens.
+                    device.pressMenu(); activateSetting(scenario, "Sports")
                     waitFor(scenario) { activity ->
-                        activity.window.decorView.findViewWithTag<View>("sports-manager")?.takeIf { it.isShown }
+                        activity.window.decorView.findViewWithTag<View>("settings-panel")?.takeIf { it.isShown }
                             ?.findViewWithTag<View>("settings-option:Play best stream on selection")?.apply { requestFocus(); performClick() } != null
                     }
                     assertTrue("Automatic playback persists from main Settings", SecureStore(context).sportsAutoPlay)
-                    // Back leaves the option for the section list, then closes the Sports settings.
-                    repeat(3) { var open = false; scenario.onActivity { open = it.window.decorView.findViewWithTag<View>("sports-manager")?.isShown == true }; if (open) { device.pressBack(); instrumentation.waitForIdleSync() } }
-                    waitFor(scenario) { it.window.decorView.findViewWithTag<View>("sports-manager")?.isShown != true }
                     leaveSettings(scenario)
                     val releaseWarmWorker = java.util.concurrent.CountDownLatch(1)
                     val largeLineup = (1..25000).map { Channel("filler:$it", "Local news $it", "News", "${server.base}/unused.mp4") }
@@ -3189,7 +3186,13 @@ class SpareDeviceTest {
                     waitFor(scenario) { it.window.decorView.findViewWithTag<View>("sports-mode").hasFocus() }
                     scenario.onActivity { it.window.decorView.findViewWithTag<View>("sports-league:NBA").requestFocus() }
                     device.pressDPadRight()
-                    waitFor(scenario) { it.window.decorView.findViewWithTag<View>("sports-teams").hasFocus() }
+                    waitFor(scenario) { it.window.decorView.findViewWithTag<View>("sports-settings").hasFocus() }
+                    scenario.onActivity { activity ->
+                        val cog = activity.window.decorView.findViewWithTag<View>("sports-settings")
+                        assertTrue("Sports settings is a cog, not a wide text button", cog is android.widget.ImageButton && cog.width <= cog.height * 1.2f)
+                        assertEquals("Sports settings", cog.contentDescription.toString())
+                    }
+                    screenshot("sports-cog.png")
                     device.pressDPadDown()
                     waitFor(scenario) { it.window.decorView.findViewWithTag<RecyclerView>(gridTag).hasFocus() }
                     focusFirst()
@@ -4562,7 +4565,9 @@ class SpareDeviceTest {
                     panel.selectSetting("Guide")
                     assertNull("The theme editor lives in Settings › Theme only (issue #10)", panel.findViewWithTag<View>("settings-option:Theme editor"))
                     panel.findViewWithTag<View>("settings-option:Guide video").performClick()
+                    panel.findViewWithTag<View>("settings-option:Small preview").performClick()
                     assertTrue(store.smallPreview)
+                    assertTrue("The choice carries the mark", panel.findViewWithTag<View>("settings-option:Small preview").isSelected && !panel.findViewWithTag<View>("settings-option:Behind the guide").isSelected)
                 }
             } } finally { store.saveSources(emptyList()); store.active = ""; store.onboarded = true; store.guideTextScale = 100; store.guideOpenFullscreen = true }
         }
@@ -4789,7 +4794,32 @@ class SpareDeviceTest {
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("settings-option:Fast scrolling")?.isShown == true }
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("settings-option:Fast scrolling").requestFocus() }
                 device.waitForIdle(); Thread.sleep(800)
-                device.takeScreenshot(File(context.getExternalFilesDir(null), "underline-settings.png"))
+                device.takeScreenshot(File(context.getExternalFilesDir(null), "settings-guide.png"))
+                for (page in listOf("Playback", "Theme")) {
+                    scenario.onActivity { it.window.decorView.findViewWithTag<SettingsPanel>("settings-panel").selectSetting(page) }
+                    device.waitForIdle(); Thread.sleep(800); device.takeScreenshot(File(context.getExternalFilesDir(null), "settings-${page.lowercase()}.png"))
+                }
+                scenario.onActivity { it.window.decorView.findViewWithTag<SettingsPanel>("settings-panel").apply { selectSetting("Guide"); focusOption("Fast scrolling") } }
+                device.waitForIdle()
+                // A setting says On or Off beside a switch, and the row keeps its size, place and cursor when it changes.
+                var place = emptyList<Int>(); var was = false
+                fun row(activity: MainActivity) = activity.window.decorView.findViewWithTag<View>("settings-option:Fast scrolling")
+                fun at(activity: MainActivity) = row(activity).let { r -> val xy = IntArray(2); r.getLocationOnScreen(xy); listOf(xy[0], xy[1], r.width, r.height) }
+                scenario.onActivity { activity ->
+                    place = at(activity); was = row(activity).isSelected
+                    assertTrue("A row is short, so its switch sits by its name", row(activity).width < activity.window.decorView.width / 2)
+                    assertTrue(texts(row(activity)).contains(if (was) "On" else "Off"))
+                    assertTrue(activity.window.decorView.findViewWithTag<TextView>("settings-help").text.contains("speeds up"))
+                    assertEquals("Fast scrolling", activity.window.decorView.findViewWithTag<TextView>("settings-help-title").text.toString())
+                }
+                device.pressDPadCenter()
+                waitFor(scenario) { store.guideFastScroll != was && row(it).isSelected != was }
+                scenario.onActivity { activity ->
+                    assertTrue(texts(row(activity)).contains(if (was) "Off" else "On")); assertTrue(row(activity).contentDescription.contains(if (was) ", off" else ", on"))
+                    assertEquals(place, at(activity)); assertTrue(row(activity).hasFocus())
+                }
+                device.takeScreenshot(File(context.getExternalFilesDir(null), "settings-toggled.png"))
+                device.pressDPadCenter(); waitFor(scenario) { store.guideFastScroll == was && row(it).isSelected == was }
                 scenario.onActivity { activity ->
                     val shown = texts(activity.window.decorView.findViewWithTag("settings-panel"))
                     assertTrue("No ticks in Settings: ${shown.filter { "✓" in it }}", shown.none { "✓" in it })
@@ -5250,16 +5280,18 @@ class SpareDeviceTest {
                         repeat(2) { index -> assertFalse(activity.window.decorView.findViewWithTag<TextView>("sports-card-score:NBA:delayed-fixture:$index").text.contains("44")) }
                         assertTrue(activity.window.decorView.findViewWithTag<TextView>("sports-hero-badge").text.contains("LIVE"))
                         assertFalse(activity.window.decorView.findViewWithTag<TextView>("sports-coverage:NBA:delayed-fixture").text.contains("catch-up", true))
-                        MainActivity::class.java.getDeclaredMethod("openSportsScoreDelay").apply { isAccessible = true }.invoke(activity)
-                        val manager = activity.window.decorView.findViewWithTag<SettingsPanel>("sports-manager")
+                        MainActivity::class.java.getDeclaredMethod("sportsSettings").apply { isAccessible = true }.invoke(activity)
+                        fun scoreDelay() { MainActivity::class.java.getDeclaredMethod("renderSettingsPage", String::class.java).apply { isAccessible = true }.invoke(activity, "Score delay") }
+                        scoreDelay()
+                        val manager = activity.window.decorView.findViewWithTag<SettingsPanel>("settings-panel")
                         manager.findViewWithTag<View>("settings-option:Current channel").performClick()
                         manager.findViewWithTag<View>("settings-option:15 seconds").performClick()
                         val channel = MainActivity::class.java.getDeclaredField("current").apply { isAccessible = true }.get(activity) as Channel
                         assertEquals(15, store.channelScoreDelay("${source.id}:${channel.nativeId}")); assertEquals(30, store.sportsScoreDelay); assertTrue(manager.opened)
-                        manager.selectSetting("Score delay"); manager.findViewWithTag<View>("settings-option:Off · immediate scores").performClick()
+                        scoreDelay(); manager.findViewWithTag<View>("settings-option:Off").performClick()
                         assertEquals(0, store.sportsScoreDelay)
                         manager.findViewWithTag<View>("settings-option:30 seconds").performClick()
-                        MainActivity::class.java.getDeclaredMethod("closeSportsManager").apply { isAccessible = true }.invoke(activity)
+                        MainActivity::class.java.getDeclaredMethod("closeSettings").apply { isAccessible = true }.invoke(activity)
                         MainActivity::class.java.getDeclaredMethod("showGuide", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(activity, false)
                         MainActivity::class.java.getDeclaredMethod("openScoreStrip").apply { isAccessible = true }.invoke(activity)
                     }
@@ -5447,15 +5479,17 @@ class SpareDeviceTest {
                     scenario.onActivity { activity -> assertFalse(activity.window.decorView.findViewWithTag<View>("sports-watch").isShown) }
                     device.pressBack()
                     waitFor(scenario) { it.window.decorView.findViewWithTag<View>("sports-redzone")?.hasFocus() == true }
-                    scenario.onActivity { it.window.decorView.findViewWithTag<View>("sports-teams").performClick() }
-                    waitFor(scenario) { it.window.decorView.findViewWithTag<View>("sports-manager").isShown }
+                    scenario.onActivity { it.window.decorView.findViewWithTag<View>("sports-settings").performClick() }
+                    waitFor(scenario) { it.window.decorView.findViewWithTag<View>("settings-option:Show only my teams")?.isShown == true }
+                    device.waitForIdle(); Thread.sleep(800); device.takeScreenshot(File(context.getExternalFilesDir(null), "sports-settings.png"))
+                    fun openPage(activity: MainActivity, name: String) { MainActivity::class.java.getDeclaredMethod("renderSettingsPage", String::class.java).apply { isAccessible = true }.invoke(activity, name) }
                     scenario.onActivity { activity ->
-                        val manager = activity.window.decorView.findViewWithTag<SettingsPanel>("sports-manager")
-                        manager.selectSetting("Preferences"); manager.findViewWithTag<View>("settings-option:Show only my teams").performClick()
+                        val manager = activity.window.decorView.findViewWithTag<SettingsPanel>("settings-panel")
+                        manager.findViewWithTag<View>("settings-option:Show only my teams").performClick()
                         assertTrue(manager.opened); assertTrue(store.sportsFollowedOnly)
                         manager.findViewWithTag<View>("settings-option:Play best stream on selection").performClick()
                         assertTrue("Sports preferences save automatic playback without closing", manager.opened && SecureStore(context).sportsAutoPlay)
-                        manager.selectSetting("Leagues"); manager.focusOption("Champions League"); manager.findViewWithTag<View>("settings-option:Champions League").performClick()
+                        openPage(activity, "Leagues"); manager.focusOption("Champions League"); manager.findViewWithTag<View>("settings-option:Champions League").performClick()
                         assertTrue(manager.opened); assertFalse("UCL" in SecureStore(context).sportsLeagues)
                         listOf("NCAA Football", "NCAA Men's Basketball", "NCAA Women's Basketball", "NCAA Baseball").forEach { name ->
                             assertNotNull("College leagues appear in Sports preferences", manager.findViewWithTag<View>("settings-option:$name"))
@@ -5464,16 +5498,21 @@ class SpareDeviceTest {
                         assertFalse("NCAAF" in SecureStore(context).sportsLeagues)
                         manager.findViewWithTag<View>("settings-option:NCAA Football").performClick()
                         assertTrue("NCAAF" in SecureStore(context).sportsLeagues)
-                        manager.selectSetting("NCAA Football")
+                        openPage(activity, "Your teams"); manager.findViewWithTag<View>("settings-option:NCAA Football").performClick()
                     }
-                    waitFor(scenario) { find<RecyclerView>(it.window.decorView.findViewWithTag<SettingsPanel>("sports-manager"))?.findViewHolderForAdapterPosition(0)?.itemView?.isShown == true }
+                    waitFor(scenario) { find<RecyclerView>(it.window.decorView.findViewWithTag<SettingsPanel>("settings-panel"))?.findViewHolderForAdapterPosition(0)?.itemView?.isShown == true }
                     device.pressDPadCenter(); waitFor(scenario) { "ncaaf:2000" in store.followedTeams }
-                    scenario.onActivity { activity -> activity.window.decorView.findViewWithTag<SettingsPanel>("sports-manager").selectSetting("NFL") }
+                    scenario.onActivity { activity -> openPage(activity, "Your teams"); activity.window.decorView.findViewWithTag<View>("settings-option:NFL").performClick() }
+                    waitFor(scenario) { find<RecyclerView>(it.window.decorView.findViewWithTag<SettingsPanel>("settings-panel"))?.findViewHolderForAdapterPosition(0)?.itemView?.contentDescription?.startsWith("Arizona") == true }
                     device.pressDPadCenter(); waitFor(scenario) { "nfl:ARI" in store.followedTeams }
-                    device.takeScreenshot(File(context.getExternalFilesDir(null), "sports-manager.png"))
                     scenario.onActivity { activity ->
-                        val manager = activity.window.decorView.findViewWithTag<SettingsPanel>("sports-manager")
-                        manager.selectSetting("Preferences"); manager.findViewWithTag<View>("settings-option:Reset Sports settings").performClick()
+                        val row = find<RecyclerView>(activity.window.decorView.findViewWithTag<SettingsPanel>("settings-panel"))!!.findViewHolderForAdapterPosition(0)!!.itemView
+                        assertTrue("A followed team's switch is on and keeps the cursor", row.isSelected && row.hasFocus() && row.contentDescription.endsWith(", on"))
+                    }
+                    device.waitForIdle(); Thread.sleep(800); device.takeScreenshot(File(context.getExternalFilesDir(null), "sports-manager.png"))
+                    scenario.onActivity { activity ->
+                        val manager = activity.window.decorView.findViewWithTag<SettingsPanel>("settings-panel")
+                        openPage(activity, "Sports"); manager.findViewWithTag<View>("settings-option:Reset Sports settings").performClick()
                         assertTrue(manager.findViewWithTag<View>("settings-option:Cancel").hasFocus())
                         manager.findViewWithTag<View>("settings-option:Cancel").performClick(); assertTrue("nfl:ARI" in store.followedTeams)
                         manager.findViewWithTag<View>("settings-option:Reset Sports settings").performClick(); manager.findViewWithTag<View>("settings-option:Reset Sports").performClick()
@@ -5482,8 +5521,11 @@ class SpareDeviceTest {
                         assertFalse(store.sportsFollowedOnly); assertTrue("OK plays live games by default", SecureStore(context).sportsAutoPlay); assertEquals(GuideFilters(), store.sportsFilters(source)); assertTrue(store.hideCompletedScores); assertEquals("today", store.sportsTeam)
                         assertEquals(source.id, store.active)
                     }
-                    device.pressBack(); device.pressBack()
-                    waitFor(scenario) { !it.window.decorView.findViewWithTag<View>("sports-manager").isShown && it.window.decorView.findViewWithTag<View>("sports-panel").isShown }
+                    waitFor(scenario) { it.window.decorView.findViewWithTag<View>("settings-option:Reset Sports settings")?.hasFocus() == true }
+                    // Opened by the cog, one Back returns to Sports with the cursor on the cog.
+                    device.pressBack()
+                    waitFor(scenario) { it.window.decorView.findViewWithTag<View>("sports-settings").hasFocus() }
+                    waitFor(scenario) { !it.window.decorView.findViewWithTag<View>("settings-panel").isShown && it.window.decorView.findViewWithTag<View>("sports-panel").isShown }
                     scenario.onActivity { assertEquals(OnboardingPanel.DEFAULT_LEAGUES, store.sportsLeagues) }
                     waitFor(scenario) { it.window.decorView.findViewWithTag<RecyclerView>("sports-games").adapter?.itemCount == 9 }
                     scenario.onActivity { it.window.decorView.findViewWithTag<View>("sports-live").requestFocus() }
@@ -5678,16 +5720,13 @@ class SpareDeviceTest {
                         assertEquals("Score hidden", activity.window.decorView.findViewWithTag<android.widget.TextView>("sports-hero-score").text.toString())
                         activity.window.decorView.findViewWithTag<View>("settings").performClick()
                         activity.window.decorView.findViewWithTag<SettingsPanel>("settings-panel").selectSetting("Sports")
-                        // Settings › Sports › Preferences opens the one Sports settings screen.
-                        activity.window.decorView.findViewWithTag<View>("settings-option:Preferences").performClick()
-                        activity.window.decorView.findViewWithTag<View>("sports-manager").findViewWithTag<View>("settings-option:Hide completed-game scores").performClick()
+                        activity.window.decorView.findViewWithTag<View>("settings-panel").findViewWithTag<View>("settings-option:Hide completed-game scores").performClick()
                         assertFalse(SecureStore(context).hideCompletedScores)
-                        activity.window.decorView.findViewWithTag<View>("sports-manager").findViewWithTag<View>("settings-option:Hide live scores").performClick()
+                        activity.window.decorView.findViewWithTag<View>("settings-panel").findViewWithTag<View>("settings-option:Hide live scores").performClick()
                         assertTrue(SecureStore(context).hideLiveScores)
                         // The hero is a finished game, so hiding live scores alone leaves its score showing.
-                        activity.window.decorView.findViewWithTag<View>("sports-manager").findViewWithTag<View>("settings-option:Hide live scores").performClick()
+                        activity.window.decorView.findViewWithTag<View>("settings-panel").findViewWithTag<View>("settings-option:Hide live scores").performClick()
                         assertFalse(SecureStore(context).hideLiveScores)
-                        MainActivity::class.java.getDeclaredMethod("closeSportsManager").apply { isAccessible = true }.invoke(activity)
                         MainActivity::class.java.getDeclaredMethod("closeSettings").apply { isAccessible = true }.invoke(activity)
                     }
                     waitFor(scenario) { it.window.decorView.findViewWithTag<android.widget.TextView>("sports-hero-score").text.contains("24") }
@@ -6777,7 +6816,7 @@ class SpareDeviceTest {
                 var attempt = ""
                 scenario.onActivity { attempt = find<PlayerView>(it.window.decorView)!!.player!!.currentMediaItem!!.mediaId }
                 device.pressMenu(); waitFor(scenario) { it.window.decorView.findViewWithTag<View>("settings-panel")?.isShown == true }
-                activateSetting(scenario, "Surround sound")
+                activateSetting(scenario, "Surround sound"); activateSetting(scenario, "Decoded on this box")
                 assertTrue(SecureStore(context).decodeAudioOnBox); assertTrue(AudioOutput.decodeOnBox)
                 // The stream starts again so the choice applies at once, and keeps playing.
                 waitFor(scenario) { a -> find<PlayerView>(a.window.decorView)!!.player!!.let { it.isPlaying && it.currentMediaItem!!.mediaId != attempt } }
@@ -6789,7 +6828,7 @@ class SpareDeviceTest {
                         // The report keeps the stream's sound, for reading after a movie has stopped.
                         assertTrue(Diagnostics.report(), Regex("Last sound: .* \\(playing\\).* · decoded on this box").containsMatchIn(Diagnostics.report()))
                     } }
-                activateSetting(scenario, "Surround sound")
+                activateSetting(scenario, "Surround sound"); activateSetting(scenario, "Sent on as is")
                 assertFalse(SecureStore(context).decodeAudioOnBox); assertFalse(AudioOutput.decodeOnBox)
             } } finally { store.decodeAudioOnBox = false; AudioOutput.decodeOnBox = false; store.saveSources(emptyList()); store.removeCache(source) }
         }
@@ -6895,10 +6934,10 @@ class SpareDeviceTest {
                 waitFor(scenario) { channelList(it)?.isShown == true }
                 instrumentation.waitForIdleSync(); device.waitForIdle(); device.takeScreenshot(File(context.getExternalFilesDir(null), "nostalgia.png"))
                 device.pressMenu()
-                activateSetting(scenario, "Frame-rate matching"); activateSetting(scenario, "Off")
+                activateSetting(scenario, "Frame-rate matching")
                 assertFalse(SecureStore(context).frameRateMatching)
                 scenario.onActivity { assertSame(samePlayer, find<PlayerView>(it.window.decorView)!!.player); assertEquals(attempt, samePlayer!!.currentMediaItem!!.mediaId); assertTrue(it.window.decorView.findViewWithTag<View>("settings-panel").isShown); assertEquals(0, it.window.attributes.preferredDisplayModeId) }
-                activateSetting(scenario, "On"); assertTrue(SecureStore(context).frameRateMatching)
+                activateSetting(scenario, "Frame-rate matching"); assertTrue(SecureStore(context).frameRateMatching)
                 scenario.onActivity { activity ->
                     val matching = MainActivity::class.java.getDeclaredField("frameRates").apply { isAccessible = true }.get(activity) as FrameRates
                     val saved = matching.requestedRate
@@ -8294,9 +8333,9 @@ class SpareDeviceTest {
                 }
                 device.pressBack(); waitFor(scenario) { it.window.decorView.findViewWithTag<View>("sports-score-strip")?.isShown == true }
                 scenario.onActivity { activity ->
-                    MainActivity::class.java.getDeclaredMethod("sportsTeams").apply { isAccessible = true }.invoke(activity)
+                    MainActivity::class.java.getDeclaredMethod("sportsSettings").apply { isAccessible = true }.invoke(activity)
                     assertEquals(View.GONE, activity.window.decorView.findViewWithTag<View>("sports-score-strip").visibility)
-                    MainActivity::class.java.getDeclaredMethod("closeSportsManager").apply { isAccessible = true }.invoke(activity)
+                    MainActivity::class.java.getDeclaredMethod("closeSettings").apply { isAccessible = true }.invoke(activity)
                 }
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("sports-score-strip")?.isShown == true }
                 // Holding Down again returns to the game the cursor was on.

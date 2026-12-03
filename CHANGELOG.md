@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.66.0 — 2026-12-02
+
+- Settings has a new layout (owner report: it was hard to tell that a setting was on, with only a short line under a row as wide as the screen). Rows are short, an on/off setting has a switch with the word On or Off, a list where one choice applies has radio marks, and a row that opens a list shows its current choice. Help for the highlighted setting is on the right instead of under every row, so more settings fit. Turning a setting on changes its row in place; it used to rebuild the page. The same switches mark leagues, teams, categories and frame rates, and Theme's presets carry the radio mark.
+- Every Sports setting is on one page under headings: leagues and teams, watching, scores, games bar, reminders and reset. There is no separate Sports settings screen or Preferences section any more, and Sports stream recovery moved here from Playback. Leagues with followed teams say how many.
+- The "Leagues and teams" button at the end of the Sports bar is now a settings cog that opens that page. Back returns to Sports with the cursor on the cog. The leagues beside it get the freed width.
+- Frame-rate matching is a switch on the Playback page. Surround sound and Guide video open a list of their two choices. "Open live sports" left Settings › Sports, since Sports is in the menu.
+
 ## 0.65.7 — 2026-12-02
 
 - The Sports calendar no longer loses days while it fills a month (issue #16, a follow-up to 0.62.3). Moving to another day cleared the queue the month fill also used, so a batch of counts waiting on a busy screen thread was dropped and the line could stay at "Finding each day's games…". The fill now has its own queue.

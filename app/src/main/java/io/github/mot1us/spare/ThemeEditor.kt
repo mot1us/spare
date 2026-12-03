@@ -112,10 +112,6 @@ class ThemeEditor(context: Context, private val store: SecureStore, private val 
                 val row = action("${preset.name}\n${preset.description}") {
                     ThemePresets.apply(store, preset)
                 }.apply { tag = "theme-preset:${preset.name}"; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), 0, dp(8), 0); maxLines = 2 }
-                val focus = row.onFocusChangeListener
-                // The applied preset is underlined, not ticked; focus repaints the row, so the line is drawn again after it.
-                fun mark() { if (ThemePresets.applied(store, preset)) row.background = GuideTheme.marked(controlBackground(row.hasFocus()), resources.displayMetrics.density, if (row.hasFocus()) contrastingInk(accent()) else accent(), short = true) }
-                row.setOnFocusChangeListener { view, active -> focus?.onFocusChange(view, active); mark(); previewPreset = if (active) preset else previewPreset?.takeUnless { it == preset }; refreshPreview() }
                 // Two-tone chip: the palette's background with its accent, so each preset's mood shows before applying it.
                 val colors = GuideTheme.palettes.first { it.name == preset.palette }
                 val swatch = android.graphics.drawable.LayerDrawable(arrayOf(
@@ -123,7 +119,19 @@ class ThemeEditor(context: Context, private val store: SecureStore, private val 
                     GradientDrawable().apply { setColor(colors.accent); cornerRadius = dp(3).toFloat() })).apply {
                     setLayerInset(1, dp(14), dp(5), dp(4), dp(5)); setBounds(0, 0, dp(30), dp(26))
                 }
-                row.setCompoundDrawables(swatch, null, null, null); row.compoundDrawablePadding = dp(12)
+                row.compoundDrawablePadding = dp(12)
+                // The applied preset carries the filled radio mark, as in the other settings; focus repaints it in its own ink.
+                fun mark() {
+                    val ink = if (row.hasFocus()) contrastingInk(accent()) else accent(); val against = if (row.hasFocus()) accent() else contrastingInk(accent())
+                    val applied = ThemePresets.applied(store, preset)
+                    val radio = android.graphics.drawable.LayerDrawable(arrayOf(
+                        GradientDrawable().apply { shape = GradientDrawable.OVAL; if (applied) setColor(ink) else setStroke(dp(2), if (row.hasFocus()) ink else 0xFFA0A7B0.toInt()) },
+                        GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(if (applied) against else Color.TRANSPARENT) })).apply { setLayerInset(1, dp(6), dp(6), dp(6), dp(6)); setBounds(0, 0, dp(20), dp(20)) }
+                    row.setCompoundDrawables(swatch, null, radio, null)
+                }
+                mark()
+                val focus = row.onFocusChangeListener
+                row.setOnFocusChangeListener { view, active -> focus?.onFocusChange(view, active); mark(); previewPreset = if (active) preset else previewPreset?.takeUnless { it == preset }; refreshPreview() }
                 updates.add {
                     val selected = ThemePresets.applied(store, preset)
                     row.text = "${preset.name}\n${preset.description}"

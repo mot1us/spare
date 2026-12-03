@@ -130,3 +130,12 @@ microphone and display behavior still require [the onn checklist](../TESTING.md)
 - 2026-11-30 (0.62.5): During a Sports game either arrow held opens the games bar at that edge
   and stores `scoreOverlayPosition`; live TV keeps `gamesBarKey`. `gamesBarAutoHide` (Settings ›
   Sports › Sports overlay) turns off the bar's 8-second idle release.
+- 2026-12-02 (0.66.0): Settings redesign. `SettingsPanel` has sections, 384 dp rows
+  (`SettingsRow`) and a help column for the focused row. `toggle` draws a switch with On/Off,
+  `pick` a radio mark (`SettingsMark`), `link` the current choice and "›", `action` a plain row.
+  `sync` re-reads every row after a change; toggles do not re-render the page. `page(wide = true)`
+  gives editors and reports the help column's space. `GuideTheme`'s `short` underline is gone.
+  All Sports settings are Settings › Sports (`renderSportsSettings`, one page with headings);
+  the cog opens it (`sportsSettings`, `settingsFromSports`) and Back there returns to the cog.
+  `hideSettings` applies Sports changes on every way out. Supersedes the separate Sports settings
+  screen and the 0.62.4 underline for settings rows; Sports and guide buttons keep the underline.

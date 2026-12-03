@@ -12,15 +12,28 @@ import android.widget.TextView
 import android.widget.EditText
 import androidx.core.view.isVisible
 
-/** One translucent TV surface: navigation stays on the left, actual settings on the right. */
+/**
+ * One translucent TV surface in three columns: sections, short setting rows, and help for the highlighted row. An on/off
+ * setting has a switch and the word, a pick-one list has radio marks, and a row that opens a list shows its current choice
+ * (owner, 2026-12-02). Rows change in place, so a switch never redraws the page or moves the list.
+ */
 @SuppressLint("ViewConstructor", "SetTextI18n")
-class SettingsPanel(context: Context, private val render: (String) -> Unit, private val close: () -> Unit, heading: String = "Settings") : LinearLayout(context) {
+class SettingsPanel(context: Context, private val render: (String) -> Unit, private val close: () -> Unit) : LinearLayout(context) {
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
     private val navigation = LinearLayout(context).apply { orientation = VERTICAL; tag = "settings-navigation" }
     private val content = LinearLayout(context).apply { orientation = VERTICAL; setPadding(dp(24), 0, dp(8), dp(16)); tag = "settings-content" }
     private val contentScroll = ScrollView(context).apply { overScrollMode = OVER_SCROLL_NEVER; isVerticalScrollBarEnabled = false; isFocusableInTouchMode = true; addView(content) }
     private val navRows = linkedMapOf<String, TextView>()
     private val controls = mutableListOf<View>()
+    /** Re-reads each row's state after any of them changes a setting. */
+    private val rows = mutableListOf<() -> Unit>()
+    private val helpTitle = label("", 16f).apply { tag = "settings-help-title"; setPadding(0, 0, 0, dp(8)) }
+    private val helpText = label("", 13f).apply { tag = "settings-help"; setTextColor(Color.LTGRAY); setLineSpacing(0f, 1.1f) }
+    private val help = LinearLayout(context).apply { orientation = VERTICAL; setPadding(dp(20), dp(8), dp(8), 0); addView(helpTitle); addView(helpText) }
+    private val helpEdge = View(context).apply { setBackgroundColor(0x33FFFFFF) }
+    private var pageTitle = ""
+    private var pageDescription = ""
+    private val settleHelp = Runnable { if (controls.none { it.hasFocus() }) pageHelp() }
     var leaveNavigation: (() -> Unit)? = null
     private var selected = "Playlists"
     private var renderPending = false
@@ -31,11 +44,13 @@ class SettingsPanel(context: Context, private val render: (String) -> Unit, priv
         orientation = HORIZONTAL; visibility = GONE; tag = "settings-panel"; setPadding(dp(28), dp(24), dp(24), dp(24))
         background = GuideTheme.guideBackground()
         val left = LinearLayout(context).apply { orientation = VERTICAL; setPadding(0, 0, dp(18), 0) }
-        left.addView(label(heading, 23f), LayoutParams(-1, dp(48)))
+        left.addView(label("Settings", 23f), LayoutParams(-1, dp(48)))
         left.addView(ScrollView(context).apply { overScrollMode = OVER_SCROLL_NEVER; isVerticalScrollBarEnabled = false; addView(navigation) }, LayoutParams(-1, 0, 1f))
         left.addView(label("← / Back   Return", 10f), LayoutParams(-1, dp(26)))
         addView(left, LayoutParams(dp(220), -1))
-        addView(contentScroll, LayoutParams(0, -1, 1f))
+        addView(contentScroll, LayoutParams(dp(CONTENT_DP), -1))
+        addView(helpEdge, LayoutParams(dp(1), -1).apply { topMargin = dp(48) })
+        addView(help, LayoutParams(0, -1, 1f).apply { topMargin = dp(48) })
         contentScroll.setOnKeyListener { _, key, event -> if (key == KeyEvent.KEYCODE_DPAD_LEFT) { if (event.action == KeyEvent.ACTION_DOWN) focusNavigation(); true } else false }
     }
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -56,7 +71,7 @@ class SettingsPanel(context: Context, private val render: (String) -> Unit, priv
                 isFocusableInTouchMode = true; isClickable = true; setPadding(dp(12), 0, dp(8), 0)
                 background = GuideTheme.background(resources.displayMetrics.density); setTextColor(GuideTheme.ink())
                 tag = "settings-nav:$item"; layoutParams = LayoutParams(-1, dp(37)).apply { bottomMargin = dp(4) }
-                setOnFocusChangeListener { _, active -> if (active && selected != item) selectPage(item, defer = true) }
+                setOnFocusChangeListener { _, active -> if (active) { if (selected != item) selectPage(item, defer = true) else pageHelp() } }
                 setOnClickListener { selectPage(item); focusContent() }
                 setOnKeyListener { _, key, event -> when (key) {
                     KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> { if (event.action == KeyEvent.ACTION_DOWN) navRows[items[(index + if (key == KeyEvent.KEYCODE_DPAD_DOWN) 1 else -1).coerceIn(items.indices)]]?.requestFocus(); true }
@@ -79,14 +94,23 @@ class SettingsPanel(context: Context, private val render: (String) -> Unit, priv
     fun custom(view: View, heightDp: Int = 390) {
         controls.add(view); content.addView(view, LayoutParams(-1, dp(heightDp)))
     }
-    fun page(title: String, description: String) {
+    /** [wide] pages (editors, reports) use the help column too; their description sits above the rows. */
+    fun page(title: String, description: String, wide: Boolean = false) {
         // Keep focus on a stable content container while replacing a focused option.
         // Otherwise Android can enter a different navigation page during the render.
-        if (content.hasFocus()) { contentScroll.descendantFocusability = FOCUS_BEFORE_DESCENDANTS; contentScroll.requestFocus(); contentScroll.descendantFocusability = FOCUS_AFTER_DESCENDANTS }
-        controls.clear(); content.removeAllViews()
-        content.addView(label(title, 23f).apply { tag = "settings-page-title"; typeface = AppFont.face(true) }, LayoutParams(-1, dp(45)))
-        if (description.isNotEmpty()) note(description)
+        val inside = content.hasFocus()
+        if (inside) { contentScroll.descendantFocusability = FOCUS_BEFORE_DESCENDANTS; contentScroll.requestFocus(); contentScroll.descendantFocusability = FOCUS_AFTER_DESCENDANTS }
+        controls.clear(); rows.clear(); content.removeAllViews()
+        pageTitle = title; pageDescription = description
+        help.isVisible = !wide; helpEdge.isVisible = !wide
+        contentScroll.layoutParams = if (wide) LayoutParams(0, -1, 1f) else LayoutParams(dp(CONTENT_DP), -1)
+        content.addView(label(title, 23f).apply { tag = "settings-page-title"; typeface = AppFont.face(true); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }, LayoutParams(-1, dp(45)))
+        if (wide && description.isNotEmpty()) note(description)
+        // A row usually takes the cursor again at once and shows its own help; only a page left without one shows the page's.
+        removeCallbacks(settleHelp); if (inside) postDelayed(settleHelp, 100) else pageHelp()
     }
+    private fun pageHelp() = showHelp(pageTitle, pageDescription)
+    private fun showHelp(title: String, text: String) { helpTitle.text = title; helpText.text = text.ifEmpty { pageDescription } }
     /**
      * Long text the remote can scroll: it takes the cursor (with a focus outline), and Up/Down move it half a screen at a
      * time. At the top, Up moves to the control above as usual.
@@ -123,25 +147,40 @@ class SettingsPanel(context: Context, private val render: (String) -> Unit, priv
         controls.add(field); content.addView(field, LayoutParams(-1, dp(48)).apply { bottomMargin = dp(12) })
         return field
     }
-    fun action(title: String, detail: String = "", selected: Boolean = false, execute: () -> Unit) {
-        val text = label(title, 13f); val subtitle = label(detail, 11f).apply { setTextColor(Color.LTGRAY) }
-        val box = LinearLayout(context).apply {
-            orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; isFocusableInTouchMode = true; isClickable = true
-            setPadding(dp(14), dp(9), dp(14), dp(9)); background = GuideTheme.background(resources.displayMetrics.density, 0x66323D4B, marker = true, short = true); isSelected = selected
-            tag = "settings-option:$title"; contentDescription = title + (if (selected) ", selected" else "") + if (detail.isEmpty()) "" else ". $detail"
-            val labels = LinearLayout(context).apply { orientation = VERTICAL; addView(text); if (detail.isNotEmpty()) addView(subtitle) }
-            // A chosen option is underlined (see GuideTheme.marked), not ticked.
-            addView(labels, LayoutParams(0, -2, 1f))
-            setOnFocusChangeListener { _, focused -> text.setTextColor(if (focused) GuideTheme.focusText else Color.WHITE); subtitle.setTextColor(if (focused) GuideTheme.focusText else Color.LTGRAY) }
-            setOnClickListener { execute() }
-            setOnKeyListener { _, key, event -> when (key) {
-                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> { if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) execute(); true }
-                KeyEvent.KEYCODE_DPAD_LEFT -> { if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) focusNavigation(); true }
-                KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> { if (event.action == KeyEvent.ACTION_DOWN) controls[(controls.indexOf(this) + if (key == KeyEvent.KEYCODE_DPAD_DOWN) 1 else -1).coerceIn(controls.indices)].requestFocus(); true }
-                else -> false
-            } }
+    /** A short heading over a group of rows. */
+    fun heading(text: String) { content.addView(label(text, 12f).apply { setTextColor(Color.LTGRAY); setPadding(dp(12), dp(8), 0, dp(4)) }, LayoutParams(-1, -2)) }
+    /** A row that does something. [value] is its current state, read again after any change; [caption] is a second line. */
+    fun action(title: String, help: String = "", value: () -> String = { "" }, caption: String = "", execute: () -> Unit) =
+        row(title, { help }, value, caption) { execute(); sync() }
+    /** A row that opens another page, showing its current choice. */
+    fun link(title: String, help: String = "", caption: String = "", value: () -> String = { "" }, open: () -> Unit) =
+        row(title, { help }, { value().let { if (it.isEmpty()) "›" else "$it  ›" } }, caption, execute = open)
+    fun toggle(title: String, help: String = "", on: () -> Boolean, change: () -> Unit) = toggle(title, { help }, on, change)
+    fun toggle(title: String, help: () -> String, on: () -> Boolean, change: () -> Unit) = row(title, help, { "" }, "", SettingsMark.Kind.SWITCH, on) { change(); sync() }
+    /** One of several; the chosen one carries the filled mark. */
+    fun pick(title: String, help: String = "", chosen: () -> Boolean, choose: () -> Unit) = row(title, { help }, { "" }, "", SettingsMark.Kind.RADIO, chosen) { choose(); sync() }
+    private fun sync() = rows.toList().forEach { it() }
+    private fun row(title: String, help: () -> String, value: () -> String, caption: String, kind: SettingsMark.Kind? = null, on: () -> Boolean = { false }, execute: () -> Unit) {
+        val row = SettingsRow(context, kind)
+        row.title.text = title; row.caption.text = caption; row.caption.isVisible = caption.isNotEmpty()
+        row.tag = "settings-option:$title"
+        fun show() {
+            val state = on(); val current = value()
+            row.show(current, state)
+            row.contentDescription = title + when (kind) { SettingsMark.Kind.SWITCH -> if (state) ", on" else ", off"; SettingsMark.Kind.RADIO -> if (state) ", selected" else ""; null -> "" } +
+                listOf(current.removeSuffix("›").trim(), caption, help()).filter { it.isNotEmpty() }.joinToString(" · ").let { if (it.isEmpty()) "" else ". $it" }
+            if (row.hasFocus()) showHelp(title, help())
         }
-        controls.add(box); content.addView(box, LayoutParams(-1, -2).apply { bottomMargin = dp(7) })
+        row.whenFocused = { showHelp(title, help()) }
+        row.setOnClickListener { execute() }
+        row.setOnKeyListener { _, key, event -> when (key) {
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> { if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) execute(); true }
+            KeyEvent.KEYCODE_DPAD_LEFT -> { if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) focusNavigation(); true }
+            KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> { if (event.action == KeyEvent.ACTION_DOWN) controls[(controls.indexOf(row) + if (key == KeyEvent.KEYCODE_DPAD_DOWN) 1 else -1).coerceIn(controls.indices)].requestFocus(); true }
+            else -> false
+        } }
+        show(); rows.add(::show); controls.add(row)
+        content.addView(row, LayoutParams(dp(ROW_DP), -2).apply { bottomMargin = dp(3) })
     }
     fun choices(values: List<String>, checked: (Int) -> Boolean, choose: (Int) -> Unit) {
         val list = androidx.recyclerview.widget.RecyclerView(context).apply {
@@ -162,16 +201,15 @@ class SettingsPanel(context: Context, private val render: (String) -> Unit, priv
         }
         list.adapter = object : androidx.recyclerview.widget.RecyclerView.Adapter<ChoiceHolder>() {
             override fun getItemCount() = values.size
-            override fun onCreateViewHolder(parent: android.view.ViewGroup, type: Int) = ChoiceHolder(label("", 12f).apply {
-                isFocusableInTouchMode = true; isClickable = true; setPadding(dp(12), 0, dp(8), 0)
-                setTextColor(GuideTheme.ink()); background = GuideTheme.background(resources.displayMetrics.density, marker = true, short = true)
-                layoutParams = androidx.recyclerview.widget.RecyclerView.LayoutParams(-1, dp(38))
+            override fun onCreateViewHolder(parent: android.view.ViewGroup, type: Int) = ChoiceHolder(SettingsRow(context, SettingsMark.Kind.SWITCH).apply {
+                whenFocused = { pageHelp() }
+                layoutParams = androidx.recyclerview.widget.RecyclerView.LayoutParams(-1, -2).apply { bottomMargin = dp(3) }
             })
             override fun onBindViewHolder(holder: ChoiceHolder, position: Int) {
-                holder.label.text = values[position]; holder.label.isSelected = checked(position)
-                holder.label.contentDescription = values[position] + if (checked(position)) ", selected" else ""
-                holder.label.setOnClickListener { choose(position); notifyItemChanged(position) }
-                holder.label.setOnKeyListener { _, key, event -> when (key) {
+                val row = holder.row; row.title.text = values[position]
+                fun show() { val on = checked(position); row.show("", on); row.contentDescription = values[position] + if (on) ", on" else ", off" }
+                show(); row.theme(); row.setOnClickListener { choose(position); show(); sync() }
+                row.setOnKeyListener { _, key, event -> when (key) {
                     KeyEvent.KEYCODE_DPAD_LEFT -> { if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) focusNavigation(); true }
                     KeyEvent.KEYCODE_DPAD_UP -> { if (event.action == KeyEvent.ACTION_DOWN) { if (position == 0) { if (event.repeatCount == 0) controls.firstOrNull()?.requestFocus() } else focusAt(position - 1) }; true }
                     KeyEvent.KEYCODE_DPAD_DOWN -> { if (event.action == KeyEvent.ACTION_DOWN) focusAt(position + 1); true }
@@ -179,9 +217,9 @@ class SettingsPanel(context: Context, private val render: (String) -> Unit, priv
                 } }
             }
         }
-        controls.add(list); content.addView(list, LayoutParams(-1, dp(320)))
+        controls.add(list); content.addView(list, LayoutParams(dp(ROW_DP), dp(384)))
     }
-    private class ChoiceHolder(val label: TextView) : androidx.recyclerview.widget.RecyclerView.ViewHolder(label)
+    private class ChoiceHolder(val row: SettingsRow) : androidx.recyclerview.widget.RecyclerView.ViewHolder(row)
     fun refresh(focus: String? = null) {
         removeCallbacks(renderSelection); renderPending = false
         val restore = focus ?: content.findFocus()?.tag?.toString()?.removePrefix("settings-option:")
@@ -190,7 +228,74 @@ class SettingsPanel(context: Context, private val render: (String) -> Unit, priv
     }
     fun selectSetting(item: String) { navRows[item]?.requestFocus(); selectPage(item); focusContent() }
     fun focusNavigation() { navRows[selected]?.requestFocus() }
-    fun focusContent() { if (renderPending) { removeCallbacks(renderSelection); renderPending = false; render(selected) }; val first = controls.firstOrNull(); if (first is SettingsContent) first.focusContent() else if (first?.requestFocus() != true) contentScroll.requestFocus() }
+    fun focusContent() { if (renderPending) { removeCallbacks(renderSelection); renderPending = false; render(selected) }; val first = controls.firstOrNull(); if (first is SettingsContent) first.focusContent() else if (first?.requestFocus() != true) { contentScroll.requestFocus(); pageHelp() } }
     fun focusOption(title: String) { content.findViewWithTag<View>("settings-option:$title")?.requestFocus() }
     fun back() { if (contentScroll.hasFocus() && detailBack != null) { val action = detailBack; detailBack = null; action?.invoke() } else if (contentScroll.hasFocus()) focusNavigation() else close() }
+    private companion object {
+        const val ROW_DP = 384
+        const val CONTENT_DP = ROW_DP + 32
+    }
+}
+
+/** One setting: its name, and at the right its current choice, or On/Off with a switch, or a radio mark. */
+@SuppressLint("ViewConstructor", "SetTextI18n")
+class SettingsRow(context: Context, private val kind: SettingsMark.Kind?) : LinearLayout(context) {
+    private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
+    private fun text(size: Float) = TextView(context).apply { textSize = size; typeface = AppFont.face(); gravity = Gravity.CENTER_VERTICAL }
+    val title = text(13f).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END }
+    val caption = text(11f).apply { visibility = GONE }
+    /** Fixed width beside a switch, so On and Off never move anything. */
+    private val value = text(12f).apply { gravity = Gravity.END or Gravity.CENTER_VERTICAL; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; maxWidth = dp(190) }
+    private val mark = kind?.let { SettingsMark(context, it) }
+    var whenFocused: () -> Unit = {}
+    private var on = false
+    init {
+        orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; isFocusableInTouchMode = true; isClickable = true
+        minimumHeight = dp(40); setPadding(dp(12), dp(5), dp(12), dp(5)); theme()
+        addView(LinearLayout(context).apply { orientation = VERTICAL; addView(title); addView(caption) }, LayoutParams(0, -2, 1f))
+        if (kind == SettingsMark.Kind.SWITCH) addView(value, LayoutParams(dp(34), -2).apply { marginEnd = dp(10) })
+        else if (kind == null) addView(value, LayoutParams(-2, -2).apply { marginStart = dp(12) })
+        mark?.let { addView(it, LayoutParams(dp(if (kind == SettingsMark.Kind.SWITCH) 38 else 20), dp(20)).apply { marginStart = dp(4) }) }
+        setOnFocusChangeListener { _, focused -> colors(); if (focused) whenFocused() }
+    }
+    fun show(current: String, state: Boolean) {
+        on = state; isSelected = state
+        value.text = if (kind == SettingsMark.Kind.SWITCH) (if (state) "On" else "Off") else current
+        mark?.on = state; colors()
+    }
+    /** The switch or radio mark says what is chosen, so a chosen row keeps the plain background. */
+    fun theme() { background = GuideTheme.background(resources.displayMetrics.density, selected = Color.TRANSPARENT); colors() }
+    private fun colors() {
+        val ink = if (isFocused) GuideTheme.focusText else Color.WHITE
+        val quiet = if (isFocused) GuideTheme.focusText else Color.LTGRAY
+        title.setTextColor(ink); caption.setTextColor(quiet)
+        value.setTextColor(if (kind == SettingsMark.Kind.SWITCH && on && !isFocused) GuideTheme.current.accent else quiet)
+        mark?.let { it.focused = isFocused; it.invalidate() }
+    }
+}
+
+/** A switch or radio mark in the theme's colours: filled when chosen, an outline when not, inverted under the cursor. */
+@SuppressLint("ViewConstructor")
+class SettingsMark(context: Context, private val kind: Kind) : View(context) {
+    enum class Kind { SWITCH, RADIO }
+    var on = false
+    var focused = false
+    private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    init { importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }
+    override fun onDraw(canvas: android.graphics.Canvas) {
+        val density = resources.displayMetrics.density
+        val line = 2 * density; val h = height.toFloat(); val w = width.toFloat()
+        val strong = if (focused) GuideTheme.focusText else GuideTheme.current.accent
+        val against = if (focused) GuideTheme.current.accent else GuideTheme.focusText
+        paint.color = if (on) strong else if (focused) GuideTheme.focusText else 0xFFA0A7B0.toInt()
+        paint.style = if (on) android.graphics.Paint.Style.FILL else android.graphics.Paint.Style.STROKE; paint.strokeWidth = line
+        val inset = if (on) 0f else line / 2
+        canvas.drawRoundRect(inset, inset, w - inset, h - inset, h / 2, h / 2, paint)
+        paint.style = android.graphics.Paint.Style.FILL
+        when {
+            kind == Kind.SWITCH && on -> { paint.color = against; canvas.drawCircle(w - h / 2, h / 2, h / 2 - 3 * density, paint) }
+            kind == Kind.SWITCH -> canvas.drawCircle(h / 2, h / 2, h / 2 - 6 * density, paint)
+            on -> { paint.color = against; canvas.drawCircle(w / 2, h / 2, h / 2 - 6 * density, paint) }
+        }
+    }
 }
