@@ -2267,7 +2267,8 @@ class MainActivity : Activity() {
         cancelPlaybackCallbacks()
         if (!reconnects.take(android.os.SystemClock.elapsedRealtime())) { showPlaybackFailure(detail); return }
         playbackReconnects++
-        saveDemandProgress(); player.stop(); showPlaybackLoading(PlaybackPhase.RECONNECTING); handler.postDelayed(retry, 1500)
+        saveDemandProgress(); if (resumeStartOverOnRetry()) return
+        player.stop(); showPlaybackLoading(PlaybackPhase.RECONNECTING); handler.postDelayed(retry, 1500)
     }
     private fun saveUnavailable() {
         // Cards keep what they found: a hidden channel returning after 15 minutes cleared every card's result, so after an hour
@@ -4286,11 +4287,29 @@ class MainActivity : Activity() {
     /** The archive ran out: ask for the rest up to the new live edge, or go live once nearly caught up. */
     private fun continueStartOver() {
         val playing = startOver ?: return; val now = System.currentTimeMillis()
-        if (now - playing.end < StartOvers.CAUGHT_UP_MS) { goLive(); briefNotice("Caught up · Live"); return }
-        val reached = (playing.end - playing.start).coerceAtLeast(0)
-        // An archive the player cannot seek in starts over where the last one ended instead.
-        val next = if (player.isCurrentMediaItemSeekable) playing.extended(now) else playing.copy(start = playing.end, end = StartOvers.edge(now))
+        // Where playback got to, not where the request was meant to end: a provider can end an archive early.
+        val reached = player.currentPosition.coerceAtLeast(0)
+        if (playing.behind(reached, now) < StartOvers.CAUGHT_UP_MS) { goLive(); briefNotice("Caught up · Live"); return }
+        // An archive the player cannot seek in starts again where playback reached instead.
+        val next = if (player.isCurrentMediaItemSeekable) playing.extended(now) else playing.resumed(reached, now)
         playStartOver(next, startOverStreams, if (next.start == playing.start) reached else 0)
+    }
+    /**
+     * A stall in an archive the player cannot seek in: the retry asks the provider for the archive from where playback
+     * reached. Asking for the same one again played it from its beginning, minutes back (0.65.0 to 0.68.5). True when it
+     * went live instead, nearly caught up.
+     */
+    private fun resumeStartOverOnRetry(): Boolean {
+        val playing = startOver ?: return false; val item = onDemand?.takeIf { it.kind == StartOvers.KIND } ?: return false
+        if (player.isCurrentMediaItemSeekable || demandPosition <= 0) return false
+        val now = System.currentTimeMillis()
+        if (playing.behind(demandPosition, now) < StartOvers.CAUGHT_UP_MS) { goLive(); briefNotice("Caught up · Live"); return true }
+        val next = playing.resumed(demandPosition, now)
+        val selected = owner(playing.archive) ?: return false
+        val resumed = next.item(selected.allowHttp, now) ?: return false
+        Diagnostics.action("From start: resuming the archive ${demandPosition / 1000} s in")
+        startOver = next; onDemand = resumed.copy(playlistId = item.playlistId); playbackUrl = resumed.url; demandPosition = 0
+        return false
     }
     /** Back to the broadcast at its live edge, full screen, with the game's other streams still known. */
     private fun goLive() {

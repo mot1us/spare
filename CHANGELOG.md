@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.68.6 — 2026-12-03
+
+- From start no longer jumps back minutes after a stall (owner report). When the provider's archive cannot be sought in, Spare's reconnect asked for the same archive again, which played from where it began. It now asks for the archive from where playback reached. Reaching the end of a request also continues from where playback got to rather than where the request was meant to end, and how far behind live counts from where an Xtream archive really begins (the whole minute).
+
 ## 0.68.5 — 2026-12-03
 
 - Hold Left shows what is on now under channels with long names too (owner request). Such a name took both lines of its row. It is now one line, cut in the middle so endings such as HB and LB stay; a channel with nothing in the guide keeps its whole name.

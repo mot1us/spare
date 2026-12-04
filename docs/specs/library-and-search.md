@@ -168,8 +168,10 @@ never waits for it. From start appears only once an archive is found, for a game
 any programme; a search that found none is repeated after five minutes. It plays with the Library controls (Start over, seeking where
 the media allows, 30-second skips) and shows how far behind live it is. When playback
 reaches the end of the request it asks again up to the new live edge (from the same
-start at the reached position when seekable, otherwise from where it ended), and within
-90 seconds of live it returns to the live stream. Go live, Back and Stop return to the
+start at the reached position when seekable, otherwise from where playback reached), and within
+90 seconds of live it returns to the live stream. A reconnect after a stall in an archive the
+player cannot seek in also asks from where playback reached, never from the request's start
+again. Positions count from where the archive really begins (an Xtream archive on the whole minute). Go live, Back and Stop return to the
 stream that was playing, with the game's other streams kept. Progress is not saved.
 
 Hold Left while watching (`LibraryController.openHistory`) lists the channel's programmes. Beside
@@ -236,3 +238,5 @@ establishes an exhaustive current provider inventory.
   (`holdingLeftOnASlowProviderAsksForTheChannelUnderTheCursor`).
 - 2026-12-03 (0.68.5): Long channel names leave room for what is on now
   (`holdingLeftShortensALongChannelNameSoWhatIsOnNowFits`).
+- 2026-12-03 (0.68.6): A stall in From start resumes where playback reached
+  (`StartOverTest`, `aStallInFromStartResumesWherePlaybackReachedNotAtTheBeginning`).

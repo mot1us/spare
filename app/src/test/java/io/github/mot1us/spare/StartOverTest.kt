@@ -20,6 +20,24 @@ class StartOverTest {
         assertEquals("Asking again reaches the new live edge from the same start", now + 60000 - StartOvers.EDGE_MS, choice.extended(now + 60000).end)
     }
 
+    /** A stall in an archive the player cannot seek in asked for the same archive again, which played from its beginning. */
+    @Test fun aResumedArchiveStartsWherePlaybackReachedNotAtTheProgrammesStart() {
+        // 8:03:45 PM: an Xtream archive is asked for by the minute, so it begins at 8:03 and positions count from there.
+        val start = now - 25 * 60000L + 45000L
+        val playing = StartOver(archived, archived, "Southern Charm", start, now - StartOvers.EDGE_MS)
+        assertEquals(now - 25 * 60000L, playing.begins)
+        assertEquals("Behind live counts from where the archive really begins", 5 * 60000L, playing.behind(20 * 60000L, now))
+        val resumed = playing.resumed(20 * 60000L + 30000L, now + 60000L)
+        assertEquals("Twenty minutes and a half in: the next request starts there", now - 5 * 60000L + 30000L, resumed.start)
+        assertEquals(now + 60000L - StartOvers.EDGE_MS, resumed.end)
+        val url = resumed.item(false, now + 60000L)!!.url
+        assertTrue("Asks from that minute, five minutes of it: $url", Regex(".*/timeshift/user/pass/5/[0-9-]+:[0-9]{2}-[0-9]{2}/7\\.ts").matches(url))
+        assertEquals(now - 5 * 60000L, resumed.begins)
+        // An archive asked for by the second begins where it is asked.
+        val shift = archived.copy(catchupMode = "shift", url = "https://example.com/live/7.ts")
+        assertEquals(start, StartOver(shift, shift, "Southern Charm", start, now).begins)
+    }
+
     @Test fun a4kStreamWithoutCatchUpFallsBackToAnotherStreamOfTheGameThatHasIt() {
         val sd = archived.copy(id = "xc:9", name = "CBS SD", reportedQuality = VideoInfo(854, 480, 30f))
         val choice = StartOvers.choose(uhd, null, game, listOf(uhd, sd, archived), Guide.EMPTY, emptyMap(), now)!!

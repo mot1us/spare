@@ -3,6 +3,9 @@
 # "New: …" for something added, "Fixed: …" for a bug fix. Plain words, no technical detail.
 # scripts/version.py fails if the current version has no entry here.
 
+## 0.68.6
+Fixed: From start no longer jumps back a few minutes after the picture freezes.
+
 ## 0.68.5
 Fixed: Hold Left shows what is on now under channels with long names too.
 

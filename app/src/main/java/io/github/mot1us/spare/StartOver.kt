@@ -11,7 +11,16 @@ data class StartOver(val live: Channel, val archive: Channel, val title: String,
     }
     /** The same start, up to the new live edge: asked for again when playback reaches the end of the last request. */
     fun extended(now: Long) = copy(end = StartOvers.edge(now))
-    fun behind(position: Long, now: Long) = (now - (start + position.coerceAtLeast(0))).coerceAtLeast(0)
+    /** Where the archive really begins: an Xtream archive starts on the whole minute, so positions count from there. */
+    val begins get() = Catchup.begins(archive, start)
+    /** The broadcast time [position] into this request has reached. */
+    fun reached(position: Long) = begins + position.coerceAtLeast(0)
+    fun behind(position: Long, now: Long) = (now - reached(position)).coerceAtLeast(0)
+    /**
+     * From where playback reached, up to the new live edge. For an archive the player cannot seek in: asking for this one
+     * again would play it from its beginning, minutes back.
+     */
+    fun resumed(position: Long, now: Long) = copy(start = reached(position), end = StartOvers.edge(now))
 }
 
 object StartOvers {

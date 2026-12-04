@@ -8707,11 +8707,48 @@ class SpareDeviceTest {
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("channel-start-over")?.isShown == true }
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("channel-start-over").performClick() }
                 waitFor(scenario) { path().startsWith("/timeshift/") && startOver(it) != null }
+                // Where playback reached decides, not where the request was meant to end: put it 20 seconds behind live.
                 scenario.onActivity { activity ->
-                    MainActivity::class.java.getDeclaredField("startOver").apply { isAccessible = true }.set(activity, startOver(activity)!!.copy(end = System.currentTimeMillis() - 10000L))
+                    MainActivity::class.java.getDeclaredField("startOver").apply { isAccessible = true }.set(activity, startOver(activity)!!.copy(start = System.currentTimeMillis() - 20000L - player!!.currentPosition))
                     MainActivity::class.java.getDeclaredMethod("continueStartOver").apply { isAccessible = true }.invoke(activity)
                 }
                 waitFor(scenario) { path() == "/live/test/test-secret/1.mp4" && startOver(it) == null }
+            } } finally { store.saveSources(emptyList()); store.removeCache(source) }
+        }
+    }
+    /** A stall in an archive the player cannot seek in played it again from its beginning, minutes back (0.65.0 to 0.68.5). */
+    @Test fun aStallInFromStartResumesWherePlaybackReachedNotAtTheBeginning() {
+        FixtureServer(longVideo = true, unseekableArchive = true).use { server ->
+            val source = Source(name = "From start fixture", kind = "xtream", url = server.base, username = "test", password = "test-secret", allowHttp = true)
+            val now = System.currentTimeMillis()
+            val channel = Channel("xc:2", "Bravo HD", "Entertainment", "${server.base}/live/test/test-secret/2.ts", catchupDays = 2, catchupMode = "xc")
+            store.saveSources(listOf(source)); store.active = source.id
+            store.cache(source, Guide(listOf(channel), mapOf(channel.id to listOf(Programme(channel.id, "Southern Charm", now - 20 * 60000L, now + 3600000L))))); store.markPlaylistRefreshed(source)
+            try { ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                var player: Player? = null
+                waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.let { p -> player = p; p.isPlaying } == true }
+                fun path() = player?.currentMediaItem?.localConfiguration?.uri?.path.orEmpty()
+                fun startOver(activity: MainActivity) = MainActivity::class.java.getDeclaredField("startOver").apply { isAccessible = true }.get(activity) as StartOver?
+                scenario.onActivity { activity ->
+                    MainActivity::class.java.getDeclaredMethod("tune", Channel::class.java).apply { isAccessible = true }.invoke(activity, channel)
+                    MainActivity::class.java.getDeclaredMethod("showGuide", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(activity, false)
+                }
+                waitFor(scenario) { path() == "/live/test/test-secret/2.ts" && player?.isPlaying == true }
+                scenario.onActivity { MainActivity::class.java.getDeclaredMethod("watchFromStart").apply { isAccessible = true }.invoke(it) }
+                waitFor(scenario) { path().startsWith("/timeshift/") && startOver(it) != null && player?.isPlaying == true && player?.isCurrentMediaItemSeekable == false && (player?.currentPosition ?: 0) >= 1500 }
+                var first: StartOver? = null; var reached = 0L
+                // The provider stalls: Spare reconnects, as its watchdog does after playback stops advancing.
+                scenario.onActivity { activity ->
+                    first = startOver(activity); reached = player!!.currentPosition
+                    MainActivity::class.java.getDeclaredMethod("reconnectOrFail", String::class.java).apply { isAccessible = true }.invoke(activity, "Fixture stall")
+                }
+                waitFor(scenario) { startOver(it)?.start != first!!.start && path().startsWith("/timeshift/") && player?.isPlaying == true }
+                scenario.onActivity { activity ->
+                    val resumed = startOver(activity)!!
+                    assertTrue("Resumes where playback reached (${reached} ms in), not at the beginning: ${resumed.start - first!!.begins}",
+                        resumed.start - first!!.begins in reached..reached + 3000)
+                    assertEquals(first!!.live.id, resumed.live.id)
+                }
             } } finally { store.saveSources(emptyList()); store.removeCache(source) }
         }
     }
@@ -9010,7 +9047,9 @@ class SpareDeviceTest {
         /** Catch-up (timeshift) requests answer with this status, as a provider whose archive is down. */
         private val archiveStatus: Int = 0,
         /** A slow provider: each archive listing takes this long, and channel 5 has no programmes at all. */
-        private val historySlowMs: Long = 0) : AutoCloseable {
+        private val historySlowMs: Long = 0,
+        /** Catch-up answers without a length, as an archive made on the fly: the player cannot seek in it. */
+        private val unseekableArchive: Boolean = false) : AutoCloseable {
         val historyTargets = java.util.concurrent.ConcurrentLinkedQueue<String>()
         /** Holds the event category's answer until the test releases it. */
         val releaseEventNames = java.util.concurrent.CountDownLatch(1)
@@ -9187,7 +9226,7 @@ class SpareDeviceTest {
                             output.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray()); output.flush(); return@use
                         }
                         val status = if (outage != 0 && (path.startsWith("/live/") || path.startsWith("/timeshift/"))) "$outage Unavailable" else if (archiveStatus != 0 && path.startsWith("/timeshift/")) "$archiveStatus Unavailable" else if (path == "/segment.ts" && (requests[path] ?: 0) <= transientSegmentErrors) "$transientSegmentStatus Temporary" else if (missingStatus != 0 && path in setOf("/live/test/test-secret/2.ts", "/live/test/test-secret/2.m3u8")) "$missingStatus Missing" else if ((failCategories && target.contains("get_live_categories")) || (fallbackHls && path == "/live/test/test-secret/1.ts")) "404 Not Found" else "200 OK"
-                        val length = if (stalled && path == "/channel1.ts" || hugeCatalog > 0 && target.contains("get_vod_streams") && !target.contains("category_id")) "" else "Content-Length: ${body.size}\r\n"
+                        val length = if (stalled && path == "/channel1.ts" || unseekableArchive && path.startsWith("/timeshift/") || hugeCatalog > 0 && target.contains("get_vod_streams") && !target.contains("category_id")) "" else "Content-Length: ${body.size}\r\n"
                         output.write("HTTP/1.1 $status\r\nContent-Type: $mime\r\n${length}Connection: close\r\n\r\n".toByteArray())
                         if (stalled && path == "/channel1.ts") {
                             val split = avTransport.size * 2
