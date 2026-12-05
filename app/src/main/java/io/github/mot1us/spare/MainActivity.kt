@@ -1156,7 +1156,6 @@ class MainActivity : Activity() {
             emptyList()
         }
         jellyfinServers = runCatching { store.jellyfinServers() }.getOrDefault(emptyList()); Jellyfin.deviceId = store.jellyfinDevice
-        library.panel.serverTab(jellyfinServers.firstOrNull()?.name)
         val selected = sources.firstOrNull { it.enabled && it.id == store.active } ?: sources.firstOrNull { it.enabled }
         if (selected == null) { status.text = if (sources.isEmpty()) "Add a playlist in Settings to start watching" else "Enable a playlist in Settings to start watching"; if (sources.isEmpty()) handler.post { if (store.onboarded) editSource(null) else openOnboarding() } }
         else load(selected)
@@ -1561,11 +1560,12 @@ class MainActivity : Activity() {
         if (player.currentMediaItem?.mediaId == expectedMediaId && player.playbackState != Player.STATE_IDLE) demandPosition = player.currentPosition.coerceAtLeast(0)
         val duration = player.duration.takeIf { it > 0 } ?: 0L
         if (item.kind != StartOvers.KIND && (ended || duration > 0 && demandPosition >= maxOf(10000L, duration - 30000L))) library.completed(item)
-        // A server title's progress lives on the server (its links can carry its sign-in, so they are not saved here).
-        if (item.kind in setOf("movie", "episode") && Jellyfin.native(item.id) == null) { val position = demandPosition; cacheWrites.execute { runCatching { store.saveWatchProgress(selected, item, position, duration, ended) } } }
+        // A server title's progress lives on the server, also when a playlist's copy of it plays (server links can carry its
+        // sign-in, so they are not saved here).
+        if (item.kind in setOf("movie", "episode") && Jellyfin.native(item.id) == null && jellyfinReport == null) { val position = demandPosition; cacheWrites.execute { runCatching { store.saveWatchProgress(selected, item, position, duration, ended) } } }
         // The server hears about a version once its picture has started, never about one that failed to open.
         if (jellyfinReport != null && (firstFrame || jellyfinStarted)) {
-            val position = demandPosition; Jellyfin.watched(item.id, position, duration, ended)
+            val position = demandPosition; jellyfinReport?.let { Jellyfin.watched(Jellyfin.PREFIX + it.item, position, duration, ended) }
             val paused = !player.playWhenReady; val first = !jellyfinStarted; jellyfinStarted = true
             reportJellyfin { if (first) Jellyfin.started(it, position) else Jellyfin.progress(it, position, paused) }
             if (ended) { reportJellyfin { Jellyfin.stopped(it, position) }; jellyfinStarted = false }
@@ -2333,7 +2333,8 @@ class MainActivity : Activity() {
     /** Where an on-demand title is playing from, for the player's controls: the server and its version, or the playlist. */
     private fun demandSource(item: OnDemand, video: String): String {
         if (item.kind !in setOf("movie", "episode")) return video
-        val server = Jellyfin.report(item.url)?.server
+        // A playlist's copy of a server title also reports to the server, but it plays from the playlist.
+        val server = Jellyfin.report(item.url)?.server?.takeIf { Jellyfin.native(item.id) != null }
         if (server != null) return listOf("From ${server.name}", Jellyfin.label(item.url)).filter(String::isNotBlank).joinToString(" · ")
         val playlist = owner(item)?.name?.takeIf { jellyfinServers.isNotEmpty() || enabledSources().size > 1 }
         return listOfNotNull(playlist?.let { "From $it" }, video.ifBlank { null }).joinToString(" · ")
@@ -4835,7 +4836,7 @@ class MainActivity : Activity() {
         }
         poll()
     }
-    private fun jellyfinChanged() { library.jellyfinChanged(); library.panel.serverTab(jellyfinServers.firstOrNull()?.name) }
+    private fun jellyfinChanged() { library.jellyfinChanged() }
     private fun renderJellyfinPage(id: String, signedIn: Boolean = false) {
         val panel = settingsPanel ?: return
         val server = jellyfinServers.firstOrNull { it.id == id } ?: run { renderSettingsPage("Servers"); return }

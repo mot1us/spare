@@ -161,7 +161,7 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
     private val lists = LinearLayout(context).apply { orientation = VERTICAL }
     private var artworkHttp = false
     private var rememberedKey: String? = null
-    /** Movies, Series, Watchlist, Up next and Continue watching, then this page's actions, on one line: Left/Right walk it. */
+    /** Home, Movies and Series, then this page's actions, on one line: Left/Right walk it. */
     private val tabStrip = LinearLayout(context).apply { tag = "library-section-rail"; orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
     private val sectionControls = mutableListOf<Button>()
     private fun iconButton(icon: Int, name: String, click: () -> Unit) = ImageButton(context).apply {
@@ -177,19 +177,14 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
     var sortAction: (() -> String)? = null
     private val sortButton = button("Sort") { sortAction?.invoke()?.let(::sortLabel) }.apply { tag = "library-sort"; visibility = GONE; maxLines = 1 }
     fun sortLabel(value: String) { sortButton.text = "Sort · $value"; sortButton.contentDescription = "Sort order, $value. OK changes it." }
-    private var selectedTab = "movie"
-    private val tabs = listOf("Movies" to "movie", "Series" to "series", "Up next" to "upnext", "Watchlist" to "favorites", "Continue watching" to "continue")
+    private var selectedTab = "home"
+    /** Home holds the lists (Continue watching, Up next, Watchlist or the server's Favorites); Movies and Series browse the titles. */
+    private val tabs = listOf("Home" to "home", "Movies" to "movie", "Series" to "series")
     private val archiveHome = button("Channels") { mode("catchup") }.apply { tag = "archive-channels"; visibility = GONE }
-    /** The Jellyfin server's tab, named after the server; shown only once one is added in Settings. */
-    private val serverTab = button("Jellyfin") { selectTab(SERVER_TAB); hideKeyboard(); mode(SERVER_TAB) }.apply { tag = "library-tab:$SERVER_TAB"; visibility = GONE }
-    private var serverName: String? = null
-    fun serverTab(name: String?) { serverName = name; serverTab.text = name.orEmpty(); serverTab.isVisible = name != null && !archive }
-    private fun tabTitle() = if (selectedTab == SERVER_TAB) serverName ?: "Library" else tabs.firstOrNull { it.second == selectedTab }?.first ?: "Library"
+    private fun tabTitle() = tabs.firstOrNull { it.second == selectedTab }?.first ?: "Library"
     private var archive = false
     init {
         orientation = VERTICAL; tag = "library-panel"; visibility = GONE; setPadding(dp(24), dp(18), dp(24), dp(18)); background = GuideTheme.guideBackground()
-        // A media server is Library's main source, so its tab leads.
-        sectionControls.add(serverTab)
         tabs.forEach { (title, key) ->
             sectionControls.add(button(title) { selectTab(key); hideKeyboard(); mode(key) }.apply { tag = "library-tab:$key" })
         }
@@ -538,18 +533,22 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
     }
     fun catalogBusy(block: Boolean = false) { hasMore = false; if (block) { contentsAvailable = false; rows.alpha = .35f } }
     fun stopCatalog() { if (catalogQuery != null) { rememberAnchor(); contexts[catalogContext] = group to search.text.toString() }; catalogQuery = null; catalogMore = null; hasMore = false; searchHandler.removeCallbacks(searchLater) }
+    /** Lists opened from Home (Up next, Watchlist, Continue watching, the server's rows) keep Home selected. */
     fun selectTab(key: String) {
-        selectedTab = key
-        sectionControls.forEach { it.isSelected = it.tag == "library-tab:$key" }
+        selectedTab = if (key in setOf("movie", "series")) key else "home"
+        sectionControls.forEach { it.isSelected = it.tag == "library-tab:$selectedTab" }
     }
     private var savedNow = false
     private var detailWatch: Button? = null
-    private fun watchLabel(saved: Boolean) = if (saved) "★ In Watchlist" else "Add to Watchlist"
+    /** A media server's title is saved to the server's Favorites; a playlist's title to this TV's Watchlist. */
+    private var listName = "Watchlist"
+    private fun watchLabel(saved: Boolean) = if (saved) "★ In $listName" else "Add to $listName"
     fun favoriteTitle(item: OnDemand?, saved: Boolean, canMarkWatched: Boolean = false, allWatched: Boolean = false) {
+        listName = if (item != null && Jellyfin.native(item.id) != null) "Favorites" else "Watchlist"
         savedNow = saved; detailWatch?.text = watchLabel(saved)
         // A movie's details page has its own Watchlist button beside Play; the tab line shows one only where that is missing.
         saveTitle.isVisible = item != null && detailWatch?.isAttachedToWindow != true; saveTitle.text = watchLabel(saved)
-        saveTitle.contentDescription = if (saved) "Remove ${item?.title} from Watchlist" else "Add ${item?.title} to Watchlist"
+        saveTitle.contentDescription = if (saved) "Remove ${item?.title} from $listName" else "Add ${item?.title} to $listName"
         markWatched.isVisible = item?.kind == "series" && saved && canMarkWatched
         markWatched.text = if (allWatched) "Mark unwatched" else "Mark all watched"
     }
@@ -570,7 +569,7 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
         archive = value; if (!value) loading.isVisible = false
         channels("", null)
         archiveHome.isVisible = value; spotMode()
-        sectionControls.filter { it !== archiveHome }.forEach { it.isVisible = !value && (it !== serverTab || serverName != null) }
+        sectionControls.filter { it !== archiveHome }.forEach { it.isVisible = !value }
         showSearchBox()
     }
     fun focusToolbar() {
@@ -891,7 +890,6 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
     private class Holder(val text: TextView) : RecyclerView.ViewHolder(text)
     private companion object {
         const val MAX_SOURCES = 6
-        const val SERVER_TAB = "jellyfin"
         const val HERO_COMPACT_DP = 44; const val HERO_SPOTLIGHT_DP = 200; const val HERO_SERIES_DP = 250; const val CATEGORY_WIDTH_DP = 200
         const val CHANNEL_WIDTH_DP = 230; const val DAY_WIDTH_DP = 130
         /** The panel's own left and right padding beside the main menu, plus the grid's padding. */

@@ -91,7 +91,7 @@ object Jellyfin {
         return Source(name = name, kind = KIND, url = url, username = user, password = token, allowHttp = http)
     }
 
-    private const val FIELDS = "Overview,Genres,ProductionYear,ProviderIds,PrimaryImageAspectRatio,CommunityRating,RunTimeTicks,UserData,People"
+    private const val FIELDS = "Overview,Genres,ProductionYear,ProviderIds,PrimaryImageAspectRatio,CommunityRating,RunTimeTicks,UserData,People,PremiereDate"
     private fun user(server: Source) = "/Users/${encode(server.username)}"
 
     data class Library(val id: String, val name: String, val kind: String)
@@ -107,8 +107,14 @@ object Jellyfin {
     }
     fun resume(server: Source, limit: Int = 30) = parse(server, get(server, "${user(server)}/Items/Resume?Limit=$limit&MediaTypes=Video&Fields=$FIELDS").optJSONArray("Items"))
     fun nextUp(server: Source, limit: Int = 30) = parse(server, get(server, "/Shows/NextUp?UserId=${encode(server.username)}&Limit=$limit&Fields=$FIELDS").optJSONArray("Items"))
+    /** Episodes of the user's shows that have not aired yet, soonest first (AIOStreams lists its favorites' next episodes). */
+    fun upcoming(server: Source, limit: Int = 30) = parse(server, get(server, "/Shows/Upcoming?UserId=${encode(server.username)}&Limit=$limit&Fields=$FIELDS").optJSONArray("Items"))
+    /** What the user finished most recently, newest first. */
+    fun history(server: Source, limit: Int = 30) =
+        parse(server, get(server, "${user(server)}/Items?Filters=IsPlayed&Recursive=true&IncludeItemTypes=Movie,Episode&SortBy=DatePlayed&SortOrder=Descending&Limit=$limit&Fields=$FIELDS").optJSONArray("Items"))
     fun favorites(server: Source, limit: Int = 100) =
         parse(server, get(server, "${user(server)}/Items?Filters=IsFavorite&Recursive=true&IncludeItemTypes=Movie,Series&SortBy=SortName&Limit=$limit&Fields=$FIELDS").optJSONArray("Items"))
+            .onEach { favorite.add(it.id) }
     fun search(server: Source, text: String, limit: Int = 40) =
         parse(server, get(server, "${user(server)}/Items?searchTerm=${encode(text.take(120))}&Recursive=true&IncludeItemTypes=Movie,Series&Limit=$limit&Fields=$FIELDS").optJSONArray("Items"))
     /** Every episode of a series, in order; specials come last. */
@@ -187,6 +193,20 @@ object Jellyfin {
     private val resumes = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val seriesNames = java.util.concurrent.ConcurrentHashMap<String, String>()
     private val watched = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val favorite = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val airs = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    /** When an episode parsed this session airs or aired (epoch milliseconds), or 0 when the server did not say. */
+    fun airDate(id: String) = airs[id] ?: 0L
+    /** Whether the server lists an item parsed this session among the user's Favorites. */
+    fun isFavorite(id: String) = id in favorite
+    /** Adds a movie or series to the server's Favorites, or removes it; returns the server's answer. */
+    fun setFavorite(server: Source, id: String, enabled: Boolean): Boolean {
+        val native = native(id) ?: return false
+        val answer = transport(if (enabled) "POST" else "DELETE", server.url + "${user(server)}/FavoriteItems/${encode(native)}", server.allowHttp, auth(server), null)
+        val now = runCatching { JSONObject(answer).getBoolean("IsFavorite") }.getOrDefault(enabled)
+        if (now) favorite.add(id) else favorite.remove(id)
+        return now
+    }
     /** Whether the server counts an item parsed this session as watched. */
     fun played(id: String) = id in watched
     /** The server's resume point for an item parsed this session (milliseconds). */
@@ -221,6 +241,9 @@ object Jellyfin {
         val title = j.optString("Name").take(256).ifBlank { return@mapNotNull null }
         position(j).takeIf { it > 0 }?.let { resumes[PREFIX + id] = it } ?: resumes.remove(PREFIX + id)
         if (j.optJSONObject("UserData")?.optBoolean("Played") == true) watched.add(PREFIX + id) else watched.remove(PREFIX + id)
+        // An answer without the user's data (some lists leave it out) keeps what is known.
+        j.optJSONObject("UserData")?.takeIf { it.has("IsFavorite") }?.let { if (it.optBoolean("IsFavorite")) favorite.add(PREFIX + id) else favorite.remove(PREFIX + id) }
+        runCatching { java.time.Instant.parse(j.optString("PremiereDate")).toEpochMilli() }.getOrNull()?.let { airs[PREFIX + id] = it }
         j.optString("SeriesName").takeIf { kind == "episode" && it.isNotBlank() && seriesId.isNotBlank() }?.let { seriesNames[seriesId] = it.take(256) }
         OnDemand(PREFIX + id, title, if (kind == "episode") (if (season > 0) "Season $season" else "Specials") else j.optString("SeriesName").ifBlank { server.name }.take(120),
             kind = kind, description = j.optString("Overview").take(2000), seriesId = seriesId, season = season, episode = episode,

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.71.0 — 2026-12-04
+
+- One Library home (owner request): the tab line is Home, Movies and Series. Home holds your lists, so Up next, Watchlist and Continue watching are no longer tabs of their own; each Home row's See all opens its full page, and Back returns to Home.
+- Without a media server, Home shows what this TV keeps for the playlist: Continue watching (movies and episodes together), Up next (filled in once your series' episodes are checked) and Watchlist, then the newest titles. With nothing watched or saved yet, Library opens on Movies.
+- With a media server, Home is the server's: Continue watching, Next up, Coming up (episodes of your shows that have not aired, with the day), Favorites and Recently watched, then its libraries. Titles you played or saved from the playlist itself follow in their own rows. The server's tab is gone.
+- A server's movie or series can be added to or removed from the server's Favorites in Spare. The button says Favorites instead of Watchlist.
+- A playlist's copy of a server title now reports to the server while it plays, so Continue watching stays in one place; this TV no longer keeps a second resume point for it.
+
 ## 0.70.0 — 2026-12-04
 
 - A media server is now Library's main source (owner request). Its tab comes first and Library opens on it. A server movie's page also offers the same movie from your playlists (matched by name and year) as a backup version, and Play falls back to it when none of the server's versions can play on this TV. Search shows the server's movies and shows first, and a playlist copy of a title the server has is no longer a second card.

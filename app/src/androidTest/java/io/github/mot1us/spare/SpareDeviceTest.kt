@@ -1169,7 +1169,6 @@ class SpareDeviceTest {
                 val saved = store.jellyfinServers().single()
                 assertEquals("Fixture Jellyfin", saved.name); assertEquals("${server.base}/jf", saved.url); assertEquals("u1", saved.username); assertEquals("fixture-token", saved.password)
                 assertTrue(server.jellyfinCalls.map { it.first }.containsAll(listOf("GET /System/Info/Public", "POST /QuickConnect/Initiate", "POST /Users/AuthenticateWithQuickConnect")))
-                scenario.onActivity { a -> a.window.decorView.findViewWithTag<TextView>("library-tab:jellyfin").let { tab -> assertEquals("Fixture Jellyfin", tab.text.toString()) } }
                 // The sign-in is never written to the diagnostics.
                 assertFalse(Diagnostics.report().contains("fixture-token"))
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("settings-option:Remove server").performClick() }
@@ -1193,21 +1192,35 @@ class SpareDeviceTest {
                 waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.let { p -> p.repeatMode = Player.REPEAT_MODE_ONE; p.isPlaying } == true }
                 device.pressBack(); waitFor(scenario) { channelList(it)?.hasFocus() == true }
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("library").performClick() }
-                // With a server added, Library opens on it, and its tab leads.
-                waitFor(scenario) { a -> a.window.decorView.findViewWithTag<View>("library-tab:jellyfin")?.isSelected == true }
-                scenario.onActivity { a -> val tab = a.window.decorView.findViewWithTag<View>("library-tab:jellyfin"); assertEquals(0, (tab.parent as ViewGroup).indexOfChild(tab)) }
-                // Continue watching, Next up and Favorites from the server, then its movie library (Live TV is left out).
+                // With a server added, Library opens on Home, filled from the server; there is no separate server tab.
+                waitFor(scenario) { a -> a.window.decorView.findViewWithTag<View>("library-tab:home")?.isSelected == true }
+                scenario.onActivity { a -> assertNull(a.window.decorView.findViewWithTag<View>("library-tab:jellyfin")) }
+                waitFor(scenario) { text(scenario, "library-heading") == "Home" }
+                // Continue watching, Next up, Coming up, Favorites and Recently watched from the server, then its movie library (Live TV is left out).
                 waitFor(scenario) { a -> listOf("jf-continue", "jf-next").all { a.window.decorView.findViewWithTag<View>("library-shelf:$it") != null } &&
-                    a.window.decorView.findViewWithTag<RecyclerView>("library-shelves").adapter?.itemCount == 4 }
+                    a.window.decorView.findViewWithTag<RecyclerView>("library-shelves").adapter?.itemCount == 6 }
                 device.takeScreenshot(File(context.getExternalFilesDir(null), "jellyfin-rows.png"))
-                scenario.onActivity { a -> a.window.decorView.findViewWithTag<RecyclerView>("library-shelves").scrollToPosition(3) }
+                // An episode that has not aired shows its day; OK opens its series.
+                scenario.onActivity { a -> a.window.decorView.findViewWithTag<RecyclerView>("library-shelves").scrollToPosition(2) }
+                waitFor(scenario) { a -> a.window.decorView.findViewWithTag<View>("library-shelf:jf-upcoming")?.findViewWithTag<View>("library-item:jf:e3") != null }
+                scenario.onActivity { a -> val tile = a.window.decorView.findViewWithTag<View>("library-shelf:jf-upcoming").findViewWithTag<View>("library-item:jf:e3")
+                    assertTrue(tile.contentDescription.toString(), tile.contentDescription.toString().startsWith("Fixture Server Show. S1 E3 · "))
+                    assertTrue(tile.contentDescription.toString(), tile.contentDescription.toString().contains("Mar 4") || tile.contentDescription.toString().contains("Mar 5")) }
+                scenario.onActivity { a -> a.window.decorView.findViewWithTag<RecyclerView>("library-shelves").scrollToPosition(4) }
+                waitFor(scenario) { a -> a.window.decorView.findViewWithTag<View>("library-shelf:jf-history")?.findViewWithTag<View>("library-item:jf:e1") != null }
+                scenario.onActivity { a -> a.window.decorView.findViewWithTag<RecyclerView>("library-shelves").scrollToPosition(5) }
                 waitFor(scenario) { a -> a.window.decorView.findViewWithTag<View>("library-shelf:jf-library:lib1")?.findViewWithTag<View>("library-item:jf:mv1") != null }
                 scenario.onActivity { a -> assertNull(a.window.decorView.findViewWithTag<View>("library-shelf:jf-library:live")) }
                 // A series opens on its first unwatched episode's season, with the server's watched state.
-                scenario.onActivity { a -> a.window.decorView.findViewWithTag<RecyclerView>("library-shelves").scrollToPosition(2) }
+                scenario.onActivity { a -> a.window.decorView.findViewWithTag<RecyclerView>("library-shelves").scrollToPosition(3) }
                 waitFor(scenario) { a -> a.window.decorView.findViewWithTag<View>("library-shelf:jf-favorites")?.findViewWithTag<View>("library-item:jf:s1") != null }
                 scenario.onActivity { a -> a.window.decorView.findViewWithTag<View>("library-shelf:jf-favorites").findViewWithTag<View>("library-item:jf:s1").performClick() }
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("library-item:jf:e2")?.isShown == true }
+                // The series is one of the server's Favorites; the button takes it off the server's list.
+                waitFor(scenario) { text(scenario, "library-favorite") == "★ In Favorites" }
+                scenario.onActivity { it.window.decorView.findViewWithTag<View>("library-favorite").performClick() }
+                waitFor(scenario) { text(scenario, "library-favorite") == "Add to Favorites" }
+                assertTrue(server.jellyfinCalls.any { it.first == "DELETE /Users/u1/FavoriteItems/s1" })
                 device.pressBack()
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("library-shelves")?.isShown == true }
                 scenario.onActivity { a -> a.window.decorView.findViewWithTag<RecyclerView>("library-shelves").scrollToPosition(0) }
@@ -1216,7 +1229,7 @@ class SpareDeviceTest {
                 scenario.onActivity { a -> a.window.decorView.findViewWithTag<View>("library-shelf:jf-continue").findViewWithTag<View>("library-item:jf:mv1").performClick() }
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("library-versions")?.isShown == true }
                 scenario.onActivity { a -> val view = a.window.decorView
-                    assertNull("Server titles have no local Watchlist", view.findViewWithTag<View>("library-detail-watchlist"))
+                    assertEquals("Server titles are saved to the server's Favorites", "Add to Favorites", view.findViewWithTag<TextView>("library-detail-watchlist").text.toString())
                     assertEquals("▶  Play · 4K · HDR10 · HEVC · DD+ 5.1 · 21.6 GB", view.findViewWithTag<TextView>("library-play").text.toString())
                 }
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("library-versions").performClick() }
@@ -1254,6 +1267,19 @@ class SpareDeviceTest {
                 // Leaving the title (or reaching its end) reports it stopped.
                 scenario.onActivity { MainActivity::class.java.getDeclaredMethod("stopDemandToLibrary").apply { isAccessible = true }.invoke(it) }
                 waitFor(scenario) { server.jellyfinCalls.any { it.first == "POST /Sessions/Playing/Stopped" } }
+                // The playlist's copy plays as the same title: the server hears about it, and this TV keeps no list of its own for it.
+                // Stopping a movie returns to Home, with the movie first in Continue watching.
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("library-shelf:jf-continue")?.findViewWithTag<View>("library-item:jf:mv1")?.isShown == true }
+                scenario.onActivity { a -> a.window.decorView.findViewWithTag<View>("library-shelf:jf-continue").findViewWithTag<View>("library-item:jf:mv1").performClick() }
+                click(scenario, "library-versions"); click(scenario, "library-version:2")
+                waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.let { p -> p.currentMediaItem?.localConfiguration?.uri?.path == "/movie/test/test-secret/9101.ts" && p.isPlaying } == true }
+                waitFor(scenario, 30_000) { server.jellyfinCalls.count { it.first == "POST /Sessions/Playing" } == 2 }
+                assertEquals("mv1", org.json.JSONObject(server.jellyfinCalls.last { it.first == "POST /Sessions/Playing" }.second).getString("ItemId"))
+                scenario.onActivity { a -> MainActivity::class.java.getDeclaredMethod("showDemandControls").apply { isAccessible = true }.invoke(a) }
+                waitFor(scenario) { text(scenario, "on-demand-quality").startsWith("From Library fixture") }
+                scenario.onActivity { MainActivity::class.java.getDeclaredMethod("stopDemandToLibrary").apply { isAccessible = true }.invoke(it) }
+                waitFor(scenario) { server.jellyfinCalls.count { it.first == "POST /Sessions/Playing/Stopped" } == 2 }
+                assertTrue(store.watchProgress(source).none { it.item.id == "movie:9101" })
                 // Search: the server's movie leads, and the playlist's copy of it is not a second card.
                 scenario.onActivity { a -> MainActivity::class.java.getDeclaredMethod("closeLibrary").apply { isAccessible = true }.invoke(a) }
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("search")?.isShown == true }
@@ -6917,8 +6943,9 @@ class SpareDeviceTest {
                 waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.let { p -> p.repeatMode = Player.REPEAT_MODE_ONE; p.isPlaying } == true }
                 device.pressBack(); waitFor(scenario) { channelList(it)?.hasFocus() == true }
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("library").performClick() }
-                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("library-tab:upnext")?.isShown == true }
-                scenario.onActivity { it.window.decorView.findViewWithTag<View>("library-tab:upnext").performClick() }
+                // Library opens on Home (something was watched); its Up next row leads to the Up next page.
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("library-tab:home")?.isSelected == true && it.window.decorView.findViewWithTag<View>("library-shelf-more:upnext")?.isShown == true }
+                scenario.onActivity { it.window.decorView.findViewWithTag<View>("library-shelf-more:upnext").performClick() }
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("library-item:episode:202")?.isShown == true }
                 waitFor(scenario) { (it.currentFocus?.tag as? String) == "library-item:episode:202" }
                 scenario.onActivity { activity ->
@@ -6957,7 +6984,9 @@ class SpareDeviceTest {
                     assertTrue("Poster tile ${tile.width}x${tile.height} must be portrait", tile.height > tile.width * 1.4f)
                     assertTrue("Categories stay visible beside the grid", activity.window.decorView.findViewWithTag<View>("library-categories").isShown)
                     assertNull(activity.window.decorView.findViewWithTag<View>("library-tab:catchup"))
-                    assertEquals("Watchlist", activity.window.decorView.findViewWithTag<android.widget.Button>("library-tab:favorites").text.toString())
+                    // Home, Movies and Series: the lists live on Home (empty here, so Library opened on Movies).
+                    assertEquals(listOf("Home", "Movies", "Series"), listOf("home", "movie", "series").map { activity.window.decorView.findViewWithTag<android.widget.Button>("library-tab:$it").text.toString() })
+                    assertNull(activity.window.decorView.findViewWithTag<View>("library-tab:favorites"))
                     store.theme = "Ocean"; store.themeStyle = "Flat"; store.guideOpacity = 85
                     MainActivity::class.java.getDeclaredMethod("applyTheme").apply { isAccessible = true }.invoke(activity)
                     fun colors(view: View): List<Int> {
@@ -7162,8 +7191,11 @@ class SpareDeviceTest {
                 scenario.onActivity { activity ->
                     assertEquals("Stopping an episode leaves the primary player stopped", Player.STATE_IDLE, samePlayer!!.playbackState)
                     activity.window.decorView.findViewWithTag<View>("library-mark-watched").performClick()
-                    activity.window.decorView.findViewWithTag<View>("library-tab:favorites").performClick()
+                    activity.window.decorView.findViewWithTag<View>("library-tab:home").performClick()
                 }
+                // Home's Watchlist row leads to the Watchlist page.
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("library-shelf-more:watchlist")?.isShown == true }
+                scenario.onActivity { it.window.decorView.findViewWithTag<View>("library-shelf-more:watchlist").performClick() }
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("library-item:series:1")?.contentDescription?.toString()?.contains("All caught up") == true && store.libraryFavorites(source).watched == setOf("episode:201", "episode:202") }
                 assertEquals(setOf("episode:201", "episode:202"), store.libraryFavorites(source).watched)
                 scenario.onActivity { assertNull("Catch-up is no longer a Library tab", it.window.decorView.findViewWithTag<View>("library-tab:catchup")) }
@@ -8734,7 +8766,14 @@ class SpareDeviceTest {
                 waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.let { p -> p.repeatMode = Player.REPEAT_MODE_ONE; p.isPlaying } == true }
                 device.pressBack(); waitFor(scenario) { channelList(it)?.hasFocus() == true }
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("library").performClick() }
-                // The rows open on Continue watching, above everything from the catalog.
+                // Library opens on Home: Continue watching holds the movie and the episode, and leads to its own page.
+                waitFor(scenario) { a -> a.window.decorView.findViewWithTag<View>("library-tab:home")?.isSelected == true && a.window.decorView.findViewWithTag<View>("library-item:episode:9001")?.isShown == true }
+                scenario.onActivity { a -> val root = a.window.decorView
+                    assertNotNull(root.findViewWithTag<View>("library-item:movie:5005")); assertNotNull(root.findViewWithTag<View>("library-shelf-more:continue"))
+                    assertNotNull(root.findViewWithTag<View>("library-shelf:watchlist"))
+                    (MainActivity::class.java.getDeclaredField("library").apply { isAccessible = true }.get(a) as LibraryController).open("movie", focusContent = true)
+                }
+                // Movies' rows open on its Continue watching, above everything from the catalog.
                 waitFor(scenario) { (it.currentFocus?.tag as? String) == "library-item:movie:5005" && shelfOf(it.currentFocus) == "library-shelf:continue" }
                 scenario.onActivity { activity ->
                     val root = activity.window.decorView
@@ -9219,7 +9258,7 @@ class SpareDeviceTest {
         private fun jellyfinSource(id: String, path: String, codec: String, height: Int, range: String) =
             """{"Id":"$id","Protocol":"Http","Path":"$base$path","Size":${height * 10_000_000L},"MediaStreams":[{"Type":"Video","Codec":"$codec","Height":$height,"Width":${height * 16 / 9},"VideoRangeType":"$range"},{"Type":"Audio","Codec":"eac3","Channels":6,"DisplayTitle":"DD+ 5.1","IsDefault":true}]}"""
         /** The fixture server's answer to a Jellyfin call; null answers 204. */
-        private fun jellyfinAnswer(call: String, target: String): String? = when {
+        private fun jellyfinAnswer(call: String, target: String, method: String = "GET"): String? = when {
             call == "/System/Info/Public" -> """{"ServerName":"Fixture Jellyfin","Version":"10.10.0"}"""
             call == "/QuickConnect/Enabled" -> "true"
             call == "/QuickConnect/Initiate" -> """{"Code":"246810","Secret":"fixture-secret"}"""
@@ -9230,6 +9269,9 @@ class SpareDeviceTest {
             call == "/Users/u1/Items/Resume" -> """{"Items":[$jellyfinMovie]}"""
             call == "/Shows/NextUp" -> """{"Items":[${jellyfinEpisode(2)}]}"""
             call == "/Users/u1/Items" && target.contains("IsFavorite") -> """{"Items":[$jellyfinSeries]}"""
+            call == "/Users/u1/Items" && target.contains("IsPlayed") -> """{"Items":[${jellyfinEpisode(1)}]}"""
+            call == "/Shows/Upcoming" -> """{"Items":[${jellyfinItem("e3", "Episode", "Chapter 3", ""","ParentIndexNumber":1,"IndexNumber":3,"SeriesId":"s1","SeriesName":"Fixture Server Show","PremiereDate":"2031-03-04T20:00:00.000Z"""")}]}"""
+            call == "/Users/u1/FavoriteItems/s1" || call == "/Users/u1/FavoriteItems/mv1" -> """{"IsFavorite":${method == "POST"}}"""
             call == "/Users/u1/Items" -> """{"TotalRecordCount":2,"Items":[$jellyfinMovie,$jellyfinSeries]}"""
             call == "/Shows/s1/Episodes" -> """{"Items":[${jellyfinEpisode(1)},${jellyfinEpisode(2)}]}"""
             call == "/Items/mv1/PlaybackInfo" || call == "/Items/e2/PlaybackInfo" || call == "/Items/e1/PlaybackInfo" -> """{"PlaySessionId":"fixture-session","MediaSources":[""" +
@@ -9335,7 +9377,7 @@ class SpareDeviceTest {
                         if (jellyfin && path.startsWith("/jf/")) {
                             val body = CharArray(sent.coerceIn(0, 65536)).also { var read = 0; while (read < it.size) { val n = reader.read(it, read, it.size - read); if (n < 0) break; read += n } }.concatToString()
                             val call = path.removePrefix("/jf"); jellyfinCalls.add("${request.substringBefore(' ')} $call" to body)
-                            val answer = jellyfinAnswer(call, target)
+                            val answer = jellyfinAnswer(call, target, request.substringBefore(' '))
                             connection.getOutputStream().write((if (answer == null) "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n" else
                                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${answer.toByteArray().size}\r\nConnection: close\r\n\r\n$answer").toByteArray()); return@use
                         }

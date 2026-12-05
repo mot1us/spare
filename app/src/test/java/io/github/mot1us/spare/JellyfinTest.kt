@@ -120,6 +120,24 @@ class JellyfinTest {
         assertEquals(610_000_000L, progress.getLong("PositionTicks")); assertTrue(progress.getBoolean("IsPaused"))
     }
 
+    @Test fun favoritesAreSavedOnTheServerAndUpcomingEpisodesKeepTheirAirDay() {
+        answers = { method, url -> when {
+            url.contains("/Shows/Upcoming") -> """{"Items":[{"Id":"e9","Type":"Episode","Name":"Next one","ParentIndexNumber":13,"IndexNumber":9,"SeriesId":"ser1","SeriesName":"A Show",
+                "PremiereDate":"2026-12-08T01:00:00.000Z","UserData":{"IsFavorite":false}}]}"""
+            url.contains("/FavoriteItems/") -> if (method == "POST") """{"IsFavorite":true}""" else """{"IsFavorite":false}"""
+            else -> """{"Items":[{"Id":"ser1","Type":"Series","Name":"A Show","UserData":{"IsFavorite":true}}]}"""
+        } }
+        val upcoming = Jellyfin.upcoming(server)
+        assertEquals(listOf("jf:e9"), upcoming.map { it.id }); assertEquals(1_796_691_600_000L, Jellyfin.airDate("jf:e9")); assertEquals("A Show", Jellyfin.seriesName(upcoming[0]))
+        assertTrue(requests.last().second.contains("/Shows/Upcoming?UserId=user1"))
+        Jellyfin.favorites(server); assertTrue(Jellyfin.isFavorite("jf:ser1"))
+        assertFalse(Jellyfin.setFavorite(server, "jf:ser1", false)); assertFalse(Jellyfin.isFavorite("jf:ser1"))
+        assertEquals("DELETE" to "https://media.example.test/Users/user1/FavoriteItems/ser1", requests.last().first to requests.last().second)
+        assertTrue(Jellyfin.setFavorite(server, "jf:ser1", true)); assertTrue(Jellyfin.isFavorite("jf:ser1")); assertEquals("POST", requests.last().first)
+        // Only a server's own IDs are sent.
+        assertFalse(Jellyfin.setFavorite(server, "vod:1", true)); assertEquals(4, requests.size)
+    }
+
     @Test fun onlyServerIdsAreNative() {
         assertEquals("abc-1", Jellyfin.native("jf:abc-1"))
         assertEquals(null, Jellyfin.native("vod:123"))

@@ -24,7 +24,7 @@ class LibraryController(private val activity: Activity, private val store: Secur
     private val worker = Executors.newFixedThreadPool(2, namedThreads("library"))
     private var task: java.util.concurrent.Future<*>? = null
     private var epoch = 0
-    private var kind = "movie"
+    private var kind = "home"
     private var parentSeries: OnDemand? = null
         set(value) { field = value; if (value == null) panel.sources(emptyList()) }
     private var archive: Channel? = null
@@ -120,7 +120,10 @@ class LibraryController(private val activity: Activity, private val store: Secur
     val browsingCatchup get() = kind == "catchup"
     private fun presentFavorites() {
         panel.favorites(favoriteState.entries.map { it.item.id }.toSet(), favoriteState.entries.filter { it.item.kind == "series" }.associate { it.item.id to it.label(favoriteState.watched) })
-        val item = (detailItem ?: parentSeries)?.takeIf { Jellyfin.native(it.id) == null }
+        val shown = detailItem ?: parentSeries
+        // A server's movie or series is saved to the server's Favorites; it has no episodes list of its own to mark watched here.
+        if (shown != null && Jellyfin.native(shown.id) != null) { panel.favoriteTitle(shown.takeIf { it.kind in setOf("movie", "series") }, Jellyfin.isFavorite(shown.id)); return }
+        val item = shown
         panel.favoriteTitle(item, item?.let { favoriteState.contains(it.id) } == true, episodeList.isNotEmpty(), episodeList.isNotEmpty() && episodeList.all { it.id in favoriteState.watched })
         if (opened && kind == "favorites" && item == null) displayFavorites()
     }
@@ -145,11 +148,29 @@ class LibraryController(private val activity: Activity, private val store: Secur
         }
     }
     private fun toggleLibraryFavorite(item: OnDemand) {
+        if (Jellyfin.native(item.id) != null) { toggleServerFavorite(item); return }
         val selected = selectedSource() ?: return
         val enabled = !favoriteState.contains(item.id)
         val episodes = episodeList.takeIf { parentSeries?.id == item.id }
         editFavorites(selected) { state -> state.save(item, enabled).let { if (enabled && episodes != null) it.update(item, episodes, System.currentTimeMillis()) else it } }
         panel.confirmation((if (enabled) "Added to Watchlist · " else "Removed from Watchlist · ") + item.title)
+    }
+    /** Saves to the server's Favorites, so its Home row (and other apps signed in to it) show the change. */
+    private fun toggleServerFavorite(item: OnDemand) {
+        val server = jellyfin() ?: return
+        if (item.kind !in setOf("movie", "series")) return
+        val enabled = !Jellyfin.isFavorite(item.id)
+        favoriteWorker.submit {
+            val result = runCatching { Jellyfin.setFavorite(server, item.id, enabled) }
+            handler.post {
+                if (destroyed) return@post
+                result.onSuccess { now ->
+                    // The Favorites row is read again the next time Home opens.
+                    jellyfinShelves.remove(JF_FAVORITES); presentFavorites()
+                    panel.confirmation((if (now) "Added to Favorites on ${server.name} · " else "Removed from Favorites on ${server.name} · ") + item.title)
+                }.onFailure { android.widget.Toast.makeText(activity, "Could not change Favorites · ${SourceErrors.message(it)}", android.widget.Toast.LENGTH_SHORT).show() }
+            }
+        }
     }
     private fun displayFavorites(reset: Boolean = false) {
         val entries = favoriteState.entries
@@ -246,7 +267,7 @@ class LibraryController(private val activity: Activity, private val store: Secur
         episodeList = entries; playSelected(item); return true
     }
     fun open(mode: String = if (kind == "catchup") "movie" else kind, focusContent: Boolean = false, keepCategory: Boolean = false) {
-        leaveSearchEntry()
+        leaveSearchEntry(); homeFellBack = false
         if (!keepCategory || mode != kind) { shelfCategory = null; gridFromHome = false; homeSearch = false }
         // A hidden tab cannot keep a category download ahead of the selected tab.
         if (mode != kind) {
@@ -256,13 +277,14 @@ class LibraryController(private val activity: Activity, private val store: Secur
         fromBeginning = false; startEpisode = null
         pageTask?.cancel(true); ++pageEpoch; activeCatalog = ""; panel.stopCatalog()
         panel.selectTab(mode); panel.seriesArtwork(null)
-        directCatchup = false; parentSeries = null; archive = null; detailItem = null; kind = mode; returnToUpNext = false; panel.resumeImages(); panel.visibility = View.VISIBLE
+        directCatchup = false; parentSeries = null; archive = null; detailItem = null; kind = mode; returnTo = null; panel.resumeImages(); panel.visibility = View.VISIBLE
         val selected = selectedSource()
         panel.favoriteTitle(null, false)
         task?.cancel(true); ++epoch; panel.browse(); panel.allowArtworkHttp(selected?.allowHttp == true)
-        if (mode == Jellyfin.KIND) { jellyfinHome(focusContent); return }
+        if (mode == Jellyfin.KIND || mode == "home" && jellyfin() != null) { jellyfinHome(focusContent); return }
         if (selected == null) { panel.submit(emptyList()); panel.page("Library", "Add a playlist in Settings first.", false); panel.focusRows(); return }
         prepareFavorites(selected)
+        if (mode == "home") { tvHome(selected, focusContent); return }
         if (mode == "favorites") { displayFavorites(reset = true); checkFavoriteEpisodes(selected); panel.focusRows(); return }
         if (mode == "catchup") { catchupChannels(); return }
         if (mode == "continue") { continueWatching(selected); return }
@@ -440,23 +462,22 @@ class LibraryController(private val activity: Activity, private val store: Secur
         }
         refreshing[root] = job
     }
-    /** Rows that lead the home: titles of this kind with a saved position, then this kind's Watchlist. Off the UI thread. */
-    private fun personalShelves(selected: Source, mode: String): Map<String, Pair<String, CatalogShelves.Data>> {
+    /** Rows that lead a home: titles of this kind ([mode] null: every kind) with a saved position, then the Watchlist. Off the UI thread. */
+    private fun personalShelves(selected: Source, mode: String?, suffix: String = "", seeAll: Boolean = false): Map<String, Pair<String, CatalogShelves.Data>> {
         val result = linkedMapOf<String, Pair<String, CatalogShelves.Data>>()
         val favorites = runCatching { store.libraryFavorites(selected) }.getOrDefault(LibraryFavorites())
         val progress = runCatching { store.watchProgress(selected).sortedByDescending { it.updated } }.getOrDefault(emptyList())
-        val resumed = if (mode == "movie") progress.filter { it.item.kind == "movie" }.map { entry -> browserRow(entry.item).copy(detail = "Resume at ${duration(entry.position)}", personal = true) }
-        else {
-            // One tile per series: its most recently watched episode.
-            val series = runCatching { (store.followedSeries(selected).entries + favorites.entries).map { it.item }.filter { it.kind == "series" }.associateBy { it.id } }.getOrDefault(emptyMap())
-            progress.filter { it.item.kind == "episode" }.distinctBy { it.item.seriesId.ifBlank { it.item.id } }.map { continueRow(selected, it, series) }
-        }
+        // One tile per series: its most recently watched episode.
+        val series by lazy { runCatching { (store.followedSeries(selected).entries + favorites.entries).map { it.item }.filter { it.kind == "series" }.associateBy { it.id } }.getOrDefault(emptyMap()) }
+        val resumed = progress.filter { mode == null || it.item.kind == if (mode == "movie") "movie" else "episode" }.distinctBy { it.item.seriesId.ifBlank { it.item.id } }.map { entry ->
+            if (entry.item.kind == "movie") browserRow(entry.item).copy(detail = "Resume at ${duration(entry.position)}", personal = true) else continueRow(selected, entry, series) }
         fun shelf(id: String, title: String, rows: List<BrowserRow>) {
             // See all (only when the row is cut short) opens the full list in its own Library section.
-            if (rows.isNotEmpty()) result[id] = title to CatalogShelves.Data(rows.take(HOME_PERSONAL), if (rows.size > HOME_PERSONAL) rows.size else 0, busy = false, more = rows.size > HOME_PERSONAL)
+            // On Home every list leads to its own page (Up next's checks, the Watchlist's episode counts), so See all is always there.
+            if (rows.isNotEmpty()) result[id] = title to CatalogShelves.Data(rows.take(HOME_PERSONAL), if (rows.size > HOME_PERSONAL || seeAll) rows.size else 0, busy = false, more = rows.size > HOME_PERSONAL || seeAll)
         }
-        shelf(HOME_CONTINUE, "Continue watching", resumed)
-        shelf(HOME_WATCHLIST, "Watchlist", favorites.entries.filter { it.item.kind == mode }.map { entry -> browserRow(entry.item).copy(detail = entry.label(favorites.watched), personal = entry.item.kind == "series") })
+        shelf(HOME_CONTINUE, "Continue watching$suffix", resumed)
+        shelf(HOME_WATCHLIST, "Watchlist$suffix", favorites.entries.filter { mode == null || it.item.kind == mode }.map { entry -> browserRow(entry.item).copy(detail = entry.label(favorites.watched), personal = entry.item.kind == "series") })
         return result
     }
     /** Episodes are shown as their series: its poster and name, with the episode code and resume point. */
@@ -691,35 +712,51 @@ class LibraryController(private val activity: Activity, private val store: Secur
         else if (item.kind == "episode") base.copy(detail = listOf("Episode ${item.episode}", item.runtime, state).filter { it.isNotBlank() }.joinToString(" · "), personal = state.isNotBlank())
         else if (state.isNotBlank()) base.copy(detail = state, personal = true) else base
     }
-    /** The server's rows: Continue watching, Next up and Favorites from the server, then one row per library. */
+    /**
+     * Home with a media server: Continue watching, Next up and Favorites kept by the server, then what this TV keeps for the
+     * playlist's own titles (only when there is some), then one row per server library.
+     */
     private fun jellyfinHome(focus: Boolean) {
-        val server = jellyfin() ?: run { panel.submit(emptyList()); panel.page("Library", "Add a Jellyfin server in Settings › Playlists.", false); return }
+        val server = jellyfin() ?: run { panel.submit(emptyList()); panel.page("Home", "Add a media server in Settings › Servers.", false); return }
         kind = Jellyfin.KIND; jellyfinLibrary = null; parentSeries = null; detailItem = null
         panel.selectTab(Jellyfin.KIND); panel.allowArtworkHttp(server.allowHttp); panel.seriesArtwork(null); presentFavorites()
         val token = ++jellyfinHomeToken
         fun show(libraries: List<Jellyfin.Library>, failure: Throwable?) {
             val groups = linkedMapOf<String, String>()
-            listOf(JF_CONTINUE to "Continue watching", JF_NEXT to "Next up", JF_FAVORITES to "Favorites").forEach { (id, title) -> if (jellyfinShelves[id]?.rows?.isNotEmpty() == true) groups[id] = title }
+            JF_PERSONAL.forEach { (id, title) -> if (jellyfinShelves[id]?.rows?.isNotEmpty() == true) groups[id] = title }
+            jellyfinTvRows.forEach { (id, row) -> groups[id] = row.first }
             libraries.forEach { groups[JF_LIBRARY + it.id] = it.name }
-            panel.page(server.name, failure?.let { "Could not reach ${server.name} · ${SourceErrors.message(it)} · Refresh to retry." } ?: if (groups.isEmpty()) "Nothing in this server's libraries yet." else "", false)
-            panel.showShelves("jellyfin:${server.id}", groups, { id -> jellyfinShelf(server, id, token) }, {}, { id -> libraries.firstOrNull { JF_LIBRARY + it.id == id }?.let { jellyfinGrid(server, it) } },
-                { next -> libraries.firstOrNull { JF_LIBRARY + it.id == next }?.let { jellyfinGrid(server, it) } }, focus, initial = jellyfinShelves.toMap(), rail = emptyMap())
+            panel.page("Home", failure?.let { "Could not reach ${server.name} · ${SourceErrors.message(it)} · Refresh to retry." } ?: if (groups.isEmpty()) "Nothing in this server's libraries yet." else "From ${server.name}", false)
+            panel.showShelves("jellyfin:${server.id}", groups, { id -> jellyfinShelf(server, id, token) }, {}, { id -> if (id in jellyfinTvRows) openHomeRow(id.removePrefix(JF_TV)) else libraries.firstOrNull { JF_LIBRARY + it.id == id }?.let { jellyfinGrid(server, it) } },
+                { next -> libraries.firstOrNull { JF_LIBRARY + it.id == next }?.let { jellyfinGrid(server, it) } }, focus, initial = jellyfinShelves.toMap() + jellyfinTvRows.mapValues { it.value.second }, rail = emptyMap())
         }
         if (jellyfinLibraries.isNotEmpty()) show(jellyfinLibraries, null) else { panel.submit(emptyList()); panel.page(server.name, "Loading ${server.name}…", true) }
         request { request ->
             val libraries = runCatching { Jellyfin.libraries(server) }
             // The three personal rows change with every visit; they are read again each time the tab opens.
-            val personal = listOf(JF_CONTINUE to { Jellyfin.resume(server) }, JF_NEXT to { Jellyfin.nextUp(server) }, JF_FAVORITES to { Jellyfin.favorites(server) })
-                .associate { (id, read) -> id to runCatching(read).getOrDefault(emptyList()) }
+            val personal = listOf(JF_CONTINUE to { Jellyfin.resume(server) }, JF_NEXT to { Jellyfin.nextUp(server) }, JF_UPCOMING to { Jellyfin.upcoming(server) },
+                JF_FAVORITES to { Jellyfin.favorites(server) }, JF_HISTORY to { Jellyfin.history(server) }).associate { (id, read) -> id to runCatching(read).getOrDefault(emptyList()) }
+            // Titles played or saved from the playlist itself (not as a server title's backup) stay on this TV.
+            val tv = selectedSource()?.let { selected -> personalShelves(selected, null, " · ${selected.name}", seeAll = true).mapKeys { JF_TV + it.key } }.orEmpty()
             ui(request) {
                 if (token != jellyfinHomeToken || kind != Jellyfin.KIND || jellyfinLibrary != null || parentSeries != null || detailItem != null) return@ui
-                personal.forEach { (id, items) -> jellyfinShelves[id] = CatalogShelves.Data(items.map(::jellyfinRow), 0, busy = false, more = false) }
+                personal.forEach { (id, items) -> jellyfinShelves[id] = CatalogShelves.Data(items.map { if (id == JF_UPCOMING) upcomingRow(server, it) else jellyfinRow(it) }, 0, busy = false, more = false) }
+                jellyfinTvRows = tv
                 libraries.getOrNull()?.let { found -> if (found != jellyfinLibraries) jellyfinShelves.keys.removeAll { it.startsWith(JF_LIBRARY) }; jellyfinLibraries = found }
                 show(jellyfinLibraries, libraries.exceptionOrNull()); if (libraries.isSuccess) Diagnostics.library("${server.name}: ${jellyfinLibraries.size} libraries")
             }
         }
     }
     /** A library's row reads its first titles when it scrolls into view. */
+    private var jellyfinTvRows = emptyMap<String, Pair<String, CatalogShelves.Data>>()
+    /** An episode that has not aired: its series, the episode code and the day it airs; OK opens the series. */
+    private fun upcomingRow(server: Source, item: OnDemand): BrowserRow {
+        val at = Jellyfin.airDate(item.id)
+        val day = if (at > 0) java.text.SimpleDateFormat("EEE, MMM d", java.util.Locale.getDefault()).format(java.util.Date(at)) else ""
+        val code = if (item.season > 0) "S${item.season} E${item.episode}" else ""
+        return BrowserRow(item.id, Jellyfin.seriesName(item), listOf(code, day).filter { it.isNotBlank() }.joinToString(" · "), poster = item.poster,
+            description = item.title, backdrop = item.backdrop, personal = day.isNotBlank()) { jellyfinEpisodes(server, Jellyfin.seriesOf(item, server)) }
+    }
     private fun jellyfinShelf(server: Source, id: String, token: Int) {
         val library = id.removePrefix(JF_LIBRARY).takeIf { id.startsWith(JF_LIBRARY) } ?: return
         if (jellyfinShelves[id] != null || !shelfLoads.add("jellyfin:$id")) return
@@ -767,8 +804,11 @@ class LibraryController(private val activity: Activity, private val store: Secur
         panel.seriesArtwork(series, spotlight(series))
         request { token ->
             val result = runCatching { Jellyfin.episodes(server, series) }
+            // Reading the series itself learns whether it is a Favorite (a series opened from an episode row does not know).
+            runCatching { Jellyfin.item(server, series.id) }
             ui(token) {
                 if (parentSeries?.id != series.id) return@ui
+                presentFavorites()
                 result.onSuccess { items ->
                     episodeList = items
                     val season = (items.firstOrNull { !Jellyfin.played(it.id) } ?: items.firstOrNull())?.category
@@ -802,7 +842,7 @@ class LibraryController(private val activity: Activity, private val store: Secur
             }
             val first = playable.firstOrNull()?.label ?: backupNames.firstOrNull()
             panel.detail(item, button, { if (playable.isEmpty() && backups.isNotEmpty()) playBackup(item, backups.first()) else jellyfinPlay(server, item, null) }, loading,
-                choices, first.orEmpty(), watchlist = false, note = note)
+                choices, first.orEmpty(), note = note)
             presentFavorites()
         }
         render(null, null, emptyList(), true)
@@ -847,9 +887,16 @@ class LibraryController(private val activity: Activity, private val store: Secur
     private fun playBackup(item: OnDemand, copy: OnDemand) {
         task?.cancel(true); ++epoch
         backupsFor[item.id]?.let { list -> fallbacks = item.id to list.dropWhile { it.url != copy.url } }
+        jellyfin()?.let { server -> reportBackups(server, item, synchronized(jellyfinVersions) { jellyfinVersions["${server.id}:${item.id}"] }, listOf(copy) + backupsFor[item.id].orEmpty()) }
         Diagnostics.library("Playing playlist copy of a server title")
         playingEpisodes = emptyList(); panel.hideKeyboard(); panel.pauseImages(); panel.visibility = View.GONE
         play(copy, if (fromBeginning) 0L else Jellyfin.resumeAt(item.id))
+    }
+    /** A playlist's copy of a server title reports to the server like its own versions, so Continue watching stays in one place. */
+    private fun reportBackups(server: Source, item: OnDemand, versions: Jellyfin.Versions?, copies: List<OnDemand>) {
+        val native = Jellyfin.native(item.id) ?: return
+        val report = Jellyfin.Report(server, native, versions?.list?.firstOrNull()?.id ?: native, versions?.playSession.orEmpty())
+        copies.forEach { Jellyfin.remember(it.url, report) }
     }
     private fun jellyfinVersionsOf(server: Source, item: OnDemand, fresh: Boolean): Jellyfin.Versions {
         val key = "${server.id}:${item.id}"
@@ -875,7 +922,7 @@ class LibraryController(private val activity: Activity, private val store: Secur
                 // If this version will not play, the others follow in the server's order, then the playlists' copies.
                 val rest = playable.filter { it.id != chosen.id }.map { item.copy(url = it.url, playlistId = server.id) }
                 val backups = backupsFor[item.id] ?: runCatching { providerCopies(item) }.getOrDefault(emptyList())
-                fallbacks = item.id to (rest + backups)
+                fallbacks = item.id to (rest + backups); reportBackups(server, item, versions, backups)
                 // An episode started from a row (Continue watching, Next up) learns its series' episodes, so Next works.
                 val list = if (item.kind != "episode" || episodes.any { it.id == item.id }) episodes
                     else runCatching { Jellyfin.episodes(server, Jellyfin.seriesOf(item, server)) }.getOrDefault(emptyList())
@@ -908,7 +955,8 @@ class LibraryController(private val activity: Activity, private val store: Secur
     /** A server was added or removed: nothing from the previous one may show. */
     fun jellyfinChanged() {
         serverShown = false; ++jellyfinHomeToken; jellyfinShelves.clear(); jellyfinLibraries = emptyList(); jellyfinLibrary = null; synchronized(jellyfinVersions) { jellyfinVersions.clear() }
-        if (kind == Jellyfin.KIND) { kind = "movie"; parentSeries = null; detailItem = null; episodeList = emptyList() }
+        jellyfinTvRows = emptyMap()
+        if (kind == Jellyfin.KIND) { kind = "home"; parentSeries = null; detailItem = null; episodeList = emptyList() }
     }
     private fun jellyfinBackToList(server: Source) { val library = jellyfinLibrary; if (library != null) jellyfinGrid(server, library) else jellyfinHome(focus = true) }
     private fun jellyfinRefresh() {
@@ -1045,7 +1093,8 @@ class LibraryController(private val activity: Activity, private val store: Secur
         panel.sources(copies.mapIndexed { i, copy -> names[i] to { if (!same(copy)) openSearchResult(copy, fromSearch = true, copies = copies) } }, copies.indexOfFirst(::same))
     }
     private var upNextRows: List<BrowserRow>? = null
-    private var returnToUpNext = false
+    /** Up next or Home, when an episode was started from Up next's rows: stopping it returns there. */
+    private var returnTo: String? = null
     private var upNextFor = ""
     private var upNextChecked = 0L
     private val upNextSeries = mutableMapOf<String, OnDemand>()
@@ -1054,48 +1103,115 @@ class LibraryController(private val activity: Activity, private val store: Secur
      * released episode. Provider episode lists are re-checked at most every 15 minutes, bounded in count and time.
      */
     private fun upNext(selected: Source, force: Boolean = false) {
-        val owner = "${selected.id}:${selected.providerKey()}"
-        if (upNextFor != owner) { upNextFor = owner; upNextRows = null; upNextChecked = 0L }
+        upNextOwner(selected)
         val cached = upNextRows
         panel.page("Up next", if (cached == null) "Checking your series for new episodes…" else upNextSummary(cached.size), true)
         panel.submit(cached.orEmpty(), reset = true); panel.focusRows()
-        if (!force && cached != null && System.currentTimeMillis() - upNextChecked in 0 until 15 * 60000L) { panel.page("Up next", upNextSummary(cached.size), false); return }
+        if (!force && cached != null && upNextFresh()) { panel.page("Up next", upNextSummary(cached.size), false); return }
         val known = episodeCache.toMap()
         request { token ->
-            val now = System.currentTimeMillis()
-            val favorites = runCatching { store.libraryFavorites(selected) }.getOrDefault(LibraryFavorites())
-            val followed = runCatching { store.followedSeries(selected) }.getOrDefault(LibraryFavorites())
-            val progress = runCatching { store.watchProgress(selected) }.getOrDefault(emptyList())
-            val tracked = (followed.entries + favorites.entries.filter { it.item.kind == "series" }).distinctBy { it.item.id }.take(40)
-            val deadline = System.nanoTime() + 25_000_000_000L
-            val loaded = linkedMapOf<String, List<OnDemand>>(); val picks = mutableListOf<UpNext.Pick>()
-            var followState = followed; var favoriteSaved = favorites
-            for (entry in tracked) {
-                if (Thread.currentThread().isInterrupted) return@request
-                val key = "${selected.id}:${entry.item.id}"
-                val episodes = known[key] ?: if (System.nanoTime() < deadline) runCatching { VodCatalog.episodes(selected, entry.item, 4000) }.getOrNull() else null
-                if (episodes == null) continue
-                loaded[key] = episodes
-                // Record the episode list so later checks can tell which episodes are new.
-                if (followState.contains(entry.item.id)) followState = runCatching { store.editFollowedSeries(selected) { it.update(entry.item, episodes, now) } }.getOrDefault(followState)
-                if (favoriteSaved.contains(entry.item.id)) favoriteSaved = runCatching { store.editLibraryFavorites(selected) { it.update(entry.item, episodes, now) } }.getOrDefault(favoriteSaved)
-                val added = (followState.entries + favoriteSaved.entries).filter { it.item.id == entry.item.id }.flatMap { it.added }.toSet()
-                UpNext.pick(entry.item, episodes, favoriteSaved.watched, progress, added)?.let(picks::add)
-            }
-            val ordered = UpNext.order(picks)
+            val result = upNextWork(selected, known) ?: return@request
             ui(token) {
-                loaded.forEach { (key, value) -> episodeCache[key] = value }; while (episodeCache.size > 64) episodeCache.remove(episodeCache.keys.first())
-                tracked.forEach { upNextSeries[it.item.id] = it.item }
-                favoriteState = favoriteSaved; presentFavorites()
-                val rows = ordered.map { pick ->
-                    val episodes = loaded["${selected.id}:${pick.series.id}"].orEmpty()
-                    BrowserRow(pick.episode.id, pick.series.title, pick.label, poster = pick.series.poster.ifBlank { pick.episode.poster }, description = pick.episode.title,
-                        backdrop = pick.series.backdrop) { parentSeries = pick.series; episodeList = episodes; returnToUpNext = true; playSelected(pick.episode) }
-                }
-                upNextRows = rows; upNextChecked = System.currentTimeMillis()
-                panel.page("Up next", upNextSummary(rows.size, ordered.count { it.fresh }), false)
+                val rows = upNextApply(selected, result)
+                panel.page("Up next", upNextSummary(rows.size, result.picks.count { it.fresh }), false)
                 panel.submit(rows, reset = false); panel.focusRows()
             }
+        }
+    }
+    private fun upNextOwner(selected: Source) { val owner = "${selected.id}:${selected.providerKey()}"; if (upNextFor != owner) { upNextFor = owner; upNextRows = null; upNextChecked = 0L } }
+    private fun upNextFresh() = System.currentTimeMillis() - upNextChecked in 0 until 15 * 60000L
+    private class UpNextResult(val loaded: Map<String, List<OnDemand>>, val tracked: List<LibraryFavorites.Entry>, val favorites: LibraryFavorites, val picks: List<UpNext.Pick>)
+    /** The next episode of every followed or saved series, recording each series' episodes so later checks can tell which are new. Off the UI thread. */
+    private fun upNextWork(selected: Source, known: Map<String, List<OnDemand>>): UpNextResult? {
+        val now = System.currentTimeMillis()
+        val favorites = runCatching { store.libraryFavorites(selected) }.getOrDefault(LibraryFavorites())
+        val followed = runCatching { store.followedSeries(selected) }.getOrDefault(LibraryFavorites())
+        val progress = runCatching { store.watchProgress(selected) }.getOrDefault(emptyList())
+        val tracked = (followed.entries + favorites.entries.filter { it.item.kind == "series" }).distinctBy { it.item.id }.take(40)
+        val deadline = System.nanoTime() + 25_000_000_000L
+        val loaded = linkedMapOf<String, List<OnDemand>>(); val picks = mutableListOf<UpNext.Pick>()
+        var followState = followed; var favoriteSaved = favorites
+        for (entry in tracked) {
+            if (Thread.currentThread().isInterrupted) return null
+            val key = "${selected.id}:${entry.item.id}"
+            val episodes = known[key] ?: if (System.nanoTime() < deadline) runCatching { VodCatalog.episodes(selected, entry.item, 4000) }.getOrNull() else null
+            if (episodes == null) continue
+            loaded[key] = episodes
+            if (followState.contains(entry.item.id)) followState = runCatching { store.editFollowedSeries(selected) { it.update(entry.item, episodes, now) } }.getOrDefault(followState)
+            if (favoriteSaved.contains(entry.item.id)) favoriteSaved = runCatching { store.editLibraryFavorites(selected) { it.update(entry.item, episodes, now) } }.getOrDefault(favoriteSaved)
+            val added = (followState.entries + favoriteSaved.entries).filter { it.item.id == entry.item.id }.flatMap { it.added }.toSet()
+            UpNext.pick(entry.item, episodes, favoriteSaved.watched, progress, added)?.let(picks::add)
+        }
+        return UpNextResult(loaded, tracked, favoriteSaved, UpNext.order(picks))
+    }
+    /** Keeps what [upNextWork] found and turns it into rows; an episode played from them returns to the page it was started from. Main thread. */
+    private fun upNextApply(selected: Source, result: UpNextResult): List<BrowserRow> {
+        result.loaded.forEach { (key, value) -> episodeCache[key] = value }; while (episodeCache.size > 64) episodeCache.remove(episodeCache.keys.first())
+        result.tracked.forEach { upNextSeries[it.item.id] = it.item }
+        favoriteState = result.favorites; presentFavorites()
+        val rows = result.picks.map { pick ->
+            val episodes = result.loaded["${selected.id}:${pick.series.id}"].orEmpty()
+            BrowserRow(pick.episode.id, pick.series.title, pick.label, poster = pick.series.poster.ifBlank { pick.episode.poster }, description = pick.episode.title,
+                backdrop = pick.series.backdrop) { parentSeries = pick.series; episodeList = episodes; returnTo = kind; playSelected(pick.episode) }
+        }
+        upNextRows = rows; upNextChecked = System.currentTimeMillis()
+        return rows
+    }
+    private var homeEpoch = 0
+    /** Set while Library reopens where it was ([resume]) rather than because Home was chosen. */
+    private var homeFallback = false
+    /** Library went to Movies because Home was empty: the next visit tries Home again (something may have been watched since). */
+    private var homeFellBack = false
+    /**
+     * Home without a media server: the lists this TV keeps for the playlist (Continue watching, Up next, Watchlist), then the
+     * newest titles when the catalogs are already in memory. Up next fills in when its episodes have been checked.
+     */
+    private fun tvHome(selected: Source, focus: Boolean) {
+        val fallback = homeFallback; homeFallback = false
+        kind = "home"; parentSeries = null; detailItem = null
+        upNextOwner(selected)
+        val token = ++homeEpoch; val key = "home:${selected.id}"
+        val upNext = upNextRows; val stale = upNext == null || !upNextFresh()
+        val recent = listOf("movie" to "Recently added movies", "series" to "Recently added series").mapNotNull { (mode, title) ->
+            homes["${selected.id}:$mode"]?.data?.get(HOME_RECENT)?.takeIf { it.rows.isNotEmpty() }?.let { HOME_RECENT + mode to (title to it) } }.toMap()
+        fun upNextData(rows: List<BrowserRow>?, busy: Boolean) = CatalogShelves.Data(rows.orEmpty().take(HOME_PERSONAL), rows?.size ?: 0, busy = busy)
+        fun show(personal: Map<String, Pair<String, CatalogShelves.Data>>, upNextNow: CatalogShelves.Data?) {
+            val rows = linkedMapOf<String, Pair<String, CatalogShelves.Data>>()
+            personal[HOME_CONTINUE]?.let { rows[HOME_CONTINUE] = it }
+            upNextNow?.takeIf { it.busy || it.rows.isNotEmpty() }?.let { rows[HOME_UPNEXT] = "Up next" to it }
+            personal[HOME_WATCHLIST]?.let { rows[HOME_WATCHLIST] = it }
+            rows.putAll(recent)
+            // Opening Library with nothing watched or saved yet goes straight to Movies; choosing Home explains what will fill it.
+            if (rows.isEmpty() && fallback) { open("movie", focusContent = focus); homeFellBack = true; return }
+            if (rows.isEmpty()) { panel.page("Home", "", false); panel.submit(emptyList(), nothing = HOME_EMPTY); return }
+            panel.page("Home", "${selected.name} · saved on this TV", false)
+            panel.showShelves(key, rows.mapValues { it.value.first }, {}, {}, { id -> openHomeRow(id) }, {}, focus, initial = rows.mapValues { it.value.second }, rail = emptyMap())
+        }
+        panel.page("Home", "Loading…", true)
+        request { request ->
+            val personal = personalShelves(selected, null, seeAll = true)
+            ui(request) { if (token == homeEpoch && kind == "home") show(personal, if (stale) upNextData(upNext, busy = true) else upNextData(upNext, busy = false)) }
+            if (!stale) return@request
+            // Up next reads each saved series' episodes: on its own thread, so Home's rows never wait for it.
+            val known = episodeCache.toMap()
+            favoriteWorker.submit {
+                val result = runCatching { upNextWork(selected, known) }.getOrNull()
+                handler.post {
+                    if (destroyed || result == null) return@post
+                    val rows = upNextApply(selected, result)
+                    if (opened && token == homeEpoch && kind == "home" && panel.shelfCatalog == key) {
+                        if (rows.isEmpty()) show(personal, null) else panel.shelf(HOME_UPNEXT, upNextData(rows, busy = false))
+                    }
+                }
+            }
+        }
+    }
+    /** A list row on Home opens that list's own page; Back from it returns to Home. */
+    private fun openHomeRow(id: String) {
+        when {
+            id == HOME_CONTINUE -> open("continue", focusContent = true); id == HOME_UPNEXT -> open("upnext", focusContent = true)
+            id == HOME_WATCHLIST -> open("favorites", focusContent = true)
+            id.startsWith(HOME_RECENT) -> open(id.removePrefix(HOME_RECENT), focusContent = true)
         }
     }
     private fun upNextSummary(count: Int, fresh: Int = upNextRows.orEmpty().count { it.detail.startsWith("New") }) =
@@ -1296,9 +1412,11 @@ class LibraryController(private val activity: Activity, private val store: Secur
     /** Library opens on the media server the first time it is opened after Spare starts or a server is added. */
     private var serverShown = false
     fun resume() {
-        if (!serverShown && jellyfin() != null) { serverShown = true; kind = Jellyfin.KIND }
+        if (!serverShown && jellyfin() != null) { serverShown = true; kind = "home" }
+        if (homeFellBack && kind == "movie" && parentSeries == null && detailItem == null && !gridFromHome) kind = "home"
         val series = parentSeries; val before = kind
-        open(focusContent = true, keepCategory = true)
+        homeFallback = kind == "home"
+        open(focusContent = true, keepCategory = true); homeFallback = false
         val selected = selectedSource() ?: return
         if (series != null && selected.kind == "xtream" && kind == before && kind in setOf("series", "favorites")) episodes(selected, series)
     }
@@ -1308,7 +1426,7 @@ class LibraryController(private val activity: Activity, private val store: Secur
         val selected = selectedSource()
         if (item?.kind == "movie") { open("movie", focusContent = true, keepCategory = true); return }
         // Stopping an episode started from Up next returns there, with the list re-checked from cached episodes.
-        if (returnToUpNext && item?.kind == "episode") { returnToUpNext = false; parentSeries = null; open("upnext"); return }
+        if (returnTo != null && item?.kind == "episode") { val page = returnTo!!; returnTo = null; parentSeries = null; open(page); return }
         val series = parentSeries?.takeIf { item == null || item.kind == "episode" && it.id == item.seriesId }
             ?: favoriteState.entries.firstOrNull { it.item.id == item?.seriesId }?.item
         if (selected != null && series != null) {
@@ -1328,6 +1446,7 @@ class LibraryController(private val activity: Activity, private val store: Secur
             kind == Jellyfin.KIND && (parentSeries != null || jellyfinLibrary != null) -> jellyfinBack()
             archive != null -> catchupChannels()
             parentSeries != null -> open(if (kind == "favorites") "favorites" else "series", focusContent = true, keepCategory = true)
+            kind in setOf("continue", "favorites", "upnext") -> open("home", focusContent = true)
             gridFromHome && kind in setOf("movie", "series") && selectedSource()?.let { wholeCatalog(it, kind) } != null -> returnHome()
             panel.focusRailFromContent() -> Unit
             else -> { dismiss(); closed() }
@@ -1383,7 +1502,11 @@ class LibraryController(private val activity: Activity, private val store: Secur
                 else -> ""
             }
         }
-        private const val JF_CONTINUE = "jf-continue"; private const val JF_NEXT = "jf-next"; private const val JF_FAVORITES = "jf-favorites"; private const val JF_LIBRARY = "jf-library:"
-        private const val JF_ROW = 30; private const val JF_GRID = 300
-        const val HOME_RECENT = "recent"; const val HOME_TOP = "top"; const val HOME_CONTINUE = "continue"; const val HOME_WATCHLIST = "watchlist"; const val HOME_PERSONAL = 20; fun duration(ms: Long): String { val seconds = (ms / 1000).coerceAtLeast(0); return if (seconds >= 3600) "%d:%02d:%02d".format(seconds / 3600, seconds / 60 % 60, seconds % 60) else "%d:%02d".format(seconds / 60, seconds % 60) } }
+        private const val JF_CONTINUE = "jf-continue"; private const val JF_NEXT = "jf-next"; private const val JF_FAVORITES = "jf-favorites"
+        private const val JF_UPCOMING = "jf-upcoming"; private const val JF_HISTORY = "jf-history"
+        /** The server's own lists, in Home's order. */
+        private val JF_PERSONAL = listOf(JF_CONTINUE to "Continue watching", JF_NEXT to "Next up", JF_UPCOMING to "Coming up", JF_FAVORITES to "Favorites", JF_HISTORY to "Recently watched"); private const val JF_LIBRARY = "jf-library:"
+        private const val JF_TV = "jf-tv-"; private const val JF_ROW = 30; private const val JF_GRID = 300
+        const val HOME_RECENT = "recent"; const val HOME_TOP = "top"; const val HOME_CONTINUE = "continue"; const val HOME_WATCHLIST = "watchlist"; const val HOME_UPNEXT = "upnext"
+        const val HOME_EMPTY = "Nothing here yet. Browse Movies or Series: what you watch and add to your Watchlist shows up on Home."; const val HOME_PERSONAL = 20; fun duration(ms: Long): String { val seconds = (ms / 1000).coerceAtLeast(0); return if (seconds >= 3600) "%d:%02d:%02d".format(seconds / 3600, seconds / 60 % 60, seconds % 60) else "%d:%02d".format(seconds / 60, seconds % 60) } }
 }

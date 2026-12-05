@@ -219,11 +219,24 @@ lineup or the playlist list's channels.
   (`jellyfin-servers.enc`). No password is entered on the TV. One server for now; its
   page can allow or refuse plain-HTTP links and remove it. The address field has no
   autocorrect, Go asks for the code, and the keyboard closes on every page change.
-- A server is Library's main source (0.70.0): its tab leads the tab line, and Library
-  opens on it the first time after Spare starts or a server is added.
-- Library gains a tab named after the server: Continue watching, Next up and Favorites
-  from the server, then one row per movie or show library (music, photos, books and
-  Live TV are left out). A row's See all opens the library's first 300 titles.
+- A server is Library's main source (0.70.0). Since 0.71.0 the tab line is Home, Movies
+  and Series for everyone, and Library opens on Home the first time after Spare starts or a
+  server is added.
+- Home with a server (0.71.0) shows the server's lists: Continue watching, Next up, Coming
+  up (`/Shows/Upcoming`: episodes of the user's shows that have not aired, with the day;
+  OK opens the series), Favorites and Recently watched (played titles, newest first). Then,
+  only when there are some, "Continue watching · <playlist>" and "Watchlist · <playlist>"
+  for titles played or saved from the playlist itself, then one row per movie or show
+  library (music, photos, books and Live TV are left out). A row's See all opens the
+  library's first 300 titles.
+- Home without a server shows the TV's own lists for the playlist: Continue watching (movies
+  and episodes, one tile per series), Up next (read on its own thread and filled in when the
+  series' episodes have been checked), Watchlist, then Recently added movies and series when
+  those catalogs are already in memory. Every list row has See all, which opens the list's
+  page; Back returns to Home. When Library reopens and Home would be empty, it shows Movies
+  instead (and tries Home again next time); choosing Home explains what will fill it.
+- A server's movie or series can be added to or removed from the server's Favorites
+  (`POST`/`DELETE /Users/{user}/FavoriteItems/{id}`); the button says Favorites.
 - A series opens on the season of its first unwatched episode, with the server's resume
   points and watched marks. A movie's page lists the versions this TV can decode in the
   server's own order (so the service's sorting and filters stand); Dolby Vision without
@@ -234,8 +247,8 @@ lineup or the playlist list's channels.
 - Playlists are a backup (0.70.0): a server movie's versions are followed by the same
   movie from the enabled Xtream playlists' saved catalogs, matched by cleaned-up name and
   year, labelled with the playlist. Play falls back to the best of them when no server
-  version can play here; a backup starts at the server's resume point and is not
-  reported to the server.
+  version can play here; a backup starts at the server's resume point and, since 0.71.0,
+  is reported to the server as that title (and not saved to the TV's own history).
 - A server version that fails is asked for once more (a debrid resolver answered 404 and
   then redirected a moment later), then the next version plays from the same point, then
   the playlists' copies; an established stream that drops without an HTTP error reconnects
@@ -250,8 +263,9 @@ lineup or the playlist list's channels.
 - The token goes only in the `X-Emby-Authorization` header, or in a stream link the
   server itself builds for a file it streams; it is never logged.
 
-Later: playlist copies of episodes as backups, matching by IMDb/TMDB ID where the
-provider gives one, and two-way favorites and watched marks.
+Later: a calendar of upcoming episodes, playlist copies of episodes as backups, matching
+by IMDb/TMDB ID where the provider gives one, and offering to copy the TV's Watchlist to a
+newly added server.
 
 ## Verification and limits
 
@@ -297,3 +311,6 @@ establishes an exhaustive current provider inventory.
 - 2026-12-04 (0.70.0): The server leads Library and Search, playlist copies are backup versions, and
   versions open in a list (`aJellyfinServerHasItsOwnLibraryTabAndPlaybackIsReportedToIt`,
   `aMovieListedInSeveralVersionsShowsOnceAndItsDetailsOfferEachVersion`).
+- 2026-12-04 (0.71.0): One Library home with the lists; a server fills it and keeps Favorites
+  (`JellyfinTest`, `aJellyfinServerHasItsOwnLibraryTabAndPlaybackIsReportedToIt`,
+  `libraryHomeLeadsWithContinueWatchingAndWatchlistAndCountsFrames`, `upNextOffersTheNextEpisodeOfAStartedSeries`).

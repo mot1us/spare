@@ -3,6 +3,11 @@
 # "New: …" for something added, "Fixed: …" for a bug fix. Plain words, no technical detail.
 # scripts/version.py fails if the current version has no entry here.
 
+## 0.71.0
+New: Library opens on Home: Continue watching, Up next and your Watchlist in one place, then Movies and Series.
+New: With a media server, Home shows its Continue watching, Next up, Coming up, Favorites and Recently watched.
+New: Add or remove a server's movies and shows from its Favorites right in Spare.
+
 ## 0.70.0
 New: With a Jellyfin server added, Library opens on it; your playlists' copies of a movie are a backup version.
 New: Search shows a server's movies and shows first. Servers have their own page in Settings.
