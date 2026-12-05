@@ -5,6 +5,10 @@
 - A server episode that will not play falls back to a playlist's copy of the same episode, as movies already did. While the episode starts, Spare looks for the show on the enabled playlists (same name, ignoring language and country tags; years within one), reads its episodes and keeps the one with the same season and episode number; up to six copies follow the server's own versions. The lookup never delays the start, and what you watch on a copy is still reported to the server as that episode.
 - Playlist copies are found by their IMDb or TMDB id too, where the provider gives one, so a movie the server and the playlist name differently ("Episode IV – A New Hope" and "A New Hope") is still a backup, and Search folds it into the server's card. Catalogs saved by earlier versions find copies by id after their next update.
 - Copy TV Watchlist: a server's Settings page offers to add the movies and series saved to this TV's Watchlist to the server's Favorites, so they show on its Home. Each title is matched by its id, or by its name and year when only one server title fits; the TV keeps its own list, and Spare says how many were added and how many the server does not have. Signing in to a server mentions it when the TV has a Watchlist.
+- When the server cannot be reached, or has no version this TV can play, Play starts a playlist's copy of the movie or episode instead of stopping with an error, and says so. It starts where the server says you left off.
+- Hold OK on a server episode opens its page: Resume or Play, Start over, and Versions with the server's versions and the playlists' copies (the copies appear a moment later, while Spare asks each playlist for the show's episodes). OK still plays an episode at once. Hold OK on a server movie or show adds it to the server's Favorites or removes it, as Hold OK does for the Watchlist.
+- Next keeps working after an episode switched to a playlist's copy: the copy finds its place in the server's season by its season and episode number.
+- Back from a server movie's page opened from a library returns to that library instead of Home.
 
 ## 0.72.1 — 2026-12-05
 

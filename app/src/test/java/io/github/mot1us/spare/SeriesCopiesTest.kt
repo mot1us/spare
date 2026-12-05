@@ -40,4 +40,13 @@ class SeriesCopiesTest {
         assertEquals(null, SeriesCopies.episodeAt(entries, 3, 1))
         assertEquals(null, SeriesCopies.episodeAt(entries, 0, 1)) // the server gave no numbers
     }
+    @Test fun aPlaylistCopyOfAServerEpisodeFindsItsPlaceForNext() {
+        fun server(season: Int, number: Int) = OnDemand("jf:e$season$number", "Episode $number", "Season $season", kind = "episode", seriesId = "jf:s1", season = season, episode = number)
+        val list = listOf(server(1, 1), server(1, 2), server(2, 1))
+        val isServer: (OnDemand) -> Boolean = { it.id.startsWith("jf:") }
+        assertEquals(1, SeriesCopies.placeOf(list, server(1, 2), isServer))
+        assertEquals(1, SeriesCopies.placeOf(list, OnDemand("episode:77", "Episode 2", "Season 1", kind = "episode", season = 1, episode = 2), isServer))
+        assertEquals(-1, SeriesCopies.placeOf(list, OnDemand("episode:78", "Special", "", kind = "episode"), isServer))
+        assertEquals(-1, SeriesCopies.placeOf(list, OnDemand("movie:1", "Film", "", season = 1, episode = 2), isServer))
+    }
 }

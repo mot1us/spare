@@ -45,6 +45,16 @@ internal object SeriesCopies {
     fun episodeAt(entries: List<OnDemand>, season: Int, episode: Int): OnDemand? =
         if (season <= 0 || episode <= 0) null else entries.firstOrNull { it.kind == "episode" && it.season == season && it.episode == episode && it.url.isNotBlank() }
 
+    /**
+     * Where [item] is in a series' [episodes]: by id, or, for a playlist's copy of one of them ([server] says which are
+     * the server's), by season and episode number. -1 when it is not there.
+     */
+    fun placeOf(episodes: List<OnDemand>, item: OnDemand, server: (OnDemand) -> Boolean): Int {
+        val at = episodes.indexOfFirst { it.id == item.id }
+        if (at >= 0 || item.kind != "episode" || item.season <= 0 || item.episode <= 0) return at
+        return episodes.indexOfFirst { server(it) && it.season == item.season && it.episode == item.episode }
+    }
+
     /** Whether this episode's series is one of [items] too: its page lists the episode, so Search need not. */
     fun listed(episode: OnDemand, series: Set<Pair<String, String>>) = episode.kind == "episode" && (episode.playlistId to episode.seriesId) in series
     fun keys(items: List<OnDemand>) = items.filter { it.kind == "series" }.mapTo(mutableSetOf()) { it.playlistId to it.id }

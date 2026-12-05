@@ -304,6 +304,16 @@ lineup or the playlist list's channels.
   id until the catalog is saved again), so a movie named differently is still found with
   every version grouped with it. Search folds a playlist title with the server title's id
   into its card (`SearchTitles.sameId`); `tmdb:0` is no id.
+- When the server cannot be asked for versions, or none plays here, Play (with no version
+  chosen) starts the first playlist copy instead, with a toast naming the playlist, at the
+  server's resume point (0.73.0); an episode's copies are read then if not known yet.
+- Hold OK (0.73.0): on a server episode it opens the episode's page (Resume/Play, Start
+  over, Versions with the server's versions, then playlist copies once read; no Favorites
+  button); OK still plays at once. On a server movie or series it toggles Favorites on
+  the server. Back from a page returns to where it was opened (its library, the series'
+  episodes or Home).
+- Next after a playlist copy of a server episode finds the copy's place in the server's
+  episode list by season and episode number (`SeriesCopies.placeOf`).
 - Copy TV Watchlist (0.73.0): a server's Settings page, when the TV has Watchlist titles on
   its enabled playlists, offers to add them to the server's Favorites; the sign-in note
   mentions it. Each title (each once across playlists and versions, at most 200) is
@@ -363,5 +373,5 @@ establishes an exhaustive current provider inventory.
 - 2026-12-05 (0.72.1): Search shows a title once; server titles start sooner (`SearchTitlesTest`,
   `DestinationsTest`, `providerRedirectChainPreservesByteRangeAndEncryptedAddonSettings`,
   `aJellyfinServerHasItsOwnLibraryTabAndPlaybackIsReportedToIt`).
-- 2026-12-05 (0.73.0): Episode backups, id matching and Copy TV Watchlist (`SeriesCopiesTest`,
+- 2026-12-05 (0.73.0): Episode backups, id matching, Copy TV Watchlist, copies when the server fails, episode pages (`SeriesCopiesTest`,
   `LibraryVersionsTest`, `SearchTitlesTest`, `WatchlistCopyTest`); device tests not run (owner: no more testing).

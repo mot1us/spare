@@ -6,6 +6,8 @@
 ## 0.73.0
 New: A server episode that won't play switches to your playlist's copy of the same episode.
 New: Copy your TV Watchlist to your server's Favorites from the server's Settings page.
+New: If your server can't play a title, your playlist's copy starts instead.
+New: Hold OK on a server episode to pick its version; hold OK on a movie or show to add it to Favorites.
 Fixed: Movies named differently on your server and playlist are matched by their IMDb or TMDB number.
 
 ## 0.72.1
