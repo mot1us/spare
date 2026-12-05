@@ -39,7 +39,11 @@ object Catchup {
     fun available(channel: Channel, programme: Programme, now: Long = System.currentTimeMillis()) = supported(channel) &&
         programme.start >= now - channel.catchupDays * DAY && programme.start > 0 && programme.end <= now && programme.end > programme.start && programme.end - programme.start <= DAY
     /** Where the provider's archive for [start] begins: Xtream asks by the minute, so it starts on the whole minute. */
-    fun begins(channel: Channel, start: Long) = if (channel.catchupMode == "xc") start - Math.floorMod(start, 60_000L) else start
+    fun begins(channel: Channel, start: Long, later: Boolean = false): Long {
+        if (channel.catchupMode != "xc") return start
+        val minute = start - Math.floorMod(start, 60_000L)
+        return if (later && minute < start) minute + 60_000L else minute
+    }
     fun url(channel: Channel, programme: Programme, http: Boolean, now: Long = System.currentTimeMillis()): String? {
         if (!available(channel, programme, now)) return null
         val seconds = (programme.end - programme.start) / 1000

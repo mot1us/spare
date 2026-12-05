@@ -1518,7 +1518,7 @@ class MainActivity : Activity() {
     private fun playOnDemand(item: OnDemand, position: Long) = playOnDemand(item, position, null)
     /** [from] is set for Watch from start, before the controls first draw (they show how far behind live it is). */
     private fun playOnDemand(item: OnDemand, position: Long, from: StartOver?) {
-        startOver = from; startOverTask?.cancel(true); startOverTask = null
+        startOver = from; startOverTask?.cancel(true); startOverTask = null; startOverSeek = null; handler.removeCallbacks(applyStartOverSeek)
         voiceInput.stop(); if (multiview.active) multiview.close()
         clearSportsPlayback(); stopSportsPrefetch(); watchingSports = null
         sportsReplayGame = null
@@ -1544,13 +1544,35 @@ class MainActivity : Activity() {
         if (item.kind != StartOvers.KIND && (ended || duration > 0 && demandPosition >= maxOf(10000L, duration - 30000L))) library.completed(item)
         if (item.kind in setOf("movie", "episode")) { val position = demandPosition; cacheWrites.execute { runCatching { store.saveWatchProgress(selected, item, position, duration, ended) } } }
     }
+    /** Where a From start skip is going: presses within a moment add up into one new request. */
+    private var startOverSeek: Long? = null
+    private val applyStartOverSeek = Runnable {
+        val playing = startOver; val time = startOverSeek; startOverSeek = null
+        if (closed || playing == null || time == null || onDemand?.kind != StartOvers.KIND) return@Runnable
+        val now = System.currentTimeMillis()
+        if (now - time < StartOvers.CAUGHT_UP_MS) { goLive(); briefNotice("Caught up · Live"); return@Runnable }
+        Diagnostics.action("From start: asking from ${(time - playing.opens) / 1000} s in")
+        playStartOver(playing.at(time, later = time > playing.reached(player.currentPosition), now = now), startOverStreams, 0)
+    }
     private fun seekDemand(position: Long, absolute: Boolean = false) {
+        startOver?.takeIf { onDemand?.kind == StartOvers.KIND }?.let { playing ->
+            val now = System.currentTimeMillis()
+            val from = startOverSeek ?: playing.reached(player.currentPosition)
+            startOverSeek = (if (absolute) playing.opens + position else from + position).coerceIn(playing.opens, maxOf(playing.opens, now))
+            handler.removeCallbacks(applyStartOverSeek); handler.postDelayed(applyStartOverSeek, 700); showDemandControls(); return
+        }
         if (onDemand == null || !player.isCurrentMediaItemSeekable) return
         val target = (if (absolute) position else player.currentPosition + position).coerceIn(0, player.duration.takeIf { it > 0 } ?: Long.MAX_VALUE)
         player.seekTo(target); demandPosition = target; showDemandControls()
     }
     private fun refreshDemandControls() {
         val item = onDemand ?: return
+        // From start counts from the programme's start up to the live edge, whatever length the provider's archive reports.
+        startOver?.takeIf { item.kind == StartOvers.KIND }?.let { playing ->
+            val now = System.currentTimeMillis(); val reached = startOverSeek ?: playing.reached(player.currentPosition)
+            demandControls.update(item, reached - playing.opens, StartOvers.edge(now) - playing.opens, player.isPlaying, true, false, false, lastVideoInfo?.label().orEmpty(), (now - reached).coerceAtLeast(0))
+            return
+        }
         demandControls.update(item, player.currentPosition, player.duration, player.isPlaying, player.isCurrentMediaItemSeekable, library.next(item) != null, player.playbackState == Player.STATE_ENDED, lastVideoInfo?.label().orEmpty(),
             startOver?.behind(player.currentPosition, System.currentTimeMillis()))
     }
@@ -2114,7 +2136,7 @@ class MainActivity : Activity() {
         watchingRedZone = false; redZoneAutoPending = false
         scoreStripLoading = null; if (::scoreStrip.isInitialized) scoreStrip.tuning(null)
         watchingSports = watchingSports?.takeIf { result -> result.channels.any { it.id == channel.id && it.url == channel.url } }
-        sportsReplayGame = null; startOver = null; startOverStreams = null; startOverTask?.cancel(true); startOverTask = null
+        sportsReplayGame = null; startOver = null; startOverStreams = null; startOverTask?.cancel(true); startOverTask = null; startOverSeek = null; handler.removeCallbacks(applyStartOverSeek)
         stopSportsPrefetch(); stopSportsBackground(); ++sportsMatchEpoch; sportsMatchTask?.cancel(true); sportsMatchTask = null
         clearSportsPlayback()
         val selected = owner(channel) ?: return
@@ -4290,18 +4312,16 @@ class MainActivity : Activity() {
         // Where playback got to, not where the request was meant to end: a provider can end an archive early.
         val reached = player.currentPosition.coerceAtLeast(0)
         if (playing.behind(reached, now) < StartOvers.CAUGHT_UP_MS) { goLive(); briefNotice("Caught up · Live"); return }
-        // An archive the player cannot seek in starts again where playback reached instead.
-        val next = if (player.isCurrentMediaItemSeekable) playing.extended(now) else playing.resumed(reached, now)
-        playStartOver(next, startOverStreams, if (next.start == playing.start) reached else 0)
+        playStartOver(playing.resumed(reached, now), startOverStreams, 0)
     }
     /**
-     * A stall in an archive the player cannot seek in: the retry asks the provider for the archive from where playback
-     * reached. Asking for the same one again played it from its beginning, minutes back (0.65.0 to 0.68.5). True when it
-     * went live instead, nearly caught up.
+     * A stall: the retry asks the provider for the archive from where playback reached. Asking for the same one again
+     * played it from its beginning, minutes back (0.65.0 to 0.68.5), or sought in it and never resumed. True when it went
+     * live instead, nearly caught up.
      */
     private fun resumeStartOverOnRetry(): Boolean {
         val playing = startOver ?: return false; val item = onDemand?.takeIf { it.kind == StartOvers.KIND } ?: return false
-        if (player.isCurrentMediaItemSeekable || demandPosition <= 0) return false
+        if (demandPosition <= 0) return false
         val now = System.currentTimeMillis()
         if (playing.behind(demandPosition, now) < StartOvers.CAUGHT_UP_MS) { goLive(); briefNotice("Caught up · Live"); return true }
         val next = playing.resumed(demandPosition, now)

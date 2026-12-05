@@ -28,14 +28,25 @@ class StartOverTest {
         assertEquals(now - 25 * 60000L, playing.begins)
         assertEquals("Behind live counts from where the archive really begins", 5 * 60000L, playing.behind(20 * 60000L, now))
         val resumed = playing.resumed(20 * 60000L + 30000L, now + 60000L)
-        assertEquals("Twenty minutes and a half in: the next request starts there", now - 5 * 60000L + 30000L, resumed.start)
+        assertEquals("Twenty minutes and a half in: the next request starts on that minute", now - 5 * 60000L, resumed.start)
         assertEquals(now + 60000L - StartOvers.EDGE_MS, resumed.end)
+        assertEquals("The controls still count from the programme's start", now - 25 * 60000L, resumed.opens)
         val url = resumed.item(false, now + 60000L)!!.url
-        assertTrue("Asks from that minute, five minutes of it: $url", Regex(".*/timeshift/user/pass/5/[0-9-]+:[0-9]{2}-[0-9]{2}/7\\.ts").matches(url))
-        assertEquals(now - 5 * 60000L, resumed.begins)
+        assertTrue("Asks from that minute, six minutes of it: $url", Regex(".*/timeshift/user/pass/6/[0-9-]+:[0-9]{2}-[0-9]{2}/7\\.ts").matches(url))
         // An archive asked for by the second begins where it is asked.
         val shift = archived.copy(catchupMode = "shift", url = "https://example.com/live/7.ts")
         assertEquals(start, StartOver(shift, shift, "Southern Charm", start, now).begins)
+        assertEquals(start + 20 * 60000L + 30000L, StartOver(shift, shift, "Southern Charm", start, now).resumed(20 * 60000L + 30000L, now + 60000L).start)
+    }
+
+    /** Skips ask for a new archive from the new time: seeking inside one never resumed on an onn 4K Pro. */
+    @Test fun aSkipAsksFromTheNewTimeNeverBehindItAndNeverBeforeTheProgramme() {
+        val playing = StartOver(archived, archived, "Southern Charm", now - 25 * 60000L, now - StartOvers.EDGE_MS)
+        val reached = playing.reached(10 * 60000L + 20000L)
+        assertEquals("Thirty seconds on asks from the next whole minute, never behind", now - 14 * 60000L, playing.at(reached + 30000L, later = true, now = now).start)
+        assertEquals("Thirty seconds back asks from the whole minute before it", now - 16 * 60000L, playing.at(reached - 30000L, later = false, now = now).start)
+        assertEquals("Never before the programme", now - 25 * 60000L, playing.at(now - 60 * 60000L, later = false, now = now).start)
+        assertEquals(now - 25 * 60000L, playing.at(reached, later = false, now = now).origin)
     }
 
     @Test fun a4kStreamWithoutCatchUpFallsBackToAnotherStreamOfTheGameThatHasIt() {

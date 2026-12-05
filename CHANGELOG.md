@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.68.7 — 2026-12-03
+
+- From start never seeks inside the provider's archive (found testing 0.68.6 on an onn 4K Pro). That provider's archive claimed a length of 18 hours, and a skip or a reconnect that sought in it waited at the same frame until it timed out. Skips, the timeline, Start over, a reconnect after a stall and reaching the end of a request now each ask for a new archive from the time wanted. Presses close together make one request. An Xtream archive starts on the whole minute, so a skip forward lands on the next minute, never behind. The controls count from the programme's start to the live edge instead of showing the archive's reported length.
+
 ## 0.68.6 — 2026-12-03
 
 - From start no longer jumps back minutes after a stall (owner report). When the provider's archive cannot be sought in, Spare's reconnect asked for the same archive again, which played from where it began. It now asks for the archive from where playback reached. Reaching the end of a request also continues from where playback got to rather than where the request was meant to end, and how far behind live counts from where an Xtream archive really begins (the whole minute).

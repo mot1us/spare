@@ -3,6 +3,9 @@
 # "New: …" for something added, "Fixed: …" for a bug fix. Plain words, no technical detail.
 # scripts/version.py fails if the current version has no entry here.
 
+## 0.68.7
+Fixed: Skipping and resuming in From start no longer gets stuck, and its timeline shows the programme.
+
 ## 0.68.6
 Fixed: From start no longer jumps back a few minutes after the picture freezes.
 

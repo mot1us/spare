@@ -8698,7 +8698,7 @@ class SpareDeviceTest {
                     MainActivity::class.java.getDeclaredField("startOver").apply { isAccessible = true }.set(activity, startOver(activity)!!.copy(end = System.currentTimeMillis() - 10 * 60000L))
                     MainActivity::class.java.getDeclaredMethod("continueStartOver").apply { isAccessible = true }.invoke(activity)
                 }
-                waitFor(scenario) { player?.currentMediaItem?.mediaId != before && path().startsWith("/timeshift/") && startOver(it)?.start == now - 20 * 60000L }
+                waitFor(scenario) { player?.currentMediaItem?.mediaId != before && path().startsWith("/timeshift/") && startOver(it)?.origin == now - 20 * 60000L }
                 // Go live returns to the 4K stream, full screen.
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("on-demand-live").performClick() }
                 waitFor(scenario) { path() == "/live/test/test-secret/1.mp4" && startOver(it) == null && !it.window.decorView.findViewWithTag<View>("on-demand-controls").isShown }
@@ -8736,18 +8736,31 @@ class SpareDeviceTest {
                 waitFor(scenario) { path() == "/live/test/test-secret/2.ts" && player?.isPlaying == true }
                 scenario.onActivity { MainActivity::class.java.getDeclaredMethod("watchFromStart").apply { isAccessible = true }.invoke(it) }
                 waitFor(scenario) { path().startsWith("/timeshift/") && startOver(it) != null && player?.isPlaying == true && player?.isCurrentMediaItemSeekable == false && (player?.currentPosition ?: 0) >= 1500 }
-                var first: StartOver? = null; var reached = 0L
+                var first: StartOver? = null; var reached = 0L; var before = ""
                 // The provider stalls: Spare reconnects, as its watchdog does after playback stops advancing.
                 scenario.onActivity { activity ->
-                    first = startOver(activity); reached = player!!.currentPosition
+                    first = startOver(activity); reached = player!!.currentPosition; before = player!!.currentMediaItem!!.mediaId
                     MainActivity::class.java.getDeclaredMethod("reconnectOrFail", String::class.java).apply { isAccessible = true }.invoke(activity, "Fixture stall")
                 }
-                waitFor(scenario) { startOver(it)?.start != first!!.start && path().startsWith("/timeshift/") && player?.isPlaying == true }
+                waitFor(scenario) { player?.currentMediaItem?.mediaId != before && path().startsWith("/timeshift/") && player?.isPlaying == true }
                 scenario.onActivity { activity ->
                     val resumed = startOver(activity)!!
-                    assertTrue("Resumes where playback reached (${reached} ms in), not at the beginning: ${resumed.start - first!!.begins}",
-                        resumed.start - first!!.begins in reached..reached + 3000)
-                    assertEquals(first!!.live.id, resumed.live.id)
+                    // An Xtream archive is asked for by the minute: the new one begins on the minute playback reached.
+                    val time = first!!.reached(reached)
+                    assertTrue("Resumes where playback reached, not at the beginning: ${(time - resumed.start) / 1000} s before it", resumed.start in time - 60000..time + 3000)
+                    assertEquals(first!!.origin, resumed.origin); assertEquals(first!!.live.id, resumed.live.id)
+                }
+                // Fast forward asks for a new archive from the next whole minute after the skip, never inside this one.
+                var skipFrom = 0L
+                scenario.onActivity { activity ->
+                    before = player!!.currentMediaItem!!.mediaId; skipFrom = startOver(activity)!!.reached(player!!.currentPosition)
+                    MainActivity::class.java.getDeclaredMethod("seekDemand", Long::class.javaPrimitiveType, Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(activity, 30000L, false)
+                }
+                waitFor(scenario) { player?.currentMediaItem?.mediaId != before && path().startsWith("/timeshift/") && player?.isPlaying == true }
+                scenario.onActivity { activity ->
+                    val skipped = startOver(activity)!!
+                    assertTrue("Skips ahead: ${(skipped.start - skipFrom) / 1000} s", skipped.start - skipFrom in 30000L..93000L)
+                    assertEquals(first!!.origin, skipped.origin)
                 }
             } } finally { store.saveSources(emptyList()); store.removeCache(source) }
         }

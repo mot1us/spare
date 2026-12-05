@@ -166,12 +166,15 @@ only when its guide listing, or the provider's archive listing, shows the same p
 that keep catch-up are compared, in the background and once per lineup: opening the details
 never waits for it. From start appears only once an archive is found, for a game as for
 any programme; a search that found none is repeated after five minutes. It plays with the Library controls (Start over, seeking where
-the media allows, 30-second skips) and shows how far behind live it is. When playback
-reaches the end of the request it asks again up to the new live edge (from the same
-start at the reached position when seekable, otherwise from where playback reached), and within
-90 seconds of live it returns to the live stream. A reconnect after a stall in an archive the
-player cannot seek in also asks from where playback reached, never from the request's start
-again. Positions count from where the archive really begins (an Xtream archive on the whole minute). Go live, Back and Stop return to the
+the media allows, 30-second skips) and shows how far behind live it is. Spare never seeks
+inside a provider's archive: some report a length of many hours and never answer a seek. Every
+move asks for a new archive up to the new live edge instead: reaching the end of a request and a
+reconnect after a stall ask from where playback reached; skips, the timeline and Start over ask
+from the chosen time (presses within 0.7 seconds make one request), never before the programme's
+start. An Xtream archive is asked for by the minute, so a move forward asks from the next whole
+minute and others from the minute before. The controls count from the programme's start to the
+live edge, whatever length the archive reports. Within 90 seconds of live it returns to the live
+stream. Go live, Back and Stop return to the
 stream that was playing, with the game's other streams kept. Progress is not saved.
 
 Hold Left while watching (`LibraryController.openHistory`) lists the channel's programmes. Beside
@@ -239,4 +242,6 @@ establishes an exhaustive current provider inventory.
 - 2026-12-03 (0.68.5): Long channel names leave room for what is on now
   (`holdingLeftShortensALongChannelNameSoWhatIsOnNowFits`).
 - 2026-12-03 (0.68.6): A stall in From start resumes where playback reached
+  (`StartOverTest`, `aStallInFromStartResumesWherePlaybackReachedNotAtTheBeginning`).
+- 2026-12-03 (0.68.7): From start never seeks inside the provider's archive; skips ask for a new one
   (`StartOverTest`, `aStallInFromStartResumesWherePlaybackReachedNotAtTheBeginning`).

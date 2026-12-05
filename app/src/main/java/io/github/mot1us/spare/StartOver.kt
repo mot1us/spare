@@ -3,9 +3,12 @@ package io.github.mot1us.spare
 /**
  * Watch from start on something still on air: the provider's catch-up from its start up to the live edge, played
  * with the Library controls. [live] is the stream to go back to; [archive] the channel whose archive plays, which is
- * [live] unless only another stream of the same game keeps one.
+ * [live] unless only another stream of the same game keeps one. [start] is where this request begins and [origin] where
+ * the programme or game began. Spare never seeks inside a provider's archive: some report a length of many hours and
+ * never answer a seek (an onn 4K Pro waited at the same frame until it timed out). Every move asks for a new archive
+ * from that time instead.
  */
-data class StartOver(val live: Channel, val archive: Channel, val title: String, val start: Long, val end: Long) {
+data class StartOver(val live: Channel, val archive: Channel, val title: String, val start: Long, val end: Long, val origin: Long = start) {
     fun item(http: Boolean, now: Long): OnDemand? = Catchup.url(archive, Programme(archive.id, title, start, end), http, now)?.let {
         OnDemand("${StartOvers.KIND}:${archive.id}:$start:$end", title, archive.name, it, StartOvers.KIND, playlistId = archive.playlistId)
     }
@@ -16,11 +19,18 @@ data class StartOver(val live: Channel, val archive: Channel, val title: String,
     /** The broadcast time [position] into this request has reached. */
     fun reached(position: Long) = begins + position.coerceAtLeast(0)
     fun behind(position: Long, now: Long) = (now - reached(position)).coerceAtLeast(0)
+    /** Where the programme's archive really begins: the controls count from here. */
+    val opens get() = Catchup.begins(archive, origin)
     /**
-     * From where playback reached, up to the new live edge. For an archive the player cannot seek in: asking for this one
-     * again would play it from its beginning, minutes back.
+     * From where playback reached, up to the new live edge: after a stall, or when a request runs out. Asking for the same
+     * one again played it from its beginning, minutes back.
      */
-    fun resumed(position: Long, now: Long) = copy(start = reached(position), end = StartOvers.edge(now))
+    fun resumed(position: Long, now: Long) = at(reached(position), later = false, now = now)
+    /**
+     * A new request from [time], no earlier than the programme's start, up to the new live edge. An Xtream archive starts
+     * on the whole minute, so a move [later] asks from the next minute and never lands behind where it was.
+     */
+    fun at(time: Long, later: Boolean, now: Long) = copy(start = Catchup.begins(archive, time.coerceAtLeast(origin), later), end = StartOvers.edge(now))
 }
 
 object StartOvers {
