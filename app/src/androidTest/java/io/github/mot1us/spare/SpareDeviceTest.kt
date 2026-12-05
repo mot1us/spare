@@ -1136,6 +1136,93 @@ class SpareDeviceTest {
         }
     }
 
+    @Test fun aJellyfinServerIsAddedWithAQuickConnectCode() {
+        FixtureServer(jellyfin = true, parallelClients = true).use { server ->
+            val source = Source(name = "Library fixture", kind = "xtream", url = server.base, username = "test", password = "test-secret", allowHttp = true)
+            store.saveSources(listOf(source)); store.active = source.id; store.bindProvider(source); store.saveJellyfinServers(emptyList())
+            fun text(scenario: ActivityScenario<MainActivity>, tag: String): String { var value = ""; scenario.onActivity { value = it.window.decorView.findViewWithTag<TextView>(tag)?.text?.toString().orEmpty() }; return value }
+            try { ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player != null }
+                scenario.onActivity { MainActivity::class.java.getDeclaredMethod("playbackMenu").apply { isAccessible = true }.invoke(it) }
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("settings-option:Add Jellyfin server") != null }
+                scenario.onActivity { it.window.decorView.findViewWithTag<View>("settings-option:Add Jellyfin server").performClick() }
+                waitFor(scenario) { it.window.decorView.findViewWithTag<android.widget.EditText>("settings-input:Server address") != null }
+                scenario.onActivity { a ->
+                    a.window.decorView.findViewWithTag<android.widget.EditText>("settings-input:Server address").setText("${server.base}/jf/web")
+                    a.window.decorView.findViewWithTag<View>("settings-option:Get a code").performClick()
+                }
+                // The code shows in groups of three while Spare waits for it to be approved.
+                waitFor(scenario) { text(scenario, "jellyfin-code") == "246 810" }
+                device.takeScreenshot(File(context.getExternalFilesDir(null), "jellyfin-code.png"))
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("settings-option:Remove server") != null }
+                val saved = store.jellyfinServers().single()
+                assertEquals("Fixture Jellyfin", saved.name); assertEquals("${server.base}/jf", saved.url); assertEquals("u1", saved.username); assertEquals("fixture-token", saved.password)
+                assertTrue(server.jellyfinCalls.map { it.first }.containsAll(listOf("GET /System/Info/Public", "POST /QuickConnect/Initiate", "POST /Users/AuthenticateWithQuickConnect")))
+                scenario.onActivity { a -> a.window.decorView.findViewWithTag<TextView>("library-tab:jellyfin").let { tab -> assertEquals("Fixture Jellyfin", tab.text.toString()) } }
+                // The sign-in is never written to the diagnostics.
+                assertFalse(Diagnostics.report().contains("fixture-token"))
+                scenario.onActivity { it.window.decorView.findViewWithTag<View>("settings-option:Remove server").performClick() }
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("settings-option:Add Jellyfin server") != null }
+                assertTrue(store.jellyfinServers().isEmpty())
+            } } finally { store.saveSources(emptyList()); store.removeCache(source); store.saveJellyfinServers(emptyList()) }
+        }
+    }
+
+    @Test fun aJellyfinServerHasItsOwnLibraryTabAndPlaybackIsReportedToIt() {
+        FixtureServer(jellyfin = true, parallelClients = true, longVideo = true).use { server ->
+            val source = Source(name = "Library fixture", kind = "xtream", url = server.base, username = "test", password = "test-secret", allowHttp = true)
+            store.saveSources(listOf(source)); store.active = source.id; store.bindProvider(source)
+            store.saveJellyfinServers(listOf(Source(name = "Fixture Jellyfin", kind = Jellyfin.KIND, url = "${server.base}/jf", username = "u1", password = "fixture-token", allowHttp = true)))
+            fun text(scenario: ActivityScenario<MainActivity>, tag: String): String { var value = ""; scenario.onActivity { value = it.window.decorView.findViewWithTag<TextView>(tag)?.text?.toString().orEmpty() }; return value }
+            fun click(scenario: ActivityScenario<MainActivity>, tag: String) { waitFor(scenario) { it.window.decorView.findViewWithTag<View>(tag)?.isShown == true }; scenario.onActivity { it.window.decorView.findViewWithTag<View>(tag).performClick() } }
+            try { ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.let { p -> p.repeatMode = Player.REPEAT_MODE_ONE; p.isPlaying } == true }
+                device.pressBack(); waitFor(scenario) { channelList(it)?.hasFocus() == true }
+                scenario.onActivity { it.window.decorView.findViewWithTag<View>("library").performClick() }
+                click(scenario, "library-tab:jellyfin")
+                // Continue watching, Next up and Favorites from the server, then its movie library (Live TV is left out).
+                waitFor(scenario) { a -> listOf("jf-continue", "jf-next").all { a.window.decorView.findViewWithTag<View>("library-shelf:$it") != null } &&
+                    a.window.decorView.findViewWithTag<RecyclerView>("library-shelves").adapter?.itemCount == 4 }
+                device.takeScreenshot(File(context.getExternalFilesDir(null), "jellyfin-rows.png"))
+                scenario.onActivity { a -> a.window.decorView.findViewWithTag<RecyclerView>("library-shelves").scrollToPosition(3) }
+                waitFor(scenario) { a -> a.window.decorView.findViewWithTag<View>("library-shelf:jf-library:lib1")?.findViewWithTag<View>("library-item:jf:mv1") != null }
+                scenario.onActivity { a -> assertNull(a.window.decorView.findViewWithTag<View>("library-shelf:jf-library:live")) }
+                // A series opens on its first unwatched episode's season, with the server's watched state.
+                scenario.onActivity { a -> a.window.decorView.findViewWithTag<RecyclerView>("library-shelves").scrollToPosition(2) }
+                waitFor(scenario) { a -> a.window.decorView.findViewWithTag<View>("library-shelf:jf-favorites")?.findViewWithTag<View>("library-item:jf:s1") != null }
+                scenario.onActivity { a -> a.window.decorView.findViewWithTag<View>("library-shelf:jf-favorites").findViewWithTag<View>("library-item:jf:s1").performClick() }
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("library-item:jf:e2")?.isShown == true }
+                device.pressBack()
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("library-shelves")?.isShown == true }
+                scenario.onActivity { a -> a.window.decorView.findViewWithTag<RecyclerView>("library-shelves").scrollToPosition(0) }
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("library-shelf:jf-continue")?.findViewWithTag<View>("library-item:jf:mv1") != null }
+                // The movie's page lists the versions this TV can play, in the server's order: the emulator has no Dolby Vision.
+                scenario.onActivity { a -> a.window.decorView.findViewWithTag<View>("library-shelf:jf-continue").findViewWithTag<View>("library-item:jf:mv1").performClick() }
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("library-versions")?.isShown == true }
+                scenario.onActivity { a -> val view = a.window.decorView
+                    assertEquals(listOf("4K · HDR10 · HEVC · DD+ 5.1 · 21.6 GB", "1080p · H.264 · DD+ 5.1 · 10.8 GB"), (0..1).map { view.findViewWithTag<TextView>("library-version:$it").text.toString() })
+                    assertNull(view.findViewWithTag<View>("library-version:2"))
+                    assertNull("Server titles have no local Watchlist", view.findViewWithTag<View>("library-detail-watchlist"))
+                    assertEquals("▶  Play · 4K · HDR10 · HEVC · DD+ 5.1 · 21.6 GB", view.findViewWithTag<TextView>("library-play").text.toString())
+                }
+                assertTrue(text(scenario, "library-status"), text(scenario, "library-status").contains("Resume at 0:03"))
+                device.waitForIdle(); Thread.sleep(800); device.takeScreenshot(File(context.getExternalFilesDir(null), "jellyfin-movie.png"))
+                click(scenario, "library-version:1")
+                // It plays the chosen version from the server's resume point, and tells the server.
+                waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.currentMediaItem?.localConfiguration?.uri?.path == "/jf-video/standard.ts" }
+                waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.let { p -> p.isPlaying && p.currentPosition >= 2_500 } == true }
+                waitFor(scenario, 30_000) { server.jellyfinCalls.any { it.first == "POST /Sessions/Playing" } }
+                val started = org.json.JSONObject(server.jellyfinCalls.first { it.first == "POST /Sessions/Playing" }.second)
+                assertEquals("mv1", started.getString("ItemId")); assertEquals("v3", started.getString("MediaSourceId")); assertEquals("fixture-session", started.getString("PlaySessionId"))
+                assertTrue(started.toString(), started.getLong("PositionTicks") >= 25_000_000L)
+                assertTrue(server.jellyfinCalls.all { (call, body) -> "fixture-token" !in body && "fixture-token" !in call })
+                // Leaving the title (or reaching its end) reports it stopped.
+                scenario.onActivity { MainActivity::class.java.getDeclaredMethod("stopDemandToLibrary").apply { isAccessible = true }.invoke(it) }
+                waitFor(scenario) { server.jellyfinCalls.any { it.first == "POST /Sessions/Playing/Stopped" } }
+            } } finally { store.saveSources(emptyList()); store.removeCache(source); store.saveJellyfinServers(emptyList()) }
+        }
+    }
+
     @Test fun searchShowsAMovieOnceAcrossVersionsWatchHistoryAndPlaylists() {
         FixtureServer(libraryCategories = true, longVideo = true, parallelClients = true).use { server ->
             // Two playlists. The main one lists the movie three times (4K Dolby Vision, 4K, plain) and its 4K copy was
@@ -8946,8 +9033,9 @@ class SpareDeviceTest {
         device.pressBack()
         waitFor(scenario) { it.window.decorView.findViewWithTag<View>("on-demand-controls")?.isShown != true }
     }
-    private fun waitFor(scenario: ActivityScenario<MainActivity>, predicate: (MainActivity) -> Boolean) {
-        val deadline = System.currentTimeMillis() + 20000
+    private fun waitFor(scenario: ActivityScenario<MainActivity>, predicate: (MainActivity) -> Boolean) = waitFor(scenario, 20000, predicate)
+    private fun waitFor(scenario: ActivityScenario<MainActivity>, timeout: Long, predicate: (MainActivity) -> Boolean) {
+        val deadline = System.currentTimeMillis() + timeout
         val ready = AtomicBoolean()
         while (System.currentTimeMillis() < deadline) {
             scenario.onActivity { ready.set(predicate(it)) }
@@ -9062,8 +9150,41 @@ class SpareDeviceTest {
         /** A slow provider: each archive listing takes this long, and channel 5 has no programmes at all. */
         private val historySlowMs: Long = 0,
         /** Catch-up answers without a length, as an archive made on the fly: the player cannot seek in it. */
-        private val unseekableArchive: Boolean = false) : AutoCloseable {
+        private val unseekableArchive: Boolean = false,
+        /** A Jellyfin server under /jf: Quick Connect, libraries, rows, a series, and a movie in three versions. */
+        private val jellyfin: Boolean = false) : AutoCloseable {
+        /** Every Jellyfin request ("POST /Sessions/Playing") with its JSON body, in order. */
+        val jellyfinCalls = java.util.concurrent.ConcurrentLinkedQueue<Pair<String, String>>()
+        private val quickConnectPolls = java.util.concurrent.atomic.AtomicInteger()
         val historyTargets = java.util.concurrent.ConcurrentLinkedQueue<String>()
+        private fun jellyfinItem(id: String, type: String, name: String, extra: String = "") =
+            """{"Id":"$id","Type":"$type","Name":"$name","ProductionYear":2011,"RunTimeTicks":36000000000,"Overview":"$name, a fixture.","ProviderIds":{"Imdb":"tt0000${id.length}01"},"ImageTags":{"Primary":"p$id"}$extra}"""
+        private val jellyfinMovie get() = jellyfinItem("mv1", "Movie", "Fixture Server Film", ""","UserData":{"PlaybackPositionTicks":30000000,"Played":false}""")
+        private val jellyfinSeries get() = jellyfinItem("s1", "Series", "Fixture Server Show")
+        private fun jellyfinEpisode(n: Int) = jellyfinItem("e$n", "Episode", "Chapter $n", ""","ParentIndexNumber":1,"IndexNumber":$n,"SeriesId":"s1","SeriesName":"Fixture Server Show","UserData":{"Played":${n == 1}}""")
+        private fun jellyfinSource(id: String, path: String, codec: String, height: Int, range: String) =
+            """{"Id":"$id","Protocol":"Http","Path":"$base$path","Size":${height * 10_000_000L},"MediaStreams":[{"Type":"Video","Codec":"$codec","Height":$height,"Width":${height * 16 / 9},"VideoRangeType":"$range"},{"Type":"Audio","Codec":"eac3","Channels":6,"DisplayTitle":"DD+ 5.1","IsDefault":true}]}"""
+        /** The fixture server's answer to a Jellyfin call; null answers 204. */
+        private fun jellyfinAnswer(call: String, target: String): String? = when {
+            call == "/System/Info/Public" -> """{"ServerName":"Fixture Jellyfin","Version":"10.10.0"}"""
+            call == "/QuickConnect/Enabled" -> "true"
+            call == "/QuickConnect/Initiate" -> """{"Code":"246810","Secret":"fixture-secret"}"""
+            // Approved on the second check, as if someone typed the code on a phone meanwhile.
+            call == "/QuickConnect/Connect" -> """{"Authenticated":${quickConnectPolls.incrementAndGet() >= 2}}"""
+            call == "/Users/AuthenticateWithQuickConnect" -> """{"AccessToken":"fixture-token","User":{"Id":"u1","Name":"viewer"}}"""
+            call == "/Users/u1/Views" -> """{"Items":[{"Id":"lib1","Name":"Fixture Movies","CollectionType":"movies"},{"Id":"live","Name":"Live TV","CollectionType":"livetv"}]}"""
+            call == "/Users/u1/Items/Resume" -> """{"Items":[$jellyfinMovie]}"""
+            call == "/Shows/NextUp" -> """{"Items":[${jellyfinEpisode(2)}]}"""
+            call == "/Users/u1/Items" && target.contains("IsFavorite") -> """{"Items":[$jellyfinSeries]}"""
+            call == "/Users/u1/Items" -> """{"TotalRecordCount":2,"Items":[$jellyfinMovie,$jellyfinSeries]}"""
+            call == "/Shows/s1/Episodes" -> """{"Items":[${jellyfinEpisode(1)},${jellyfinEpisode(2)}]}"""
+            call == "/Items/mv1/PlaybackInfo" || call == "/Items/e2/PlaybackInfo" || call == "/Items/e1/PlaybackInfo" -> """{"PlaySessionId":"fixture-session","MediaSources":[""" +
+                jellyfinSource("v1", "/jf-video/dolby-vision.ts", "hevc", 2160, "DOVI") + "," + jellyfinSource("v2", "/jf-video/hdr.ts", "hevc", 2160, "HDR10") + "," +
+                jellyfinSource("v3", "/jf-video/standard.ts", "h264", 1080, "SDR") + "]}"
+            call.startsWith("/Sessions/Playing") -> null
+            call.startsWith("/Items/") && call.contains("/Images/") -> null
+            else -> "{}"
+        }
         /** Holds the event category's answer until the test releases it. */
         val releaseEventNames = java.util.concurrent.CountDownLatch(1)
         /** Set during a test: every live and catch-up stream answers with this status, as a provider that has gone down. */
@@ -9150,11 +9271,20 @@ class SpareDeviceTest {
                         val reader = connection.getInputStream().bufferedReader()
                         val request = reader.readLine().orEmpty()
                         var range = ""
-                        for (i in 0 until 100) { val header = reader.readLine(); if (header.isNullOrEmpty()) break; if (header.startsWith("Range:", true)) range = header.substringAfter(':').trim() }
+                        var sent = 0
+                        for (i in 0 until 100) { val header = reader.readLine(); if (header.isNullOrEmpty()) break; if (header.startsWith("Range:", true)) range = header.substringAfter(':').trim()
+                            if (header.startsWith("Content-Length:", true)) sent = header.substringAfter(':').trim().toIntOrNull() ?: 0 }
                         val target = request.split(' ').getOrNull(1).orEmpty()
                         val path = target.substringBefore('?'); requests.merge(path, 1, Int::plus)
                         // An event slot that never answers.
                         if (path.startsWith("/hang")) { runCatching { Thread.sleep(30000) }; return@use }
+                        if (jellyfin && path.startsWith("/jf/")) {
+                            val body = CharArray(sent.coerceIn(0, 65536)).also { var read = 0; while (read < it.size) { val n = reader.read(it, read, it.size - read); if (n < 0) break; read += n } }.concatToString()
+                            val call = path.removePrefix("/jf"); jellyfinCalls.add("${request.substringBefore(' ')} $call" to body)
+                            val answer = jellyfinAnswer(call, target)
+                            connection.getOutputStream().write((if (answer == null) "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n" else
+                                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${answer.toByteArray().size}\r\nConnection: close\r\n\r\n$answer").toByteArray()); return@use
+                        }
                         if (target.contains("get_short_epg")) requestedEpgTargets.add(target)
                         if (target.contains("action=get_vod_streams")) {
                             catalogTargets.add(target); vodImportTargets.add("movie")

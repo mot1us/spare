@@ -467,7 +467,18 @@ class MainActivity : Activity() {
     private lateinit var library: LibraryController
     private lateinit var libraryButton: Button
     private lateinit var demandControls: OnDemandControls
+    /** Playback of a title from a Jellyfin server is reported to it, so its resume points and Next up stay in step. */
+    private var jellyfinReport: Jellyfin.Report? = null
+    private var jellyfinStarted = false
+    private val jellyfinReports = workers.pool("jellyfin", background = true, drain = true)
+    private fun reportJellyfin(work: (Jellyfin.Report) -> Unit) { val report = jellyfinReport ?: return; jellyfinReports.execute { runCatching { work(report) } } }
     private var onDemand: OnDemand? = null
+        set(value) {
+            if (value?.url != field?.url && jellyfinReport != null) { if (jellyfinStarted) { val position = demandPosition; reportJellyfin { Jellyfin.stopped(it, position) } }; jellyfinReport = null }
+            field = value
+            if (value != null && jellyfinReport == null) Jellyfin.report(value.url)?.let { jellyfinReport = it; jellyfinStarted = false }
+        }
+    private var jellyfinServers = emptyList<Source>()
     private var demandPosition = 0L
     private var demandPaused = false
     private var demandSavedAt = 0L
@@ -683,7 +694,7 @@ class MainActivity : Activity() {
     private fun hasCatchup(): Boolean { if (catchupGuide !== guide) { catchupGuide = guide; catchupAny = guide.channels.any(Catchup::supported) }; return catchupAny }
     private fun playlistId(channel: Channel) = channel.playlistId.ifBlank { if (::playlists.isInitialized) playlists.legacySource else source?.id.orEmpty() }
     private fun owner(channel: Channel?): Source? = if (channel == null) source else sources.firstOrNull { it.id == playlistId(channel) }
-    private fun owner(item: OnDemand): Source? = if (item.playlistId.isBlank()) source else sources.firstOrNull { it.id == item.playlistId }
+    private fun owner(item: OnDemand): Source? = if (item.playlistId.isBlank()) source else sources.firstOrNull { it.id == item.playlistId } ?: jellyfinServers.firstOrNull { it.id == item.playlistId }
     private fun enabledSources() = sources.filter { it.enabled }
     private fun playbackSource() = onDemand?.let(::owner) ?: owner(current)
     private fun channelLabel(channel: Channel) = EventChannelNames.name(channel) + if (enabledSources().size > 1) " · ${owner(channel)?.name.orEmpty()}" else ""
@@ -1138,6 +1149,8 @@ class MainActivity : Activity() {
             notice("Source storage unavailable", "Android could not unlock saved credentials. Add your source again; no credentials have been sent elsewhere.")
             emptyList()
         }
+        jellyfinServers = runCatching { store.jellyfinServers() }.getOrDefault(emptyList()); Jellyfin.deviceId = store.jellyfinDevice
+        library.panel.serverTab(jellyfinServers.firstOrNull()?.name)
         val selected = sources.firstOrNull { it.enabled && it.id == store.active } ?: sources.firstOrNull { it.enabled }
         if (selected == null) { status.text = if (sources.isEmpty()) "Add a playlist in Settings to start watching" else "Enable a playlist in Settings to start watching"; if (sources.isEmpty()) handler.post { if (store.onboarded) editSource(null) else openOnboarding() } }
         else load(selected)
@@ -1406,9 +1419,9 @@ class MainActivity : Activity() {
         root.addView(scoreStrip, FrameLayout.LayoutParams(-1, dp(64), Gravity.BOTTOM).apply { marginStart = dp(18); marginEnd = dp(18); bottomMargin = dp(18); topMargin = dp(18) })
         demandControls = OnDemandControls(this, ::button, { if (player.playbackState == Player.STATE_ENDED) { demandPosition = 0; demandPaused = false; playAttempt() } else { demandPaused = player.playWhenReady; player.playWhenReady = !demandPaused }; showDemandControls() },
             { position -> seekDemand(position, absolute = true) }, { seekDemand(0, absolute = true) }, { tracks(C.TRACK_TYPE_TEXT) }, { tracks(C.TRACK_TYPE_AUDIO) },
-            { onDemand?.let { library.next(it) }?.let { playOnDemand(it, 0) } }, { reopenLibrary() }, { if (startOver != null) goLive() else returnToLive() }, ::stopDemandToLibrary)
+            { onDemand?.let { library.next(it) }?.let { library.playNext(it) } }, { reopenLibrary() }, { if (startOver != null) goLive() else returnToLive() }, ::stopDemandToLibrary)
         root.addView(demandControls, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { marginStart = dp(18); marginEnd = dp(18); bottomMargin = dp(16) })
-        library = LibraryController(this, store, ::button, { sources.firstOrNull { it.id == browsePlaylist && it.enabled } ?: source }, { guide }, ::playOnDemand, ::closeLibrary, { id -> sources.firstOrNull { it.id == id && it.enabled } }, { channel -> owner(channel) }, ::enabledSources)
+        library = LibraryController(this, store, ::button, { sources.firstOrNull { it.id == browsePlaylist && it.enabled } ?: source }, { guide }, ::playOnDemand, ::closeLibrary, { id -> sources.firstOrNull { it.id == id && it.enabled } }, { channel -> owner(channel) }, ::enabledSources, { jellyfinServers.firstOrNull() })
         library.panel.navigation = { ++focusEpoch; (if (library.browsingCatchup) guideMode else libraryButton).requestFocus() }
         library.catchupClosed = ::returnToLiveChannel
         library.historyMoved = ::scheduleEpg
@@ -1542,7 +1555,14 @@ class MainActivity : Activity() {
         if (player.currentMediaItem?.mediaId == expectedMediaId && player.playbackState != Player.STATE_IDLE) demandPosition = player.currentPosition.coerceAtLeast(0)
         val duration = player.duration.takeIf { it > 0 } ?: 0L
         if (item.kind != StartOvers.KIND && (ended || duration > 0 && demandPosition >= maxOf(10000L, duration - 30000L))) library.completed(item)
-        if (item.kind in setOf("movie", "episode")) { val position = demandPosition; cacheWrites.execute { runCatching { store.saveWatchProgress(selected, item, position, duration, ended) } } }
+        // A server title's progress lives on the server (its links can carry its sign-in, so they are not saved here).
+        if (item.kind in setOf("movie", "episode") && Jellyfin.native(item.id) == null) { val position = demandPosition; cacheWrites.execute { runCatching { store.saveWatchProgress(selected, item, position, duration, ended) } } }
+        if (jellyfinReport != null) {
+            val position = demandPosition; Jellyfin.watched(item.id, position, duration, ended)
+            val paused = !player.playWhenReady; val first = !jellyfinStarted; jellyfinStarted = true
+            reportJellyfin { if (first) Jellyfin.started(it, position) else Jellyfin.progress(it, position, paused) }
+            if (ended) { reportJellyfin { Jellyfin.stopped(it, position) }; jellyfinStarted = false }
+        }
     }
     /** Where a From start skip is going: presses within a moment add up into one new request. */
     private var startOverSeek: Long? = null
@@ -4495,6 +4515,9 @@ class MainActivity : Activity() {
                 panel.page("Playlists", "Choose a playlist to update it, change its schedule, edit it or switch it off. Each one keeps itself up to date in the background. Logins stay encrypted on this TV.")
                 sources.forEach { selected -> panel.link(selected.name, "Update it, change its schedule, edit it or switch it off.", playlistFreshness(selected), { if (!selected.enabled) "Off" else if (selected.id == source?.id) "Main playlist" else "On" }) { renderPlaylistPage(selected.id); panel.focusContent() } }
                 panel.link("Add playlist", "M3U link or Xtream login") { editSource(null) }
+                panel.heading("Library servers")
+                jellyfinServers.forEach { server -> panel.link(server.name, "Its movies and shows have their own tab in Library.", value = { "Jellyfin" }) { renderJellyfinPage(server.id); panel.focusContent() } }
+                if (jellyfinServers.isEmpty()) panel.link("Add Jellyfin server", "Movies and shows from a Jellyfin server, or a service that acts as one, in their own Library tab.") { renderJellyfinAdd(); panel.focusContent() }
             }
             "Local channels" -> {
                 panel.page(page, "Enter a U.S. city or state. Matches update automatically from your playlist; location stays on this device.", wide = true)
@@ -4687,6 +4710,81 @@ class MainActivity : Activity() {
     }
     private fun updateScheduleDetail(hours: Int, onLaunch: Boolean) = RefreshPolicy.label(hours) + if (onLaunch) " · at start" else ""
     /** A playlist's own page: everything about one playlist in one place, as TiviMate and other IPTV players lay it out. */
+    /** Each Quick Connect attempt; leaving the page or starting again stops the previous one asking the server. */
+    private var jellyfinSignIn = 0
+    private fun renderJellyfinAdd(typed: String = "", status: String = "") {
+        val panel = settingsPanel ?: return
+        ++jellyfinSignIn
+        panel.page("Add Jellyfin server", "")
+        panel.onDetailBack { ++jellyfinSignIn; renderSettingsPage("Playlists"); panel.focusOption("Add Jellyfin server") }
+        panel.note("Sign in with Quick Connect: Spare shows a code, and you approve it on a phone or computer that is signed in to the server. Your password never goes into Spare.")
+        val address = panel.input("Server address", typed, "https://jellyfin.example.com")
+        if (status.isNotEmpty()) panel.note(status, "jellyfin-status")
+        panel.action("Get a code", "Asks the server for a Quick Connect code.") {
+            val url = Jellyfin.address(address.text.toString())
+            if (url.isBlank()) { renderJellyfinAdd(address.text.toString(), "Enter the server's address first."); return@action }
+            // New servers allow plain HTTP links like new playlists do; an http:// address has to.
+            val http = true
+            renderJellyfinAdd(url, "Contacting the server…")
+            val waiting = jellyfinSignIn
+            imports.execute {
+                val started = runCatching { Jellyfin.info(url, http).also { if (!it.quickConnect) throw IllegalStateException() } to Jellyfin.startQuickConnect(url, http) }
+                handler.post {
+                    if (waiting != jellyfinSignIn || isFinishing) return@post
+                    started.onSuccess { (info, code) -> showJellyfinCode(url, http, info, code) }
+                        .onFailure { renderJellyfinAdd(url, if (it is IllegalStateException) "Quick Connect is off on this server. Turn it on in the server's settings, then try again." else "Could not reach the server · ${SourceErrors.message(it)}") }
+                }
+            }
+        }
+    }
+    private fun showJellyfinCode(url: String, http: Boolean, info: Jellyfin.Info, code: Jellyfin.Code) {
+        val panel = settingsPanel ?: return
+        val attempt = ++jellyfinSignIn
+        panel.page("Add ${info.name}", "")
+        panel.onDetailBack { ++jellyfinSignIn; renderJellyfinAdd(url) }
+        panel.note("On a phone or computer signed in to ${info.name}, open Quick Connect and enter this code:")
+        panel.code(code.code, "Quick Connect code for ${info.name}. Spare signs in once you approve it.", url)
+        panel.note(code.code.chunked(3).joinToString(" "), "jellyfin-code")
+        panel.note("Waiting for approval…", "jellyfin-waiting")
+        panel.action("Cancel", "Stop waiting for this code.") { ++jellyfinSignIn; renderJellyfinAdd(url) }
+        val began = System.currentTimeMillis()
+        fun poll() {
+            imports.execute {
+                val approved = runCatching { Jellyfin.approved(url, http, code) }.getOrDefault(false)
+                val server = if (approved) runCatching { Jellyfin.signIn(url, http, code, info.name) } else null
+                handler.post {
+                    if (attempt != jellyfinSignIn || isFinishing) return@post
+                    when {
+                        server?.isSuccess == true -> {
+                            jellyfinServers = (jellyfinServers + server.getOrThrow()).take(1); store.saveJellyfinServers(jellyfinServers)
+                            jellyfinChanged(); Diagnostics.action("Jellyfin server added")
+                            ++jellyfinSignIn; renderJellyfinPage(jellyfinServers.first().id, signedIn = true); panel.focusContent()
+                        }
+                        server != null -> renderJellyfinAdd(url, "The server approved the code but did not sign Spare in · ${SourceErrors.message(server.exceptionOrNull()!!)}")
+                        System.currentTimeMillis() - began > 5 * 60000L -> renderJellyfinAdd(url, "The code expired. Get a new one.")
+                        else -> handler.postDelayed({ if (attempt == jellyfinSignIn) poll() }, 3000)
+                    }
+                }
+            }
+        }
+        poll()
+    }
+    private fun jellyfinChanged() { library.jellyfinChanged(); library.panel.serverTab(jellyfinServers.firstOrNull()?.name) }
+    private fun renderJellyfinPage(id: String, signedIn: Boolean = false) {
+        val panel = settingsPanel ?: return
+        val server = jellyfinServers.firstOrNull { it.id == id } ?: run { renderSettingsPage("Playlists"); return }
+        panel.page(server.name, "")
+        panel.onDetailBack { renderSettingsPage("Playlists"); panel.focusOption(server.name) }
+        panel.note(if (signedIn) "Signed in. ${server.name} has its own tab in Library." else "Signed in with Quick Connect. Its movies and shows have their own tab in Library; what you watch is reported back to it, so Continue watching and Next up stay in step.")
+        panel.toggle("Allow HTTP links", "Lets versions on plain HTTP addresses play. Turn off if every link from this server uses HTTPS.", { jellyfinServers.firstOrNull { it.id == id }?.allowHttp == true }) {
+            jellyfinServers = jellyfinServers.map { if (it.id == id) it.copy(allowHttp = !it.allowHttp) else it }; store.saveJellyfinServers(jellyfinServers)
+        }
+        panel.action("Remove server", "Signs Spare out of this server on this TV. Approve a new code to add it again.") {
+            jellyfinServers = jellyfinServers.filter { it.id != id }; store.saveJellyfinServers(jellyfinServers)
+            jellyfinChanged(); Diagnostics.action("Jellyfin server removed")
+            renderSettingsPage("Playlists"); panel.focusOption("Add Jellyfin server")
+        }
+    }
     private fun renderPlaylistPage(id: String, focus: String? = null) {
         val panel = settingsPanel ?: return
         val selected = sources.firstOrNull { it.id == id } ?: run { renderSettingsPage("Playlists"); panel.focusContent(); return }

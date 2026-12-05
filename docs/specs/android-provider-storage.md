@@ -3,7 +3,9 @@
 ## Responsibility and interfaces
 
 `SecureStore` owns encrypted playlists, provider URLs, lineups, guide data,
-catalogs and viewing history. `bindProvider` selects the account identity for a
+catalogs and viewing history. A Jellyfin server's sign-in (address, user ID and
+Quick Connect access token) is kept apart in `jellyfin-servers.enc`, with a random
+device ID in preferences so the server lists this TV once. `bindProvider` selects the account identity for a
 saved source ID. When it returns `true`, the caller must finish
 `invalidateProviderFiles` on its background worker before restoring or saving
 derived data for that source. `removeCache` removes the source's cached data.
@@ -67,3 +69,5 @@ only its own channels.
 - 2026-11-10: Closed the gap between publishing an edited account identity and
   asynchronously deleting the old account's caches; guarded repeated cleanup and
   late derived writes after deletion.
+- 2026-12-04 (0.69.0): Jellyfin server sign-ins are stored encrypted on their own; their titles
+  are not written to viewing history.

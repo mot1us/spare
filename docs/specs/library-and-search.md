@@ -207,6 +207,36 @@ both movie and series. Responses and results remain bounded; ambiguous matches
 leave provider metadata intact. Configuration, cached metadata,
 and provider ownership remain separate from playback authority.
 
+## Jellyfin servers (0.69.0, stage 1)
+
+A Jellyfin server, or a service that answers as one (such as a self-hosted AIOStreams
+with its Jellyfin endpoint), is a Library source of its own. It never joins the live
+lineup or the playlist list's channels.
+
+- Settings › Playlists › Add Jellyfin server takes the address and signs in with Quick
+  Connect: Spare shows the server's code (and a QR code of the address), checks every
+  3 seconds for up to 5 minutes, then keeps only the user ID and access token, encrypted
+  (`jellyfin-servers.enc`). No password is entered on the TV. One server for now; its
+  page can allow or refuse plain-HTTP links and remove it.
+- Library gains a tab named after the server: Continue watching, Next up and Favorites
+  from the server, then one row per movie or show library (music, photos, books and
+  Live TV are left out). A row's See all opens the library's first 300 titles.
+- A series opens on the season of its first unwatched episode, with the server's resume
+  points and watched marks. A movie's page lists the versions this TV can decode in the
+  server's own order (so the service's sorting and filters stand); Dolby Vision without
+  a fallback layer needs a Dolby Vision display and decoder. Play starts the first one
+  at the server's resume point. Versions are labelled from their streams (resolution,
+  range, codec, sound, size), never from decorated names.
+- Playback is reported to the server (`/Sessions/Playing`, `Progress` with the 10-second
+  save, `Stopped`), so its Continue watching and Next up follow. Server titles are not
+  written to the TV's own viewing history or Watchlist; their links can carry the sign-in.
+- The token goes only in the `X-Emby-Authorization` header, or in a stream link the
+  server itself builds for a file it streams; it is never logged.
+
+Later stages: one Versions picker that also offers the provider's VOD copy of the same
+title (matched by IMDb/TMDB ID, then name and year), Search across servers and playlists,
+and two-way favorites and watched marks.
+
 ## Verification and limits
 
 `OnDemandTest`, `CatchupTest`, `LibraryFavoritesTest`, `VodStartTest`,
@@ -245,3 +275,6 @@ establishes an exhaustive current provider inventory.
   (`StartOverTest`, `aStallInFromStartResumesWherePlaybackReachedNotAtTheBeginning`).
 - 2026-12-03 (0.68.7): From start never seeks inside the provider's archive; skips ask for a new one
   (`StartOverTest`, `aStallInFromStartResumesWherePlaybackReachedNotAtTheBeginning`).
+- 2026-12-04 (0.69.0): A Jellyfin server added with Quick Connect gets its own Library tab, and
+  playback is reported to it (`JellyfinTest`, `aJellyfinServerIsAddedWithAQuickConnectCode`,
+  `aJellyfinServerHasItsOwnLibraryTabAndPlaybackIsReportedToIt`).

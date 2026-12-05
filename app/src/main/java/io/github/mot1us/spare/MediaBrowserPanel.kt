@@ -179,12 +179,18 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
     private var selectedTab = "movie"
     private val tabs = listOf("Movies" to "movie", "Series" to "series", "Up next" to "upnext", "Watchlist" to "favorites", "Continue watching" to "continue")
     private val archiveHome = button("Channels") { mode("catchup") }.apply { tag = "archive-channels"; visibility = GONE }
+    /** The Jellyfin server's tab, named after the server; shown only once one is added in Settings. */
+    private val serverTab = button("Jellyfin") { selectTab(SERVER_TAB); hideKeyboard(); mode(SERVER_TAB) }.apply { tag = "library-tab:$SERVER_TAB"; visibility = GONE }
+    private var serverName: String? = null
+    fun serverTab(name: String?) { serverName = name; serverTab.text = name.orEmpty(); serverTab.isVisible = name != null && !archive }
+    private fun tabTitle() = if (selectedTab == SERVER_TAB) serverName ?: "Library" else tabs.firstOrNull { it.second == selectedTab }?.first ?: "Library"
     private var archive = false
     init {
         orientation = VERTICAL; tag = "library-panel"; visibility = GONE; setPadding(dp(24), dp(18), dp(24), dp(18)); background = GuideTheme.guideBackground()
         tabs.forEach { (title, key) ->
             sectionControls.add(button(title) { selectTab(key); hideKeyboard(); mode(key) }.apply { tag = "library-tab:$key" })
         }
+        sectionControls.add(serverTab)
         sectionControls.add(archiveHome)
         val actions = listOf<View>(sortButton, saveTitle, markWatched, searchButton, refreshButton)
         sectionControls.forEach { control -> control.textSize = 13f; tabStrip.addView(control, LayoutParams(-2, dp(34)).apply { marginEnd = dp(4) }) }
@@ -562,7 +568,7 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
         archive = value; if (!value) loading.isVisible = false
         channels("", null)
         archiveHome.isVisible = value; spotMode()
-        sectionControls.filter { it !== archiveHome }.forEach { it.isVisible = !value }
+        sectionControls.filter { it !== archiveHome }.forEach { it.isVisible = !value && (it !== serverTab || serverName != null) }
         showSearchBox()
     }
     fun focusToolbar() {
@@ -795,7 +801,8 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
      * [versions]: a movie the provider lists more than once (4K Dolby Vision, 4K, HD…) names each version under the
      * actions, best first; [playing] is the one Play starts.
      */
-    fun detail(item: OnDemand, makeButton: (String, () -> Unit) -> Button, play: () -> Unit, busy: Boolean, versions: List<Pair<String, () -> Unit>> = emptyList(), playing: String = "") {
+    fun detail(item: OnDemand, makeButton: (String, () -> Unit) -> Button, play: () -> Unit, busy: Boolean, versions: List<Pair<String, () -> Unit>> = emptyList(), playing: String = "",
+        watchlist: Boolean = true, note: String = "") {
         val restore = detailPane.visibility != VISIBLE || detailPane.hasFocus()
         if (detailPane.visibility != VISIBLE) spotKey = null
         val focusedAction = detailPane.findFocus()?.tag
@@ -804,7 +811,7 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
         // Keep focus on the toolbar while replacing focused detail controls.
         if (detailPane.hasFocus()) focusToolbar()
         detailPane.removeAllViews(); detailPane.background = null
-        page(tabs.firstOrNull { it.second == selectedTab }?.first ?: "Library", if (busy) "Loading details…" else "", busy)
+        page(tabTitle(), if (busy) "Loading details…" else note, busy)
         // The details page uses the spotlight for its backdrop, title and facts; the pane holds poster, plot and actions.
         spotKey = item.id; searchHandler.removeCallbacks(spotApply)
         spotTitle.text = item.title
@@ -824,8 +831,10 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
         val actions = LinearLayout(context)
         val start = makeButton(if (playing.isNotBlank()) "▶  Play · $playing" else "▶  Play / Resume", play).apply { tag = "library-play" }; actions.addView(start, LayoutParams(-2, dp(38)).apply { marginEnd = dp(10) })
         // The remote's Back button leaves this page, so the second action is the useful one: Watchlist.
-        val watch = makeButton(watchLabel(savedNow)) { favoriteAction?.invoke() }.apply { tag = "library-detail-watchlist" }
-        detailWatch = watch; actions.addView(watch, LayoutParams(-2, dp(38)))
+        if (watchlist) {
+            val watch = makeButton(watchLabel(savedNow)) { favoriteAction?.invoke() }.apply { tag = "library-detail-watchlist" }
+            detailWatch = watch; actions.addView(watch, LayoutParams(-2, dp(38)))
+        } else detailWatch = null
         saveTitle.isVisible = false
         copy.addView(actions, 0, LayoutParams(-1, dp(42)).apply { bottomMargin = dp(14) })
         if (versions.size > 1) {
@@ -854,6 +863,7 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
     private class Holder(val text: TextView) : RecyclerView.ViewHolder(text)
     private companion object {
         const val MAX_SOURCES = 6
+        const val SERVER_TAB = "jellyfin"
         const val HERO_COMPACT_DP = 44; const val HERO_SPOTLIGHT_DP = 200; const val HERO_SERIES_DP = 250; const val CATEGORY_WIDTH_DP = 200
         const val CHANNEL_WIDTH_DP = 230; const val DAY_WIDTH_DP = 130
         /** The panel's own left and right padding beside the main menu, plus the grid's padding. */

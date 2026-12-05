@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.69.0 — 2026-12-04
+
+- Library can show a Jellyfin server, or a service that answers as one such as AIOStreams (owner request, first stage). Settings › Playlists › Add Jellyfin server signs in with a Quick Connect code approved on a phone; only the sign-in it returns is kept, encrypted. The server gets its own Library tab with its Continue watching, Next up and Favorites, then each movie and show library. A series opens on its next unwatched season; a movie's page lists the versions this TV can play, in the server's own order, labelled by picture, sound and size. Play starts at the server's resume point, and what you watch is reported back so the server's lists stay in step.
+- Tests: a synthetic Jellyfin server covers Quick Connect, the rows, versions and playback reports.
+
 ## 0.68.7 — 2026-12-03
 
 - From start never seeks inside the provider's archive (found testing 0.68.6 on an onn 4K Pro). That provider's archive claimed a length of 18 hours, and a skip or a reconnect that sought in it waited at the same frame until it timed out. Skips, the timeline, Start over, a reconnect after a stall and reaching the end of a request now each ask for a new archive from the time wanted. Presses close together make one request. An Xtream archive starts on the whole minute, so a skip forward lands on the next minute, never behind. The controls count from the programme's start to the live edge instead of showing the archive's reported length.

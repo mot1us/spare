@@ -150,6 +150,14 @@ class SecureStore(private val context: Context) {
         val array = JSONArray(bytes.toString(Charsets.UTF_8)); List(array.length()) { Source.from(array.getJSONObject(it)) }
     } ?: emptyList()).also(Network::useSources)
     fun saveSources(sources: List<Source>) { Network.useSources(sources); write("sources.enc", JSONArray(sources.map { it.json() }).toString().toByteArray()) }
+    /** Jellyfin servers for Library (see [Jellyfin]): kept apart from playlists, so they never join the live lineup. */
+    fun jellyfinServers(): List<Source> = runCatching { read("jellyfin-servers.enc")?.let { bytes ->
+        val array = JSONArray(bytes.toString(Charsets.UTF_8)); List(array.length()) { Source.from(array.getJSONObject(it)) }.filter { it.kind == Jellyfin.KIND }.take(4)
+    } }.getOrNull() ?: emptyList()
+    fun saveJellyfinServers(servers: List<Source>) { if (servers.isEmpty()) delete("jellyfin-servers.enc") else write("jellyfin-servers.enc", JSONArray(servers.take(4).map { it.json() }).toString().toByteArray()) }
+    /** This installation's ID for Jellyfin servers, so each lists Spare as one device. */
+    val jellyfinDevice: String get() = preferences.getString("jellyfin-device", null)?.takeIf { it.matches(Regex("[a-f0-9-]{36}")) }
+        ?: java.util.UUID.randomUUID().toString().also { preferences.edit { putString("jellyfin-device", it) } }
     fun cache(source: Source, guide: Guide) { saveLineup(source, guide); cacheProgrammes(source, guide.programmes, System.currentTimeMillis()) }
     fun saveLineup(source: Source, guide: Guide, url: String = guideUrl(source)) {
         synchronized(cacheLock) {

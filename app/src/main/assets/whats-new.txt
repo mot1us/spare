@@ -3,6 +3,10 @@
 # "New: …" for something added, "Fixed: …" for a bug fix. Plain words, no technical detail.
 # scripts/version.py fails if the current version has no entry here.
 
+## 0.69.0
+New: Add a Jellyfin server in Settings › Playlists; its movies and shows get their own tab in Library.
+New: Server titles resume where you left off, and what you watch is sent back to the server.
+
 ## 0.68.7
 Fixed: Skipping and resuming in From start no longer gets stuck, and its timeline shows the programme.
 
