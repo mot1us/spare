@@ -3,6 +3,9 @@
 # "New: …" for something added, "Fixed: …" for a bug fix. Plain words, no technical detail.
 # scripts/version.py fails if the current version has no entry here.
 
+## 0.73.1
+Fixed: Library opens on your server's Home faster, and shows a loading bar instead of a blank screen.
+
 ## 0.73.0
 New: A server episode that won't play switches to your playlist's copy of the same episode.
 New: Copy your TV Watchlist to your server's Favorites from the server's Settings page.

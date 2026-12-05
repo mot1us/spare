@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.73.1 — 2026-12-05
+
+- Library opens on a media server's Home without a blank wait (owner report: "loading" with no animation for several seconds). Home's six lists (libraries, Continue watching, Next up, Coming up, Favorites, Recently watched) are read side by side instead of one after another; each took about half a second from the owner's server, so about three seconds became about one. Spare also reads them in the background about eight seconds after it starts, and right after a server is added, so Library opens filled and refreshes behind.
+- A Library page with nothing on screen yet shows the loading bar while it loads, whatever the loading animation setting.
+
 ## 0.73.0 — 2026-12-05
 
 - A server episode that will not play falls back to a playlist's copy of the same episode, as movies already did. While the episode starts, Spare looks for the show on the enabled playlists (same name, ignoring language and country tags; years within one), reads its episodes and keeps the one with the same season and episode number; up to six copies follow the server's own versions. The lookup never delays the start, and what you watch on a copy is still reported to the server as that episode.

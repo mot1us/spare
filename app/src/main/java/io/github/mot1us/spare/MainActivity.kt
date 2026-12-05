@@ -1430,6 +1430,8 @@ class MainActivity : Activity() {
         library = LibraryController(this, store, ::button, { sources.firstOrNull { it.id == browsePlaylist && it.enabled } ?: source }, { guide }, ::playOnDemand, ::closeLibrary, { id -> sources.firstOrNull { it.id == id && it.enabled } }, { channel -> owner(channel) }, ::enabledSources, { jellyfinServers.firstOrNull() })
         library.panel.navigation = { ++focusEpoch; (if (library.browsingCatchup) guideMode else libraryButton).requestFocus() }
         library.catchupClosed = ::returnToLiveChannel
+        // A media server's Home is read once live TV has settled, so Library opens on it without a wait.
+        handler.postDelayed({ if (!isFinishing && !isDestroyed) library.prefetchServerHome() }, 8000)
         library.historyMoved = ::scheduleEpg
         library.panel.channelMoved = ::scheduleEpg
         idleBrowse = IdleBrowse(this, workers.pool("idle-browse", background = true), library.repository) { scores ->
@@ -4856,7 +4858,7 @@ class MainActivity : Activity() {
         }
         poll()
     }
-    private fun jellyfinChanged() { library.jellyfinChanged() }
+    private fun jellyfinChanged() { library.jellyfinChanged(); library.prefetchServerHome() }
     private fun renderJellyfinPage(id: String, signedIn: Boolean = false) {
         val panel = settingsPanel ?: return
         val server = jellyfinServers.firstOrNull { it.id == id } ?: run { renderSettingsPage("Servers"); return }

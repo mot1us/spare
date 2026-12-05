@@ -314,6 +314,10 @@ lineup or the playlist list's channels.
   episodes or Home).
 - Next after a playlist copy of a server episode finds the copy's place in the server's
   episode list by season and episode number (`SeriesCopies.placeOf`).
+- Server Home (0.73.1) reads its six lists side by side (`readServerHome`, five reader
+  threads) and is read ahead eight seconds after start and when a server is added
+  (`prefetchServerHome`), so Library opens on it and refreshes behind. An empty page
+  shows the loading bar while busy, with or without the Nostalgia animation.
 - Copy TV Watchlist (0.73.0): a server's Settings page, when the TV has Watchlist titles on
   its enabled playlists, offers to add them to the server's Favorites; the sign-in note
   mentions it. Each title (each once across playlists and versions, at most 200) is

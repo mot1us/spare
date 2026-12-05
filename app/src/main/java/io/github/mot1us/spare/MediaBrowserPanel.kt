@@ -393,7 +393,7 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
         layoutParams = RecyclerView.LayoutParams(-1, dp(height)).apply { bottomMargin = dp(5) }
         setOnFocusChangeListener { _, active -> if (active) { ++focusEpoch; pending = null } }
     }
-    fun page(title: String, detail: String, busy: Boolean) { listBusy = busy && archive; heading.text = title; message.text = detail; loading.isVisible = busy && (archive || nostalgiaLoading && shownRows.isEmpty() && !shelvesShown && !detailPane.isVisible) }
+    fun page(title: String, detail: String, busy: Boolean) { listBusy = busy && archive; heading.text = title; message.text = detail; loading.isVisible = busy && (archive || shownRows.isEmpty() && !shelvesShown && !detailPane.isVisible) }
     fun confirmation(value: String) { message.text = value; message.announceForAccessibility(value) }
     @SuppressLint("NotifyDataSetChanged")
     /** [focusKey]: the row the cursor starts on. */

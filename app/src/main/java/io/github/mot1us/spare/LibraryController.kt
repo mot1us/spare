@@ -97,6 +97,8 @@ class LibraryController(private val activity: Activity, private val store: Secur
     val calendar = EpisodeCalendarPanel(activity, button, { calendarChosen(it) }, { closeCalendar() })
     private val calendarLister = Executors.newSingleThreadExecutor(namedThreads("library-calendar"))
     private val calendarReaders = Executors.newFixedThreadPool(3, namedThreads("library-calendar-shows"))
+    /** The server's Home lists, read side by side. */
+    private val serverReaders = Executors.newFixedThreadPool(5, namedThreads("library-server-home"))
     private var calendarEntries = emptyList<EpisodeCalendarPanel.Entry>()
     private val calendarSeries = mutableMapOf<String, OnDemand>()
     private var calendarState = Triple(0, 0, 0)
@@ -777,20 +779,50 @@ class LibraryController(private val activity: Activity, private val store: Secur
         }
         if (jellyfinLibraries.isNotEmpty()) show(jellyfinLibraries, null) else { panel.submit(emptyList()); panel.page(server.name, "Loading ${server.name}…", true) }
         request { request ->
-            val libraries = runCatching { Jellyfin.libraries(server) }
-            // The three personal rows change with every visit; they are read again each time the tab opens.
-            val personal = listOf(JF_CONTINUE to { Jellyfin.resume(server) }, JF_NEXT to { Jellyfin.nextUp(server) }, JF_UPCOMING to { Jellyfin.upcoming(server) },
-                JF_FAVORITES to { Jellyfin.favorites(server) }, JF_HISTORY to { Jellyfin.history(server) }).associate { (id, read) -> id to runCatching(read).getOrDefault(emptyList()) }
-            // Titles played or saved from the playlist itself (not as a server title's backup) stay on this TV.
-            val tv = selectedSource()?.let { selected -> personalShelves(selected, null, " · ${selected.name}", seeAll = true).mapKeys { JF_TV + it.key } }.orEmpty()
+            val home = readServerHome(server)
             ui(request) {
                 if (token != jellyfinHomeToken || kind != Jellyfin.KIND || jellyfinLibrary != null || parentSeries != null || detailItem != null) return@ui
-                // Coming up's See all opens the calendar.
-                personal.forEach { (id, items) -> jellyfinShelves[id] = CatalogShelves.Data(items.map { if (id == JF_UPCOMING) upcomingRow(server, it) else jellyfinRow(it) }, 0, busy = false, more = id == JF_UPCOMING) }
-                jellyfinTvRows = tv
-                libraries.getOrNull()?.let { found -> if (found != jellyfinLibraries) jellyfinShelves.keys.removeAll { it.startsWith(JF_LIBRARY) }; jellyfinLibraries = found }
-                show(jellyfinLibraries, libraries.exceptionOrNull()); if (libraries.isSuccess) Diagnostics.library("${server.name}: ${jellyfinLibraries.size} libraries")
+                keepServerHome(server, home)
+                show(jellyfinLibraries, home.libraries.exceptionOrNull())
             }
+        }
+    }
+    /** What Home shows from the server, read at once: the libraries, the personal rows and this TV's own rows. */
+    private class ServerHome(val libraries: Result<List<Jellyfin.Library>>, val personal: Map<String, List<OnDemand>>, val tv: Map<String, Pair<String, CatalogShelves.Data>>)
+    /** Reads the server's six Home lists side by side (each takes about half a second), not one after another. Off the UI thread. */
+    private fun readServerHome(server: Source): ServerHome {
+        val began = Timings.now()
+        // The personal rows change with every visit; they are read again each time Home opens.
+        val reads = listOf(JF_CONTINUE to { Jellyfin.resume(server) }, JF_NEXT to { Jellyfin.nextUp(server) }, JF_UPCOMING to { Jellyfin.upcoming(server) },
+            JF_FAVORITES to { Jellyfin.favorites(server) }, JF_HISTORY to { Jellyfin.history(server) })
+        val pending = reads.map { (id, read) -> id to serverReaders.submit(java.util.concurrent.Callable { runCatching(read).getOrDefault(emptyList()) }) }
+        val libraries = runCatching { Jellyfin.libraries(server) }
+        val personal = try {
+            pending.associate { (id, future) -> id to runCatching { future.get(60, java.util.concurrent.TimeUnit.SECONDS) }.getOrDefault(emptyList()) }
+        } finally { pending.forEach { it.second.cancel(true) } }
+        // Titles played or saved from the playlist itself (not as a server title's backup) stay on this TV.
+        val tv = selectedSource()?.let { selected -> personalShelves(selected, null, " · ${selected.name}", seeAll = true).mapKeys { JF_TV + it.key } }.orEmpty()
+        if (libraries.isSuccess) Diagnostics.library("${server.name}: Home read in ${"%.1f".format(java.util.Locale.ROOT, (Timings.now() - began) / 1000.0)} s")
+        return ServerHome(libraries, personal, tv)
+    }
+    private fun keepServerHome(server: Source, home: ServerHome) {
+        // Coming up's See all opens the calendar.
+        home.personal.forEach { (id, items) -> jellyfinShelves[id] = CatalogShelves.Data(items.map { if (id == JF_UPCOMING) upcomingRow(server, it) else jellyfinRow(it) }, 0, busy = false, more = id == JF_UPCOMING) }
+        jellyfinTvRows = home.tv
+        home.libraries.getOrNull()?.let { found -> if (found != jellyfinLibraries) jellyfinShelves.keys.removeAll { it.startsWith(JF_LIBRARY) }; jellyfinLibraries = found }
+        if (home.libraries.isSuccess) Diagnostics.library("${server.name}: ${jellyfinLibraries.size} libraries")
+    }
+    /**
+     * Reads the server's Home in the background (after Spare starts, or a server is added), so Library opens on it at
+     * once and only refreshes it. Nothing is shown; a Home opened meanwhile reads its own.
+     */
+    fun prefetchServerHome() {
+        val server = jellyfin() ?: return
+        if (jellyfinLibraries.isNotEmpty() || destroyed) return
+        val token = jellyfinHomeToken
+        worker.submit {
+            val home = runCatching { readServerHome(server) }.getOrNull() ?: return@submit
+            handler.post { if (!destroyed && token == jellyfinHomeToken && jellyfin()?.id == server.id && jellyfinLibraries.isEmpty() && home.libraries.isSuccess) keepServerHome(server, home) }
         }
     }
     /** A library's row reads its first titles when it scrolls into view. */
@@ -1648,7 +1680,7 @@ class LibraryController(private val activity: Activity, private val store: Secur
         parentSeries = null; detailItem = null; episodeList = emptyList(); playingEpisodes = emptyList()
         favoriteSource = ""; favoriteState = LibraryFavorites(); refreshTried.keys.removeAll { it.startsWith("$id:") }; repository.invalidate(id)
     }
-    fun destroy() { calendar.closeImages(); calendarLister.shutdownNow(); calendarReaders.shutdownNow(); leaveHistory(); historyWorker.shutdownNow(); refresher.shutdownNow(); wholeKeeper.shutdownNow(); repository.close(); cancelStart(); favoriteTask?.cancel(true); favoriteWorker.shutdownNow(); catalogImports.values.forEach { it.cancel(true) }; pageTask?.cancel(true); catalogReader.shutdownNow(); panel.closeImages(); disk.shutdown(); positions.shutdownNow(); destroyed = true; task?.cancel(true); worker.shutdownNow(); handler.removeCallbacksAndMessages(null) }
+    fun destroy() { calendar.closeImages(); calendarLister.shutdownNow(); calendarReaders.shutdownNow(); serverReaders.shutdownNow(); leaveHistory(); historyWorker.shutdownNow(); refresher.shutdownNow(); wholeKeeper.shutdownNow(); repository.close(); cancelStart(); favoriteTask?.cancel(true); favoriteWorker.shutdownNow(); catalogImports.values.forEach { it.cancel(true) }; pageTask?.cancel(true); catalogReader.shutdownNow(); panel.closeImages(); disk.shutdown(); positions.shutdownNow(); destroyed = true; task?.cancel(true); worker.shutdownNow(); handler.removeCallbacksAndMessages(null) }
     companion object {
         /** A failed background refresh is tried again after this long, at the next visit to the rows. */
         const val REFRESH_RETRY = 30 * 60000L
