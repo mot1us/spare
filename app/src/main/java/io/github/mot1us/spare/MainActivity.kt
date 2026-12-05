@@ -1469,6 +1469,7 @@ class MainActivity : Activity() {
         }
         library.panel.setPadding(dp(DOCK_INSET_DP), dp(18), dp(24), dp(18))
         root.addView(library.panel, FrameLayout.LayoutParams(-1, -1))
+        root.addView(library.calendar, FrameLayout.LayoutParams(-1, -1))
         root.addView(navigationRail, FrameLayout.LayoutParams(dp(NavigationRail.NARROW_DP), -1, Gravity.START).apply { marginStart = dp(14); topMargin = dp(18); bottomMargin = dp(14) })
         dockHint = View(this).apply {
             tag = "navigation-handle"; contentDescription = "Left for navigation"; isClickable = true

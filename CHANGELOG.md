@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.72.0 — 2026-12-05
+
+- An episodes calendar (owner request), laid out like the Sports calendar. With a media server added, Home has a Calendar button, and Coming up's See all opens it too. It reads every episode with an air date of your server Favorites and the shows in Next up and Continue watching (up to 40 shows, three at a time, kept for 30 minutes), so past and coming episodes fill the month. Each day counts its episodes, the chosen day lists them with their code, name, time and whether you watched them, and OK opens the show; Back returns to the calendar, then Home.
+- A premiere given as a date without a time (midnight UTC) stays on its own day instead of moving to the evening before west of Greenwich; this also fixes Coming up's days.
+- Without a media server there is no calendar (owner decision: the playlist gives no air dates, and nothing about your shows leaves the TV); Up next keeps marking new episodes.
+
 ## 0.71.0 — 2026-12-04
 
 - One Library home (owner request): the tab line is Home, Movies and Series. Home holds your lists, so Up next, Watchlist and Continue watching are no longer tabs of their own; each Home row's See all opens its full page, and Back returns to Home.

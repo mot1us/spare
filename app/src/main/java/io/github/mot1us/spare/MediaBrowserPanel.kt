@@ -169,6 +169,10 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
         setPadding(dp(8), dp(8), dp(8), dp(8)); setOnClickListener { click() }
     }
     private val refreshButton = iconButton(R.drawable.ic_refresh, "Refresh", refresh).apply { tag = "library-refresh" }
+    /** Opens the calendar of the server's episodes; shown on Home when a media server fills it. */
+    var calendarAction: (() -> Unit)? = null
+    private val calendarButton = button("Calendar") { calendarAction?.invoke() }.apply { tag = "library-calendar"; visibility = GONE; maxLines = 1 }
+    fun calendarShown(value: Boolean) { calendarButton.isVisible = value && !archive }
     private val searchButton = iconButton(R.drawable.ic_search, "Search") {
         if (archive) { search.requestFocus(); (context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager).showSoftInput(search, InputMethodManager.SHOW_IMPLICIT) }
         else globalSearch?.invoke(search.text.toString())
@@ -189,7 +193,7 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
             sectionControls.add(button(title) { selectTab(key); hideKeyboard(); mode(key) }.apply { tag = "library-tab:$key" })
         }
         sectionControls.add(archiveHome)
-        val actions = listOf<View>(sortButton, saveTitle, markWatched, searchButton, refreshButton)
+        val actions = listOf<View>(calendarButton, sortButton, saveTitle, markWatched, searchButton, refreshButton)
         sectionControls.forEach { control -> control.textSize = 13f; tabStrip.addView(control, LayoutParams(-2, dp(34)).apply { marginEnd = dp(4) }) }
         tabStrip.addView(View(context), LayoutParams(0, 1, 1f))
         actions.forEach { control -> tabStrip.addView(control, LayoutParams(if (control is ImageButton) dp(36) else -2, dp(34)).apply { marginStart = dp(6) }) }

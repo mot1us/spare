@@ -3,6 +3,10 @@
 # "New: …" for something added, "Fixed: …" for a bug fix. Plain words, no technical detail.
 # scripts/version.py fails if the current version has no entry here.
 
+## 0.72.0
+New: With a media server, Home has a Calendar of your shows' episodes, past and coming, laid out like Sports.
+New: OK on an episode in the calendar opens its show; Back returns to the calendar.
+
 ## 0.71.0
 New: Library opens on Home: Continue watching, Up next and your Watchlist in one place, then Movies and Series.
 New: With a media server, Home shows its Continue watching, Next up, Coming up, Favorites and Recently watched.

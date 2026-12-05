@@ -235,6 +235,14 @@ lineup or the playlist list's channels.
   those catalogs are already in memory. Every list row has See all, which opens the list's
   page; Back returns to Home. When Library reopens and Home would be empty, it shows Movies
   instead (and tries Home again next time); choosing Home explains what will fill it.
+- Calendar (0.72.0): with a server, Home's Calendar button (and Coming up's See all) opens a
+  month grid like the Sports calendar. It lists every episode with a premiere date of the
+  server Favorites plus the shows in Next up and Continue watching (up to 40 shows, read three
+  at a time and shown as they arrive, kept 30 minutes or until the server changes). A premiere
+  at exactly midnight UTC is a date without a time and stays on that day; any other time is
+  shown in the TV's time zone. OK on an episode opens its show; Back returns to the calendar,
+  then Home. Without a server there is no calendar (the playlist gives no air dates, and show
+  names are not sent to any schedule service); Up next keeps marking new episodes.
 - A server's movie or series can be added to or removed from the server's Favorites
   (`POST`/`DELETE /Users/{user}/FavoriteItems/{id}`); the button says Favorites.
 - A series opens on the season of its first unwatched episode, with the server's resume
@@ -263,7 +271,7 @@ lineup or the playlist list's channels.
 - The token goes only in the `X-Emby-Authorization` header, or in a stream link the
   server itself builds for a file it streams; it is never logged.
 
-Later: a calendar of upcoming episodes, playlist copies of episodes as backups, matching
+Later: playlist copies of episodes as backups, matching
 by IMDb/TMDB ID where the provider gives one, and offering to copy the TV's Watchlist to a
 newly added server.
 
@@ -314,3 +322,5 @@ establishes an exhaustive current provider inventory.
 - 2026-12-04 (0.71.0): One Library home with the lists; a server fills it and keeps Favorites
   (`JellyfinTest`, `aJellyfinServerHasItsOwnLibraryTabAndPlaybackIsReportedToIt`,
   `libraryHomeLeadsWithContinueWatchingAndWatchlistAndCountsFrames`, `upNextOffersTheNextEpisodeOfAStartedSeries`).
+- 2026-12-05 (0.72.0): The episodes calendar for a server's shows (`EpisodeAirsTest`,
+  `aJellyfinServerHasItsOwnLibraryTabAndPlaybackIsReportedToIt`).

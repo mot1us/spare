@@ -1206,6 +1206,22 @@ class SpareDeviceTest {
                 scenario.onActivity { a -> val tile = a.window.decorView.findViewWithTag<View>("library-shelf:jf-upcoming").findViewWithTag<View>("library-item:jf:e3")
                     assertTrue(tile.contentDescription.toString(), tile.contentDescription.toString().startsWith("Fixture Server Show. S1 E3 · "))
                     assertTrue(tile.contentDescription.toString(), tile.contentDescription.toString().contains("Mar 4") || tile.contentDescription.toString().contains("Mar 5")) }
+                // The calendar lists the shows' episodes by day; OK opens the show, and Back returns to the calendar, then Home.
+                click(scenario, "library-calendar")
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("episode-calendar-item:jf:e2")?.isShown == true }
+                scenario.onActivity { a -> val view = a.window.decorView
+                    assertEquals("Fixture Server Show. S1 E2 · Chapter 2", view.findViewWithTag<View>("episode-calendar-item:jf:e2").contentDescription.toString())
+                    assertTrue(view.findViewWithTag<android.widget.Button>("episode-calendar-day:${java.time.LocalDate.now()}").text.toString().contains("Today · 1"))
+                    assertEquals("1 show", view.findViewWithTag<TextView>("episode-calendar-status").text.toString())
+                }
+                waitFor(scenario) { text(scenario, "episode-calendar-day-status").startsWith("1 episode") }
+                device.waitForIdle(); Thread.sleep(500); device.takeScreenshot(File(context.getExternalFilesDir(null), "jellyfin-calendar.png"))
+                scenario.onActivity { it.window.decorView.findViewWithTag<View>("episode-calendar-item:jf:e2").performClick() }
+                waitFor(scenario) { a -> a.window.decorView.findViewWithTag<View>("library-item:jf:e2")?.isShown == true && a.window.decorView.findViewWithTag<View>("episode-calendar")?.isShown == false }
+                device.pressBack()
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("episode-calendar-item:jf:e2")?.isShown == true }
+                device.pressBack()
+                waitFor(scenario) { a -> a.window.decorView.findViewWithTag<View>("episode-calendar")?.isShown == false && a.window.decorView.findViewWithTag<View>("library-shelves")?.isShown == true }
                 scenario.onActivity { a -> a.window.decorView.findViewWithTag<RecyclerView>("library-shelves").scrollToPosition(4) }
                 waitFor(scenario) { a -> a.window.decorView.findViewWithTag<View>("library-shelf:jf-history")?.findViewWithTag<View>("library-item:jf:e1") != null }
                 scenario.onActivity { a -> a.window.decorView.findViewWithTag<RecyclerView>("library-shelves").scrollToPosition(5) }
@@ -9254,7 +9270,9 @@ class SpareDeviceTest {
             """{"Id":"$id","Type":"$type","Name":"$name","ProductionYear":2011,"RunTimeTicks":36000000000,"Overview":"$name, a fixture.","ProviderIds":{"Imdb":"tt0000${id.length}01"},"ImageTags":{"Primary":"p$id"}$extra}"""
         private val jellyfinMovie get() = jellyfinItem("mv1", "Movie", "Fixture Server Film", ""","UserData":{"PlaybackPositionTicks":30000000,"Played":false}""")
         private val jellyfinSeries get() = jellyfinItem("s1", "Series", "Fixture Server Show")
-        private fun jellyfinEpisode(n: Int) = jellyfinItem("e$n", "Episode", "Chapter $n", ""","ParentIndexNumber":1,"IndexNumber":$n,"SeriesId":"s1","SeriesName":"Fixture Server Show","UserData":{"Played":${n == 1}}""")
+        // Chapter 2 airs today (a date without a time) and chapter 1 a week earlier, so the calendar has them on this month's grid.
+        private fun jellyfinEpisode(n: Int) = jellyfinItem("e$n", "Episode", "Chapter $n", ""","ParentIndexNumber":1,"IndexNumber":$n,"SeriesId":"s1","SeriesName":"Fixture Server Show",""" +
+            """"PremiereDate":"${java.time.LocalDate.now().minusDays((2L - n) * 7)}T00:00:00.000Z","UserData":{"Played":${n == 1}}""")
         private fun jellyfinSource(id: String, path: String, codec: String, height: Int, range: String) =
             """{"Id":"$id","Protocol":"Http","Path":"$base$path","Size":${height * 10_000_000L},"MediaStreams":[{"Type":"Video","Codec":"$codec","Height":$height,"Width":${height * 16 / 9},"VideoRangeType":"$range"},{"Type":"Audio","Codec":"eac3","Channels":6,"DisplayTitle":"DD+ 5.1","IsDefault":true}]}"""
         /** The fixture server's answer to a Jellyfin call; null answers 204. */
