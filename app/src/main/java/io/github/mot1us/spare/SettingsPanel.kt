@@ -97,7 +97,9 @@ class SettingsPanel(context: Context, private val render: (String) -> Unit, priv
         controls.add(view); content.addView(view, LayoutParams(-1, dp(heightDp)))
     }
     /** [wide] pages (editors, reports) use the help column too; their description sits above the rows. */
+    fun hideKeyboard() { (context.getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager).hideSoftInputFromWindow(windowToken, 0) }
     fun page(title: String, description: String, wide: Boolean = false) {
+        hideKeyboard()
         // Keep focus on a stable content container while replacing a focused option.
         // Otherwise Android can enter a different navigation page during the render.
         val inside = content.hasFocus()
@@ -135,13 +137,24 @@ class SettingsPanel(context: Context, private val render: (String) -> Unit, priv
         }
         content.addView(text, LayoutParams(-1, -2))
     }
+    /** Large text to read from across the room, such as a sign-in code. */
+    fun large(message: String, identifier: String? = null) { content.addView(label(message, 34f).apply { tag = identifier; typeface = AppFont.face(true); letterSpacing = 0.08f; setPadding(0, dp(4), 0, dp(14)) }, LayoutParams(-1, -2)) }
     fun note(message: String, identifier: String? = null) { content.addView(label(message, 12f).apply { tag = identifier; setTextColor(Color.LTGRAY); setPadding(0, dp(4), 0, dp(14)) }, LayoutParams(-1, -2)) }
-    fun input(title: String, value: String, hint: String): EditText {
+    /**
+     * A text field. [address] fields take a web address: no autocorrect or suggestions, room for a long one, and the
+     * keyboard's Go key runs [done]. The keyboard closes whenever the page changes.
+     */
+    fun input(title: String, value: String, hint: String, address: Boolean = false, done: (() -> Unit)? = null): EditText {
         note(title)
         val field = EditText(context).apply {
             tag = "settings-input:$title"; setText(value); this.hint = hint; setSingleLine(); setSelectAllOnFocus(true)
             setTextColor(Color.WHITE); setHintTextColor(Color.LTGRAY); textSize = 15f
-            filters = arrayOf(android.text.InputFilter.LengthFilter(80))
+            if (address) {
+                inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI or android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_GO or android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI
+            }
+            if (done != null) setOnEditorActionListener { _, _, _ -> hideKeyboard(); done(); true }
+            filters = arrayOf(android.text.InputFilter.LengthFilter(if (address) 300 else 80))
             setOnKeyListener { _, key, event -> if (key == KeyEvent.KEYCODE_DPAD_UP || key == KeyEvent.KEYCODE_DPAD_DOWN) {
                 if (event.action == KeyEvent.ACTION_DOWN) controls[(controls.indexOf(this) + if (key == KeyEvent.KEYCODE_DPAD_UP) -1 else 1).coerceIn(controls.indices)].requestFocus(); true
             } else false }

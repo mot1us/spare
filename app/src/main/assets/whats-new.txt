@@ -3,6 +3,12 @@
 # "New: …" for something added, "Fixed: …" for a bug fix. Plain words, no technical detail.
 # scripts/version.py fails if the current version has no entry here.
 
+## 0.70.0
+New: With a Jellyfin server added, Library opens on it; your playlists' copies of a movie are a backup version.
+New: Search shows a server's movies and shows first. Servers have their own page in Settings.
+Fixed: A server title that stops with HTTP 404 tries again, then another version. Controls show where it plays from.
+Fixed: A movie's versions open in a list with full names, and the server address no longer autocorrects.
+
 ## 0.69.0
 New: Add a Jellyfin server in Settings › Playlists; its movies and shows get their own tab in Library.
 New: Server titles resume where you left off, and what you watch is sent back to the server.

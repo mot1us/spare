@@ -213,11 +213,14 @@ A Jellyfin server, or a service that answers as one (such as a self-hosted AIOSt
 with its Jellyfin endpoint), is a Library source of its own. It never joins the live
 lineup or the playlist list's channels.
 
-- Settings › Playlists › Add Jellyfin server takes the address and signs in with Quick
+- Settings › Servers › Add Jellyfin server (its own page since 0.70.0) takes the address and signs in with Quick
   Connect: Spare shows the server's code (and a QR code of the address), checks every
   3 seconds for up to 5 minutes, then keeps only the user ID and access token, encrypted
   (`jellyfin-servers.enc`). No password is entered on the TV. One server for now; its
-  page can allow or refuse plain-HTTP links and remove it.
+  page can allow or refuse plain-HTTP links and remove it. The address field has no
+  autocorrect, Go asks for the code, and the keyboard closes on every page change.
+- A server is Library's main source (0.70.0): its tab leads the tab line, and Library
+  opens on it the first time after Spare starts or a server is added.
 - Library gains a tab named after the server: Continue watching, Next up and Favorites
   from the server, then one row per movie or show library (music, photos, books and
   Live TV are left out). A row's See all opens the library's first 300 titles.
@@ -226,16 +229,29 @@ lineup or the playlist list's channels.
   server's own order (so the service's sorting and filters stand); Dolby Vision without
   a fallback layer needs a Dolby Vision display and decoder. Play starts the first one
   at the server's resume point. Versions are labelled from their streams (resolution,
-  range, codec, sound, size), never from decorated names.
+  range, codec, sound, size), never from decorated names. Versions (0.70.0) opens every
+  version as a full-width list; Back returns to the page with the cursor on Versions.
+- Playlists are a backup (0.70.0): a server movie's versions are followed by the same
+  movie from the enabled Xtream playlists' saved catalogs, matched by cleaned-up name and
+  year, labelled with the playlist. Play falls back to the best of them when no server
+  version can play here; a backup starts at the server's resume point and is not
+  reported to the server.
+- A server version that fails is asked for once more (a debrid resolver answered 404 and
+  then redirected a moment later), then the next version plays from the same point, then
+  the playlists' copies; an established stream that drops without an HTTP error reconnects
+  as usual. Only a version whose picture started is reported. The player's controls name
+  the source: "From <server> · <version>" or "From <playlist>".
+- Search (0.70.0) asks the server too. Its movies and shows lead the results; a playlist
+  movie with the same name and year, or a series with the same name, is folded into the
+  server's card rather than shown again.
 - Playback is reported to the server (`/Sessions/Playing`, `Progress` with the 10-second
   save, `Stopped`), so its Continue watching and Next up follow. Server titles are not
   written to the TV's own viewing history or Watchlist; their links can carry the sign-in.
 - The token goes only in the `X-Emby-Authorization` header, or in a stream link the
   server itself builds for a file it streams; it is never logged.
 
-Later stages: one Versions picker that also offers the provider's VOD copy of the same
-title (matched by IMDb/TMDB ID, then name and year), Search across servers and playlists,
-and two-way favorites and watched marks.
+Later: playlist copies of episodes as backups, matching by IMDb/TMDB ID where the
+provider gives one, and two-way favorites and watched marks.
 
 ## Verification and limits
 
@@ -278,3 +294,6 @@ establishes an exhaustive current provider inventory.
 - 2026-12-04 (0.69.0): A Jellyfin server added with Quick Connect gets its own Library tab, and
   playback is reported to it (`JellyfinTest`, `aJellyfinServerIsAddedWithAQuickConnectCode`,
   `aJellyfinServerHasItsOwnLibraryTabAndPlaybackIsReportedToIt`).
+- 2026-12-04 (0.70.0): The server leads Library and Search, playlist copies are backup versions, and
+  versions open in a list (`aJellyfinServerHasItsOwnLibraryTabAndPlaybackIsReportedToIt`,
+  `aMovieListedInSeveralVersionsShowsOnceAndItsDetailsOfferEachVersion`).

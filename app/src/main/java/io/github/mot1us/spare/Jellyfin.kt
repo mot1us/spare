@@ -165,10 +165,13 @@ object Jellyfin {
     }
 
     data class Report(val server: Source, val item: String, val version: String, val session: String)
-    private val reports = java.util.Collections.synchronizedMap(object : LinkedHashMap<String, Report>() { override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Report>?) = size > 40 })
+    private val reports = java.util.Collections.synchronizedMap(object : LinkedHashMap<String, Report>() { override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Report>?) = size > 200 })
     /** Remembers which server playback of a version link reports to; [report] finds it again when that link plays. */
-    fun remember(url: String, report: Report) { reports[url] = report }
+    private val labels = java.util.Collections.synchronizedMap(object : LinkedHashMap<String, String>() { override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > 200 })
+    fun remember(url: String, report: Report, label: String = "") { reports[url] = report; if (label.isNotBlank()) labels[url] = label }
     fun report(url: String): Report? = reports[url]
+    /** The version's label ("4K · HDR10 · …") for a link played from a server. */
+    fun label(url: String): String = labels[url].orEmpty()
     fun started(report: Report, position: Long) = playing(report, "/Sessions/Playing", position, false)
     fun progress(report: Report, position: Long, paused: Boolean) = playing(report, "/Sessions/Playing/Progress", position, paused)
     fun stopped(report: Report, position: Long) = playing(report, "/Sessions/Playing/Stopped", position, false)

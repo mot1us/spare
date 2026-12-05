@@ -20,6 +20,7 @@ import androidx.core.view.isVisible
 import androidx.leanback.widget.BaseGridView
 import androidx.leanback.widget.VerticalGridView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
 
@@ -187,10 +188,11 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
     private var archive = false
     init {
         orientation = VERTICAL; tag = "library-panel"; visibility = GONE; setPadding(dp(24), dp(18), dp(24), dp(18)); background = GuideTheme.guideBackground()
+        // A media server is Library's main source, so its tab leads.
+        sectionControls.add(serverTab)
         tabs.forEach { (title, key) ->
             sectionControls.add(button(title) { selectTab(key); hideKeyboard(); mode(key) }.apply { tag = "library-tab:$key" })
         }
-        sectionControls.add(serverTab)
         sectionControls.add(archiveHome)
         val actions = listOf<View>(sortButton, saveTitle, markWatched, searchButton, refreshButton)
         sectionControls.forEach { control -> control.textSize = 13f; tabStrip.addView(control, LayoutParams(-2, dp(34)).apply { marginEnd = dp(4) }) }
@@ -725,7 +727,7 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
         categories.adapter?.notifyItemRangeChanged(0, categoryNames.size + 1); rows.adapter?.notifyItemRangeChanged(0, shownRows.size); shelves.refreshTiles()
     }
     fun allowArtworkHttp(value: Boolean) { artworkHttp = value; shelves.http = value }
-    fun browse() { ++detailGeneration; detailPane.visibility = GONE; body.visibility = VISIBLE; titleLine.visibility = VISIBLE; showSearchBox(); updateBrowseControls(); spotKey = null; spotMode() }
+    fun browse() { versionsShown = null; ++detailGeneration; detailPane.visibility = GONE; body.visibility = VISIBLE; titleLine.visibility = VISIBLE; showSearchBox(); updateBrowseControls(); spotKey = null; spotMode() }
     /** Spotlight shows in poster grids and on a details page; plain lists (episodes, archive) keep the compact header. */
     private fun spotMode() {
         val on = !archive && (detailPane.isVisible || (body.isVisible && (grid || seriesSpot != null)))
@@ -801,8 +803,15 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
      * [versions]: a movie the provider lists more than once (4K Dolby Vision, 4K, HD…) names each version under the
      * actions, best first; [playing] is the one Play starts.
      */
+    /** The details page on screen, kept so the versions list can be opened over it and closed back to it. */
+    private var shownDetail: (() -> Unit)? = null
+    private var versionsShown: (() -> Unit)? = null
     fun detail(item: OnDemand, makeButton: (String, () -> Unit) -> Button, play: () -> Unit, busy: Boolean, versions: List<Pair<String, () -> Unit>> = emptyList(), playing: String = "",
         watchlist: Boolean = true, note: String = "") {
+        shownDetail = { detail(item, makeButton, play, busy, versions, playing, watchlist, note) }
+        // New versions arriving while the list is open refresh the list rather than closing it.
+        if (versionsShown != null && spotKey == item.id && detailPane.isVisible && versions.size > 1) { showVersions(item, makeButton, versions, playing); return }
+        versionsShown = null
         val restore = detailPane.visibility != VISIBLE || detailPane.hasFocus()
         if (detailPane.visibility != VISIBLE) spotKey = null
         val focusedAction = detailPane.findFocus()?.tag
@@ -838,16 +847,35 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
         saveTitle.isVisible = false
         copy.addView(actions, 0, LayoutParams(-1, dp(42)).apply { bottomMargin = dp(14) })
         if (versions.size > 1) {
-            // Every version stays one press away, so Dolby Vision (or a smaller copy for a slow connection) can be chosen by hand.
-            val row = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL; tag = "library-versions" }
-            row.addView(label(12f).apply { text = "Versions"; setTextColor(Color.LTGRAY); setPadding(0, 0, dp(12), 0) }, LayoutParams(-2, -2))
-            versions.take(6).forEachIndexed { index, (name, choose) ->
-                row.addView(makeButton(name, choose).apply { tag = "library-version:$index" }, LayoutParams(-2, dp(34)).apply { marginEnd = dp(8) })
-            }
-            copy.addView(row, 1, LayoutParams(-1, dp(40)).apply { bottomMargin = dp(12) })
+            // Every version is one press away in its own list, so Dolby Vision (or a smaller copy for a slow connection) can be chosen by hand.
+            val pick = makeButton("Versions · ${versions.size}") { showVersions(item, makeButton, versions, playing) }.apply { tag = "library-versions" }
+            actions.addView(pick, 1, LayoutParams(-2, dp(38)).apply { marginEnd = dp(10) })
         }
         hero.addView(copy, LayoutParams(0, -2, 1f)); detailPane.addView(hero, LayoutParams(-1, 0, 1f))
         if (restore) (detailPane.findViewWithTag<View>(focusedAction) ?: start).requestFocus()
+    }
+    /** Every version of the title, one full line each, in the order given; OK plays one, Back returns to the details. */
+    private fun showVersions(item: OnDemand, makeButton: (String, () -> Unit) -> Button, versions: List<Pair<String, () -> Unit>>, playing: String) {
+        val focused = (detailPane.findFocus()?.tag as? String)?.takeIf { it.startsWith("library-version:") }
+        versionsShown = { showVersions(item, makeButton, versions, playing) }
+        if (detailPane.hasFocus()) focusToolbar()
+        detailPane.removeAllViews()
+        val list = LinearLayout(context).apply { orientation = VERTICAL; tag = "library-version-list" }
+        list.addView(label(13f).apply { text = "${versions.size} versions · OK plays one · Back returns"; setTextColor(Color.LTGRAY); setPadding(0, 0, 0, dp(10)) }, LayoutParams(-1, -2))
+        versions.forEachIndexed { index, (name, choose) ->
+            list.addView(makeButton(if (name == playing) "▶  $name" else name, choose).apply {
+                tag = "library-version:$index"; gravity = Gravity.START or Gravity.CENTER_VERTICAL; isAllCaps = false; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+                setPadding(dp(16), 0, dp(16), 0)
+            }, LayoutParams(-1, dp(40)).apply { bottomMargin = dp(6) })
+        }
+        detailPane.addView(ScrollView(context).apply { isFillViewport = false; addView(list, LayoutParams(-1, -2)) }, LayoutParams(-1, 0, 1f))
+        val target = focused ?: "library-version:${versions.indexOfFirst { it.first == playing }.coerceAtLeast(0)}"
+        list.findViewWithTag<View>(target)?.requestFocus()
+    }
+    /** Back on the versions list returns to the details page with the cursor on Versions. */
+    fun closeVersions(): Boolean {
+        if (versionsShown == null || !detailPane.isVisible) { versionsShown = null; return false }
+        versionsShown = null; shownDetail?.invoke(); detailPane.findViewWithTag<View>("library-versions")?.requestFocus(); return true
     }
     fun pauseImages() { rememberAnchor(); searchHandler.removeCallbacks(searchLater); searchHandler.removeCallbacks(spotApply); ++focusEpoch; pending = null; spotKey = null; images.pause(); backdrops.pause() }
     /** Frame times are counted only while Library is actually on screen (see [LibraryFrames]). */

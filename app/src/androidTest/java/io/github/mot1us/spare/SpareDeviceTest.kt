@@ -1122,14 +1122,17 @@ class SpareDeviceTest {
                 waitFor(scenario) { a -> a.window.decorView.findViewWithTag<RecyclerView>("library-items").let { it.isShown && it.adapter?.itemCount == 1 } && a.window.decorView.findViewWithTag<View>("library-item:movie:9001")?.isShown == true }
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("library-item:movie:9001").performClick() }
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("library-versions")?.isShown == true }
+                scenario.onActivity { a -> assertEquals("▶  Play · 4K", a.window.decorView.findViewWithTag<TextView>("library-play").text.toString()); assertEquals("Versions · 3", a.window.decorView.findViewWithTag<TextView>("library-versions").text.toString()) }
+                scenario.onActivity { it.window.decorView.findViewWithTag<View>("library-versions").performClick() }
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("library-version:0")?.isShown == true }
                 scenario.onActivity { a -> val view = a.window.decorView
                     assertEquals("Fixture Heroes (2011)", view.findViewWithTag<TextView>("library-spot-title").text.toString())
                     // The emulator has no Dolby Vision display, so the 4K copy leads and Dolby Vision is last, still one press away.
-                    assertEquals(listOf("4K", "Standard", "4K Dolby Vision"), (0..2).map { view.findViewWithTag<TextView>("library-version:$it").text.toString() })
-                    assertEquals("▶  Play · 4K", view.findViewWithTag<TextView>("library-play").text.toString())
+                    assertEquals(listOf("▶  4K", "Standard", "4K Dolby Vision"), (0..2).map { view.findViewWithTag<TextView>("library-version:$it").text.toString() })
+                    assertTrue("The version Play starts has the cursor", view.findViewWithTag<View>("library-version:0").hasFocus())
                 }
                 assertTrue(Diagnostics.report(), "3 versions · Play starts 4K" in Diagnostics.report())
-                device.takeScreenshot(File(context.getExternalFilesDir(null), "library-versions.png"))
+                device.waitForIdle(); Thread.sleep(800); device.takeScreenshot(File(context.getExternalFilesDir(null), "library-versions.png"))
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("library-version:2").performClick() }
                 waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.currentMediaItem?.localConfiguration?.uri?.path == "/movie/test/test-secret/9001.mp4" }
             } } finally { store.saveSources(emptyList()); store.removeCache(source) }
@@ -1144,10 +1147,18 @@ class SpareDeviceTest {
             try { ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player != null }
                 scenario.onActivity { MainActivity::class.java.getDeclaredMethod("playbackMenu").apply { isAccessible = true }.invoke(it) }
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("settings-option:Add playlist") != null }
+                // Servers have their own Settings page; Playlists lists only playlists.
+                scenario.onActivity { a -> assertNull(a.window.decorView.findViewWithTag<View>("settings-option:Add Jellyfin server"))
+                    MainActivity::class.java.getDeclaredMethod("renderSettingsPage", String::class.java).apply { isAccessible = true }.invoke(a, "Servers") }
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("settings-option:Add Jellyfin server") != null }
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("settings-option:Add Jellyfin server").performClick() }
                 waitFor(scenario) { it.window.decorView.findViewWithTag<android.widget.EditText>("settings-input:Server address") != null }
                 scenario.onActivity { a ->
+                    // A web address: no autocorrect turning one word into another, and Go asks for the code.
+                    val field = a.window.decorView.findViewWithTag<android.widget.EditText>("settings-input:Server address")
+                    assertTrue(field.inputType and android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0)
+                    assertEquals(android.text.InputType.TYPE_TEXT_VARIATION_URI, field.inputType and android.text.InputType.TYPE_MASK_VARIATION)
                     a.window.decorView.findViewWithTag<android.widget.EditText>("settings-input:Server address").setText("${server.base}/jf/web")
                     a.window.decorView.findViewWithTag<View>("settings-option:Get a code").performClick()
                 }
@@ -1172,14 +1183,19 @@ class SpareDeviceTest {
         FixtureServer(jellyfin = true, parallelClients = true, longVideo = true).use { server ->
             val source = Source(name = "Library fixture", kind = "xtream", url = server.base, username = "test", password = "test-secret", allowHttp = true)
             store.saveSources(listOf(source)); store.active = source.id; store.bindProvider(source)
-            store.saveJellyfinServers(listOf(Source(name = "Fixture Jellyfin", kind = Jellyfin.KIND, url = "${server.base}/jf", username = "u1", password = "fixture-token", allowHttp = true)))
+            val jellyfinServer = Source(name = "Fixture Jellyfin", kind = Jellyfin.KIND, url = "${server.base}/jf", username = "u1", password = "fixture-token", allowHttp = true)
+            store.saveJellyfinServers(listOf(jellyfinServer))
+            // The playlist has the server's movie too: it becomes a backup version, and Search shows the movie once, as the server's.
+            LibraryCatalog(store).run { Writer(source, "movie").run { append(listOf(OnDemand("movie:9101", "Fixture Server Film (2011)", "Category 1", "${server.base}/movie/test/test-secret/9101.ts", "movie", added = 1_700_000_000L))); finish(mapOf("1" to "Fixture cinema")) }; close() }
             fun text(scenario: ActivityScenario<MainActivity>, tag: String): String { var value = ""; scenario.onActivity { value = it.window.decorView.findViewWithTag<TextView>(tag)?.text?.toString().orEmpty() }; return value }
             fun click(scenario: ActivityScenario<MainActivity>, tag: String) { waitFor(scenario) { it.window.decorView.findViewWithTag<View>(tag)?.isShown == true }; scenario.onActivity { it.window.decorView.findViewWithTag<View>(tag).performClick() } }
             try { ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.let { p -> p.repeatMode = Player.REPEAT_MODE_ONE; p.isPlaying } == true }
                 device.pressBack(); waitFor(scenario) { channelList(it)?.hasFocus() == true }
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("library").performClick() }
-                click(scenario, "library-tab:jellyfin")
+                // With a server added, Library opens on it, and its tab leads.
+                waitFor(scenario) { a -> a.window.decorView.findViewWithTag<View>("library-tab:jellyfin")?.isSelected == true }
+                scenario.onActivity { a -> val tab = a.window.decorView.findViewWithTag<View>("library-tab:jellyfin"); assertEquals(0, (tab.parent as ViewGroup).indexOfChild(tab)) }
                 // Continue watching, Next up and Favorites from the server, then its movie library (Live TV is left out).
                 waitFor(scenario) { a -> listOf("jf-continue", "jf-next").all { a.window.decorView.findViewWithTag<View>("library-shelf:$it") != null } &&
                     a.window.decorView.findViewWithTag<RecyclerView>("library-shelves").adapter?.itemCount == 4 }
@@ -1200,17 +1216,36 @@ class SpareDeviceTest {
                 scenario.onActivity { a -> a.window.decorView.findViewWithTag<View>("library-shelf:jf-continue").findViewWithTag<View>("library-item:jf:mv1").performClick() }
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("library-versions")?.isShown == true }
                 scenario.onActivity { a -> val view = a.window.decorView
-                    assertEquals(listOf("4K · HDR10 · HEVC · DD+ 5.1 · 21.6 GB", "1080p · H.264 · DD+ 5.1 · 10.8 GB"), (0..1).map { view.findViewWithTag<TextView>("library-version:$it").text.toString() })
-                    assertNull(view.findViewWithTag<View>("library-version:2"))
                     assertNull("Server titles have no local Watchlist", view.findViewWithTag<View>("library-detail-watchlist"))
                     assertEquals("▶  Play · 4K · HDR10 · HEVC · DD+ 5.1 · 21.6 GB", view.findViewWithTag<TextView>("library-play").text.toString())
                 }
+                scenario.onActivity { it.window.decorView.findViewWithTag<View>("library-versions").performClick() }
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("library-version:0")?.isShown == true }
+                scenario.onActivity { a -> val view = a.window.decorView
+                    // The server's versions in its order, then the playlist's copy of the same movie as a backup.
+                    assertEquals(listOf("▶  4K · HDR10 · HEVC · DD+ 5.1 · 21.6 GB", "1080p · H.264 · DD+ 5.1 · 10.8 GB", "Standard · Library fixture"),
+                        (0..2).map { view.findViewWithTag<TextView>("library-version:$it").text.toString() })
+                    assertNull(view.findViewWithTag<View>("library-version:3"))
+                }
+                // Back closes the list and returns to the page, with the cursor on Versions.
+                device.pressBack()
+                waitFor(scenario) { a -> a.window.decorView.findViewWithTag<View>("library-versions")?.hasFocus() == true && a.window.decorView.findViewWithTag<View>("library-version:0") == null }
+                scenario.onActivity { it.window.decorView.findViewWithTag<View>("library-versions").performClick() }
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("library-version:0")?.isShown == true }
+
                 assertTrue(text(scenario, "library-status"), text(scenario, "library-status").contains("Resume at 0:03"))
                 device.waitForIdle(); Thread.sleep(800); device.takeScreenshot(File(context.getExternalFilesDir(null), "jellyfin-movie.png"))
-                click(scenario, "library-version:1")
-                // It plays the chosen version from the server's resume point, and tells the server.
+                // Play starts the server's first version. Its link fails (as a resolver still finding the file does), is asked
+                // for once more, then the next version plays from the server's resume point, and the server is told.
+                device.pressBack()
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("library-versions")?.hasFocus() == true }
+                click(scenario, "library-play")
                 waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.currentMediaItem?.localConfiguration?.uri?.path == "/jf-video/standard.ts" }
                 waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.let { p -> p.isPlaying && p.currentPosition >= 2_500 } == true }
+                assertEquals(2, server.requests["/jf-video/hdr.ts"])
+                // The controls say where it plays from.
+                scenario.onActivity { a -> MainActivity::class.java.getDeclaredMethod("showDemandControls").apply { isAccessible = true }.invoke(a) }
+                waitFor(scenario) { text(scenario, "on-demand-quality") == "From Fixture Jellyfin · 1080p · H.264 · DD+ 5.1 · 10.8 GB" }
                 waitFor(scenario, 30_000) { server.jellyfinCalls.any { it.first == "POST /Sessions/Playing" } }
                 val started = org.json.JSONObject(server.jellyfinCalls.first { it.first == "POST /Sessions/Playing" }.second)
                 assertEquals("mv1", started.getString("ItemId")); assertEquals("v3", started.getString("MediaSourceId")); assertEquals("fixture-session", started.getString("PlaySessionId"))
@@ -1219,6 +1254,20 @@ class SpareDeviceTest {
                 // Leaving the title (or reaching its end) reports it stopped.
                 scenario.onActivity { MainActivity::class.java.getDeclaredMethod("stopDemandToLibrary").apply { isAccessible = true }.invoke(it) }
                 waitFor(scenario) { server.jellyfinCalls.any { it.first == "POST /Sessions/Playing/Stopped" } }
+                // Search: the server's movie leads, and the playlist's copy of it is not a second card.
+                scenario.onActivity { a -> MainActivity::class.java.getDeclaredMethod("closeLibrary").apply { isAccessible = true }.invoke(a) }
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("search")?.isShown == true }
+                scenario.onActivity {
+                    it.window.decorView.findViewWithTag<View>("search").performClick()
+                    it.window.decorView.findViewWithTag<EditText>("guide-search-input").setText("Fixture Server")
+                }
+                scenario.onActivity { it.window.decorView.findViewWithTag<View>("search-kind:vod").performClick() }
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("search-result:${jellyfinServer.id}:jf:mv1") != null }
+                Thread.sleep(1500)
+                scenario.onActivity { a -> assertNull("One card for the movie", a.window.decorView.findViewWithTag<View>("search-result:movie:9101")) }
+                assertTrue(server.jellyfinCalls.any { it.first == "GET /Users/u1/Items" && it.second.isEmpty() })
+                scenario.onActivity { it.window.decorView.findViewWithTag<View>("search-result:${jellyfinServer.id}:jf:mv1").performClick() }
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("library-versions")?.isShown == true && text(scenario, "library-spot-title") == "Fixture Server Film" }
             } } finally { store.saveSources(emptyList()); store.removeCache(source); store.saveJellyfinServers(emptyList()) }
         }
     }
@@ -1251,11 +1300,13 @@ class SpareDeviceTest {
                 scenario.onActivity { a -> assertEquals("Still one card after every source answered", 1, grid(a).adapter?.itemCount) }
                 scenario.onActivity { a -> grid(a).getChildAt(0).performClick() }
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("library-versions")?.isShown == true }
+                scenario.onActivity { a -> assertEquals("▶  Play · 4K", a.window.decorView.findViewWithTag<TextView>("library-play").text.toString()) }
+                scenario.onActivity { it.window.decorView.findViewWithTag<View>("library-versions").performClick() }
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("library-version:0")?.isShown == true }
                 scenario.onActivity { a -> val view = a.window.decorView
                     val names = (0..3).map { view.findViewWithTag<TextView>("library-version:$it")?.text?.toString() }
                     // The part-watched 4K copy is the one Play resumes; the second playlist's copy is one more version.
-                    assertEquals(listOf("4K", "Standard", "Standard · Second fixture", "4K Dolby Vision"), names)
-                    assertEquals("▶  Play · 4K", view.findViewWithTag<TextView>("library-play").text.toString())
+                    assertEquals(listOf("▶  4K", "Standard", "Standard · Second fixture", "4K Dolby Vision"), names)
                 }
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("library-version:2").performClick() }
                 waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.currentMediaItem?.localConfiguration?.uri?.path == "/movie/other/other-secret/7001.mp4" }
@@ -7723,6 +7774,9 @@ class SpareDeviceTest {
                 Thread.sleep(1000)
                 scenario.onActivity { assertNull("One card for the movie on both playlists", it.window.decorView.findViewWithTag<View>("search-result:${b.id}:movie:42")) }
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("search-result:movie:42").performClick() }
+                waitFor(scenario) { it.window.decorView.findViewWithTag<TextView>("library-versions")?.text?.toString() == "Versions · 2" }
+                scenario.onActivity { it.window.decorView.findViewWithTag<View>("library-versions").performClick() }
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("library-version:0")?.isShown == true }
                 waitFor(scenario) { it.window.decorView.findViewWithTag<TextView>("library-version:1")?.text?.toString()?.endsWith("· ${b.name}") == true }
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("library-version:1").performClick() }
                 waitFor(scenario) { activity ->
@@ -9368,7 +9422,7 @@ class SpareDeviceTest {
                         if (path == "/channel1.ts" && transientLiveFailures.getAndUpdate { count -> (count - 1).coerceAtLeast(0) } > 0) {
                             output.write("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray()); output.flush(); return@use
                         }
-                        val status = if (outage != 0 && (path.startsWith("/live/") || path.startsWith("/timeshift/"))) "$outage Unavailable" else if (archiveStatus != 0 && path.startsWith("/timeshift/")) "$archiveStatus Unavailable" else if (path == "/segment.ts" && (requests[path] ?: 0) <= transientSegmentErrors) "$transientSegmentStatus Temporary" else if (missingStatus != 0 && path in setOf("/live/test/test-secret/2.ts", "/live/test/test-secret/2.m3u8")) "$missingStatus Missing" else if ((failCategories && target.contains("get_live_categories")) || (fallbackHls && path == "/live/test/test-secret/1.ts")) "404 Not Found" else "200 OK"
+                        val status = if (outage != 0 && (path.startsWith("/live/") || path.startsWith("/timeshift/"))) "$outage Unavailable" else if (archiveStatus != 0 && path.startsWith("/timeshift/")) "$archiveStatus Unavailable" else if (path == "/segment.ts" && (requests[path] ?: 0) <= transientSegmentErrors) "$transientSegmentStatus Temporary" else if (missingStatus != 0 && path in setOf("/live/test/test-secret/2.ts", "/live/test/test-secret/2.m3u8")) "$missingStatus Missing" else if ((failCategories && target.contains("get_live_categories")) || (fallbackHls && path == "/live/test/test-secret/1.ts") || jellyfin && path == "/jf-video/hdr.ts") "404 Not Found" else "200 OK"
                         val length = if (stalled && path == "/channel1.ts" || unseekableArchive && path.startsWith("/timeshift/") || hugeCatalog > 0 && target.contains("get_vod_streams") && !target.contains("category_id")) "" else "Content-Length: ${body.size}\r\n"
                         output.write("HTTP/1.1 $status\r\nContent-Type: $mime\r\n${length}Connection: close\r\n\r\n".toByteArray())
                         if (stalled && path == "/channel1.ts") {

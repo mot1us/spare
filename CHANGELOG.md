@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.70.0 — 2026-12-04
+
+- A media server is now Library's main source (owner request). Its tab comes first and Library opens on it. A server movie's page also offers the same movie from your playlists (matched by name and year) as a backup version, and Play falls back to it when none of the server's versions can play on this TV. Search shows the server's movies and shows first, and a playlist copy of a title the server has is no longer a second card.
+- A movie's versions are one press away in a list of their own, one full line each, instead of a row of buttons that cut off long names (seen on an onn 4K Pro with a server's 4K remuxes). Back returns to the page.
+- A server episode in Continue watching could stop with HTTP 404 (owner report): the service's link answered 404 while it found the file and worked a moment later. A server version that fails is now asked for once more; if it fails again, the next version plays from the same point, then the playlists' copies. The server hears only about the version that actually plays.
+- The player's controls say where a title plays from: the server and its version, or the playlist.
+- Servers have their own Settings page instead of sitting under Playlists.
+- Adding a server: the address field no longer autocorrects (it turned "aiostreams" into "airstreams"), the keyboard's Go key asks for the code, and the keyboard closes so the code shows in full, in large type.
+
 ## 0.69.0 — 2026-12-04
 
 - Library can show a Jellyfin server, or a service that answers as one such as AIOStreams (owner request, first stage). Settings › Playlists › Add Jellyfin server signs in with a Quick Connect code approved on a phone; only the sign-in it returns is kept, encrypted. The server gets its own Library tab with its Continue watching, Next up and Favorites, then each movie and show library. A series opens on its next unwatched season; a movie's page lists the versions this TV can play, in the server's own order, labelled by picture, sound and size. Play starts at the server's resume point, and what you watch is reported back so the server's lists stay in step.
