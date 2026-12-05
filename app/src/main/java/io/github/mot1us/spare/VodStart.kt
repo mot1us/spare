@@ -21,6 +21,8 @@ object VodStart {
     private fun clean(value: String) = quality.replace(year.replace(dashYear.replace(prefix.replace(value, ""), ""), ""), "").trim(' ', '-', ':', '|', '(', ')', '[', ']')
     private val releaseYear = Regex("(?:19|20)[0-9]{2}")
     internal fun release(item: OnDemand) = releaseYear.find(item.year)?.value ?: year.find(item.title)?.groupValues?.get(1) ?: dashYear.find(item.title)?.groupValues?.get(1).orEmpty()
+    /** The name to ask a server for: no country, quality or year ("EN - 4K: A Film (2011)" → "A Film"). */
+    internal fun plainName(item: OnDemand) = clean(item.title).replace(Regex("\\s{2,}"), " ").ifBlank { item.title.trim() }
     fun titleKey(item: OnDemand): String {
         val stamp = release(item)
         val value = clean(item.title)

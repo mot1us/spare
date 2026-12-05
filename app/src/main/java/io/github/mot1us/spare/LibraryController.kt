@@ -168,6 +168,31 @@ class LibraryController(private val activity: Activity, private val store: Secur
         editFavorites(selected) { state -> state.save(item, enabled).let { if (enabled && episodes != null) it.update(item, episodes, System.currentTimeMillis()) else it } }
         panel.confirmation((if (enabled) "Added to Watchlist · " else "Removed from Watchlist · ") + item.title)
     }
+    /** Movies and series saved to the Watchlist on this TV's playlists, each once. Reads small saved files. */
+    fun tvWatchlist(): List<OnDemand> =
+        WatchlistCopy.titles(playlists().filter { it.enabled }.map { runCatching { store.libraryFavorites(it) }.getOrDefault(LibraryFavorites()) })
+    /**
+     * Adds the TV's Watchlist to [server]'s Favorites (the TV keeps its own). [done] gets how many the server now lists
+     * and the titles it does not have; it fails only when the server answered none of the searches.
+     */
+    fun copyWatchlist(server: Source, done: (Result<Pair<Int, List<OnDemand>>>) -> Unit) {
+        favoriteWorker.submit {
+            val result = runCatching {
+                val titles = tvWatchlist().take(200); var added = 0; val missing = ArrayList<OnDemand>(); var failure: Throwable? = null; var answered = 0
+                titles.forEach { saved ->
+                    if (destroyed) return@submit
+                    val found = runCatching { Jellyfin.search(server, WatchlistCopy.query(saved), 20) }.onFailure { failure = it }.getOrNull() ?: run { missing.add(saved); return@forEach }
+                    answered++
+                    val match = WatchlistCopy.match(saved, found)
+                    if (match != null && (Jellyfin.isFavorite(match.id) || runCatching { Jellyfin.setFavorite(server, match.id, true) }.getOrDefault(false))) added++ else missing.add(saved)
+                }
+                if (answered == 0 && failure != null) throw failure!!
+                added to missing.toList()
+            }
+            result.onSuccess { (added, missing) -> Diagnostics.library("Watchlist copied to ${server.name} · $added added, ${missing.size} not found") }
+            handler.post { if (!destroyed) { jellyfinShelves.remove(JF_FAVORITES); presentFavorites(); done(result) } }
+        }
+    }
     /** Saves to the server's Favorites, so its Home row (and other apps signed in to it) show the change. */
     private fun toggleServerFavorite(item: OnDemand) {
         val server = jellyfin() ?: return
@@ -945,12 +970,48 @@ class LibraryController(private val activity: Activity, private val store: Secur
     private fun providerCopies(item: OnDemand): List<OnDemand> {
         if (item.kind != "movie") return emptyList()
         backupsFor[item.id]?.let { return it }
-        // The playlists' matching keys a movie by its cleaned-up name and year (see [MovieVersions.work]).
+        // The playlists match a movie by its IMDb/TMDB id, or by its cleaned-up name and year (see [MovieVersions.work]).
         val probe = item.copy(id = "movie:0")
         val found = playlists().filter { it.enabled && it.kind == "xtream" }.flatMap { playlist ->
             runCatching { repository.cached(playlist, "movie"); repository.sameMovie(playlist, probe).map { it.copy(playlistId = playlist.id) } }.getOrDefault(emptyList())
         }
         return MovieVersions.order(found, DolbyVision.supported(panel.context)).take(20).also { backupsFor[item.id] = it; if (backupsFor.size > 100) backupsFor.keys.firstOrNull()?.let(backupsFor::remove) }
+    }
+    /**
+     * A server episode's copies on the playlists: the same show (by name, years within one) and the same season and episode.
+     * Asks each playlist for the show's episodes, so it runs off the UI thread and never before a server episode starts.
+     */
+    private fun providerEpisodeCopies(item: OnDemand): List<OnDemand> {
+        if (item.kind != "episode") return emptyList()
+        backupsFor[item.id]?.let { return it }
+        val name = Jellyfin.knownSeriesName(item) ?: return emptyList()
+        if (item.season <= 0 || item.episode <= 0) return emptyList()
+        val show = OnDemand("series:0", name, "", kind = "series")
+        var unanswered = false
+        val found = playlists().filter { it.enabled && it.kind == "xtream" }.flatMap { playlist ->
+            val shows = runCatching { repository.cached(playlist, "series"); repository.sameSeries(playlist, show) }.getOrDefault(emptyList())
+            shows.take(3).mapNotNull { series ->
+                runCatching { SeriesCopies.episodeAt(VodCatalog.episodes(playlist, series), item.season, item.episode) }
+                    .onFailure { unanswered = true }.getOrNull()?.copy(playlistId = playlist.id)
+            }
+        }.distinctBy { it.url }.take(6)
+        // A playlist that did not answer may have it next time; one that answered without it will not.
+        if (found.isNotEmpty() || !unanswered) { backupsFor[item.id] = found; if (backupsFor.size > 100) backupsFor.keys.firstOrNull()?.let(backupsFor::remove) }
+        return found
+    }
+    /** Looks for a server episode's playlist copies while it plays and adds them to what to try if it will not play. */
+    private fun findEpisodeBackups(server: Source, item: OnDemand, versions: Jellyfin.Versions) {
+        if (item.kind != "episode" || backupsFor.containsKey(item.id)) return
+        worker.submit {
+            val copies = runCatching { providerEpisodeCopies(item) }.getOrDefault(emptyList())
+            if (copies.isEmpty() || destroyed) return@submit
+            reportBackups(server, item, versions, copies)
+            Diagnostics.library("${server.name} episode · ${counted(copies.size, "playlist copy", "playlist copies")} as backup")
+            handler.post {
+                val (title, chain) = fallbacks
+                if (title == item.id) fallbacks = title to (chain + copies.filter { copy -> chain.none { it.url == copy.url } })
+            }
+        }
     }
     /** Plays a playlist's copy of a server title from where the server says it was left. */
     private fun playBackup(item: OnDemand, copy: OnDemand, fromStart: Boolean = false) {
@@ -999,6 +1060,7 @@ class LibraryController(private val activity: Activity, private val store: Secur
                 val rest = playable.filter { it.id != chosen.id }.map { item.copy(url = it.url, playlistId = server.id) }
                 val backups = backupsFor[item.id] ?: runCatching { providerCopies(item) }.getOrDefault(emptyList())
                 fallbacks = item.id to (rest + backups); reportBackups(server, item, versions, backups)
+                findEpisodeBackups(server, item, versions)
                 // An episode started from a row (Continue watching, Next up) learns its series' episodes, so Next works.
                 val list = if (item.kind != "episode" || episodes.any { it.id == item.id }) episodes
                     else runCatching { Jellyfin.episodes(server, Jellyfin.seriesOf(item, server)) }.getOrDefault(emptyList())

@@ -61,7 +61,9 @@ class LibraryCatalog(private val store: SecureStore) {
          */
         private val first: IntArray = IntArray(keys.size) { it }, private val next: IntArray = IntArray(keys.size) { -1 },
         /** False for an index saved before versions were grouped; [LibraryCatalog] groups it again in the background. */
-        val grouped: Boolean = true) {
+        val grouped: Boolean = true,
+        /** Hashes of the titles' IMDb/TMDB ids, sorted, and each one's position: a server title finds its copies by id. */
+        private val externalHashes: LongArray = LongArray(0), private val externalAt: IntArray = IntArray(0)) {
         val size get() = keys.size
         /** Titles per category, each movie once however many of its versions the category holds. */
         val counts: Map<String, Int> = HashMap<String, Int>().also { counts ->
@@ -95,6 +97,16 @@ class LibraryCatalog(private val store: SecureStore) {
             for (pos in ids.indices) if (ids[pos] == number) return pos
             return -1
         }
+        /** Positions of the titles with this IMDb ("tt…") or TMDB ("tmdb:…") id; an index saved before 0.73.0 has none. */
+        fun external(id: String): List<Int> {
+            if (!numbered.containsMatchIn(id) || externalHashes.isEmpty()) return emptyList()
+            val hash = externalHash(id); var at = java.util.Arrays.binarySearch(externalHashes, hash)
+            if (at < 0) return emptyList()
+            while (at > 0 && externalHashes[at - 1] == hash) at--
+            val found = ArrayList<Int>(2)
+            while (at < externalHashes.size && externalHashes[at] == hash && found.size < 32) { found.add(externalAt[at]); at++ }
+            return found
+        }
         /** Positions whose matching key (see [Title.canonical]) has this hash; the caller checks the titles themselves. */
         fun canonical(key: String): List<Int> { val hash = key.hashCode(); return (0 until size).filter { canonical[it] == hash }.takeLast(64) }
         /** Keep just enough positions for each shelf, in the same order as the full stable sort, one version of each movie. */
@@ -122,28 +134,31 @@ class LibraryCatalog(private val store: SecureStore) {
         fun bytes(gen: String): ByteArray {
             val out = java.io.ByteArrayOutputStream(size * 64)
             java.io.DataOutputStream(out).use { data ->
-                data.writeInt(if (grouped) 3 else 2); data.writeUTF(gen); data.writeInt(size)
+                data.writeInt(if (grouped) 4 else 2); data.writeUTF(gen); data.writeInt(size)
                 for (pos in 0 until size) {
                     data.writeUTF(keys[pos]); data.writeInt(canonical[pos]); data.writeUTF(cats[pos]); data.writeLong(added[pos]); data.writeFloat(rating[pos])
                     if (grouped) { data.writeLong(ids[pos]); data.writeInt(first[pos]) }
                 }
+                if (grouped) { data.writeInt(externalHashes.size); for (i in externalHashes.indices) { data.writeLong(externalHashes[i]); data.writeInt(externalAt[i]) } }
             }
             return out.toByteArray()
         }
         companion object {
-            /** Version 2 files (before 0.52.0) have no versions: the index reads with [grouped] false. */
+            /** Version 2 files (before 0.52.0) have no versions: the index reads with [grouped] false. Version 3 (before 0.73.0) has no ids. */
             fun read(bytes: ByteArray, gen: String): Index? = runCatching {
                 java.io.DataInputStream(bytes.inputStream()).use { data ->
-                    val version = data.readInt(); require(version == 2 || version == 3); if (data.readUTF() != gen) return@runCatching null
+                    val version = data.readInt(); require(version in 2..4); if (data.readUTF() != gen) return@runCatching null
                     val size = data.readInt(); require(size in 0..500_000)
                     val builder = Builder(size)
                     repeat(size) { at ->
                         builder.add(data.readUTF().take(256), data.readInt(), data.readUTF().take(128), data.readLong(), data.readFloat().takeIf { it.isFinite() } ?: 0f)
-                        if (version == 3) { builder.identify(at, data.readLong()); builder.join(at, data.readInt()) }
+                        if (version >= 3) { builder.identify(at, data.readLong()); builder.join(at, data.readInt()) }
                     }
-                    builder.build(grouped = version == 3)
+                    if (version == 4) { val count = data.readInt(); require(count in 0..size); repeat(count) { builder.external(data.readLong(), data.readInt()) } }
+                    builder.build(grouped = version >= 3)
                 }
             }.getOrNull()
+            internal fun externalHash(id: String) = hash("id:$id")
             private fun hash(text: String): Long {
                 var value = -0x340d631b7bdddcdbL
                 for (char in text) { value = value xor char.code.toLong(); value *= 0x100000001b3L }
@@ -170,6 +185,7 @@ class LibraryCatalog(private val store: SecureStore) {
             private val keys = ArrayList<String>(capacity); private val cats = ArrayList<String>(capacity)
             private var canonical = IntArray(capacity); private var added = LongArray(capacity); private var rating = FloatArray(capacity)
             private var ids = LongArray(capacity); private var parent = IntArray(capacity)
+            private var externalHashes = LongArray(0); private var externalAt = IntArray(0); private var externals = 0
             private val shared = HashMap<String, String>()
             private val works = LongIntMap()
             val size get() = keys.size
@@ -177,6 +193,7 @@ class LibraryCatalog(private val store: SecureStore) {
                 val at = keys.size
                 add(title.key, title.canonical.hashCode(), title.category, title.added, title.rating)
                 identify(at, title.id.substringAfter(':').toLongOrNull() ?: 0L)
+                title.externalId.takeIf { numbered.containsMatchIn(it) }?.let { external(externalHash(it), at) }
                 if (versions) for (key in versionKeys(title)) { val other = works.putIfAbsent(key, at); if (other >= 0) join(at, other) }
             }
             fun add(key: String, canonicalHash: Int, category: String, date: Long, score: Float) {
@@ -185,6 +202,11 @@ class LibraryCatalog(private val store: SecureStore) {
                 keys.add(key); cats.add(shared.getOrPut(category) { category }); canonical[at] = canonicalHash; added[at] = date; rating[at] = score; parent[at] = at
             }
             internal fun identify(at: Int, id: Long) { ids[at] = id }
+            internal fun external(hash: Long, at: Int) {
+                if (at !in 0 until keys.size) return
+                if (externals == externalHashes.size) { val grown = maxOf(16, externals * 2); externalHashes = externalHashes.copyOf(grown); externalAt = externalAt.copyOf(grown) }
+                externalHashes[externals] = hash; externalAt[externals] = at; externals++
+            }
             private fun root(position: Int): Int {
                 var top = position; while (parent[top] != top) top = parent[top]
                 var at = position; while (parent[at] != top) { val up = parent[at]; parent[at] = top; at = up }
@@ -200,7 +222,9 @@ class LibraryCatalog(private val store: SecureStore) {
                 val count = size
                 val first = IntArray(count) { root(it) }; val next = IntArray(count) { -1 }; val last = IntArray(count) { -1 }
                 for (pos in 0 until count) { val top = first[pos]; if (top != pos && last[top] >= 0) next[last[top]] = pos; last[top] = pos }
-                return Index(keys.toTypedArray(), canonical.copyOf(count), cats.toTypedArray(), added.copyOf(count), rating.copyOf(count), ids.copyOf(count), first, next, grouped)
+                val order = (0 until externals).sortedWith(compareBy<Int> { externalHashes[it] }.thenBy { externalAt[it] })
+                return Index(keys.toTypedArray(), canonical.copyOf(count), cats.toTypedArray(), added.copyOf(count), rating.copyOf(count), ids.copyOf(count), first, next, grouped,
+                    LongArray(order.size) { externalHashes[order[it]] }, IntArray(order.size) { externalAt[order[it]] })
             }
         }
         /** Work key → first position, without boxing: a 130,000-title catalog adds up to two keys a title. */
@@ -354,14 +378,34 @@ class LibraryCatalog(private val store: SecureStore) {
      * Only a catalog already in memory is read (Search loads every enabled playlist's).
      */
     fun sameMovie(source: Source, item: OnDemand): List<OnDemand> {
-        val work = MovieVersions.work(item) ?: return emptyList(); val key = work.substringBefore('|')
+        val work = MovieVersions.work(item); val key = work?.substringBefore('|')
+        if (work == null && item.externalId.isBlank()) return emptyList()
         val snapshot = memory(source, "movie")?.takeIf { it.whole && it.dbScope != null && it.dbGen != null } ?: return emptyList()
         val index = indexOf(snapshot) ?: return emptyList()
-        val candidates = ArrayList<Int>()
-        for (pos in 0 until index.size) { if (index.keys[pos].contains(key)) { candidates.add(pos); if (candidates.size == 64) break } }
+        // The same IMDb/TMDB id finds a copy under another name; every version of it comes too.
+        val byId = index.external(item.externalId).flatMap(index::members).distinct()
+        val candidates = LinkedHashSet<Int>(byId)
+        if (key != null) for (pos in 0 until index.size) { if (index.keys[pos].contains(key)) { candidates.add(pos); if (candidates.size >= 64 + byId.size) break } }
         if (candidates.isEmpty()) return emptyList()
-        return store.catalogDb.titlesAt(snapshot.dbScope!!, snapshot.dbGen!!, candidates).filter { available(source, it.id) }
-            .map { title -> title.item(source).let { it.copy(category = snapshot.label(it.category)) } }.filter { MovieVersions.work(it) == work }
+        val titles = store.catalogDb.titlesAt(snapshot.dbScope!!, snapshot.dbGen!!, candidates.toList())
+        // Titles reached by id stay, with the versions grouped with them (one version may not give the id).
+        val viaId = titles.take(byId.size).filter { SearchTitles.sameId(item, it.item(source)) }.let { if (it.isEmpty()) emptySet() else titles.take(byId.size).mapTo(HashSet()) { title -> title.id } }
+        return titles.filter { available(source, it.id) }
+            .map { title -> title.item(source).let { it.copy(category = snapshot.label(it.category)) } }
+            .filter { copy -> copy.id in viaId || work != null && MovieVersions.work(copy) == work }
+    }
+    /** The playlist's listings of the show [series] names (any country tag; years within one), for a server episode's backup. */
+    fun sameSeries(source: Source, series: OnDemand): List<OnDemand> {
+        val key = SeriesCopies.name(series).takeIf { it.length >= 2 }
+        if (key == null && series.externalId.isBlank()) return emptyList()
+        val snapshot = memory(source, "series")?.takeIf { it.whole && it.dbScope != null && it.dbGen != null } ?: return emptyList()
+        val index = indexOf(snapshot) ?: return emptyList()
+        val candidates = LinkedHashSet<Int>(index.external(series.externalId))
+        val byId = candidates.size
+        if (key != null) for (pos in 0 until index.size) { if (index.keys[pos].contains(key)) { candidates.add(pos); if (candidates.size >= 64 + byId) break } }
+        if (candidates.isEmpty()) return emptyList()
+        return store.catalogDb.titlesAt(snapshot.dbScope!!, snapshot.dbGen!!, candidates.toList()).filter { available(source, it.id) }
+            .map { title -> title.item(source).let { it.copy(category = snapshot.label(it.category)) } }.filter { SearchTitles.sameId(series, it) || SeriesCopies.same(series, it) }
     }
     /** How many titles to say a catalog has: each movie once, however many versions the provider lists. */
     /** Never reads the database (it is called on the UI thread): a catalog without its index in memory gives its entry count. */

@@ -10,11 +10,13 @@ internal object SearchTitles {
         val shows = found.filter { it.kind == "series" }.map(SeriesCopies::name).filter { it.length >= 2 }.toSet()
         return found.filterNot { it.kind == "movie" && it.genre.trim().startsWith("24/7") && SeriesCopies.name(it) in shows }
     }
+    /** The same IMDb or TMDB entry, whatever each calls it: names differ more than these do ("Episode IV – A New Hope"). */
+    fun sameId(a: OnDemand, b: OnDemand) = a.externalId.any { it in '1'..'9' } && a.externalId == b.externalId
     /**
-     * Whether a playlist's [copy] is a title [server] listed. A movie matches on its name and year; a copy that gives no
-     * year matches when the server lists only one movie of that name.
+     * Whether a playlist's [copy] is a title [server] listed. The same IMDb or TMDB entry matches; otherwise a movie
+     * matches on its name and year, and a copy that gives no year matches when the server lists only one movie of that name.
      */
-    fun covered(server: List<OnDemand>, copy: OnDemand): Boolean = when (copy.kind) {
+    fun covered(server: List<OnDemand>, copy: OnDemand): Boolean = server.any { it.kind == copy.kind && sameId(it, copy) } || when (copy.kind) {
         "series" -> server.any { it.kind == "series" && SeriesCopies.same(it, copy) }
         "movie" -> MovieVersions.work(copy)?.let { work ->
             val movies = server.filter { it.kind == "movie" }.mapNotNull { MovieVersions.work(it.copy(id = "movie:0")) }

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.73.0 — 2026-12-05
+
+- A server episode that will not play falls back to a playlist's copy of the same episode, as movies already did. While the episode starts, Spare looks for the show on the enabled playlists (same name, ignoring language and country tags; years within one), reads its episodes and keeps the one with the same season and episode number; up to six copies follow the server's own versions. The lookup never delays the start, and what you watch on a copy is still reported to the server as that episode.
+- Playlist copies are found by their IMDb or TMDB id too, where the provider gives one, so a movie the server and the playlist name differently ("Episode IV – A New Hope" and "A New Hope") is still a backup, and Search folds it into the server's card. Catalogs saved by earlier versions find copies by id after their next update.
+- Copy TV Watchlist: a server's Settings page offers to add the movies and series saved to this TV's Watchlist to the server's Favorites, so they show on its Home. Each title is matched by its id, or by its name and year when only one server title fits; the TV keeps its own list, and Spare says how many were added and how many the server does not have. Signing in to a server mentions it when the TV has a Watchlist.
+
 ## 0.72.1 — 2026-12-05
 
 - Server titles start sooner and no longer look stuck while they open (owner report: "really slow to start"). On an onn 4K Pro a 4K movie took about 3.5 s from Play to the picture, and in that time the last live channel's picture stayed under the movie's controls, with a Play button and "Duration unavailable". The picture is now black while a title opens, and the controls say "Starting at 0:48…" with Pause.

@@ -32,4 +32,12 @@ class SeriesCopiesTest {
         assertEquals(listOf("one", "two · 1", "two · Reality", "two · 4K"), SeriesCopies.names(copies) { it.playlistId })
         assertEquals(listOf("two · Standard", "two · 4K"), SeriesCopies.names(listOf(copies[1], copies[3])) { it.playlistId })
     }
+    @Test fun aServerEpisodeFindsTheSameSeasonAndEpisodeInAPlaylistList() {
+        fun episode(id: Int, season: Int, number: Int, url: String = "https://fixture.invalid/$id.mkv") = OnDemand("episode:$id", "Episode $number", "Season $season", url, kind = "episode", season = season, episode = number)
+        val entries = listOf(episode(1, 1, 1), episode(2, 1, 2), episode(3, 2, 1), episode(4, 2, 2, url = ""))
+        assertEquals("episode:3", SeriesCopies.episodeAt(entries, 2, 1)?.id)
+        assertEquals(null, SeriesCopies.episodeAt(entries, 2, 2)) // no address to play
+        assertEquals(null, SeriesCopies.episodeAt(entries, 3, 1))
+        assertEquals(null, SeriesCopies.episodeAt(entries, 0, 1)) // the server gave no numbers
+    }
 }

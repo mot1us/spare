@@ -254,6 +254,8 @@ object Jellyfin {
     /** The series an episode belongs to, enough to open its episodes. */
     fun seriesOf(episode: OnDemand, server: Source) = OnDemand(episode.seriesId, seriesName(episode), server.name, kind = "series", playlistId = server.id, poster = episode.poster, backdrop = episode.backdrop)
     fun seriesName(episode: OnDemand) = seriesNames[episode.seriesId] ?: episode.title
+    /** The series name the server gave with this episode, or null when it gave none (the episode title is no stand-in for it). */
+    fun knownSeriesName(episode: OnDemand): String? = seriesNames[episode.seriesId]
     private fun image(server: Source, id: String, type: String, tag: String, size: Int, width: Boolean = false): String {
         if (!idPattern.matches(id)) return ""
         val url = "${server.url}/Items/${encode(id)}/Images/$type?${if (width) "maxWidth" else "maxHeight"}=$size&quality=90&tag=${encode(tag.take(64))}"

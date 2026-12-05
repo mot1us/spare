@@ -479,6 +479,7 @@ class MainActivity : Activity() {
             if (value != null && jellyfinReport == null) Jellyfin.report(value.url)?.let { jellyfinReport = it; jellyfinStarted = false }
         }
     private var jellyfinServers = emptyList<Source>()
+    private var copyingWatchlist = false
     private var demandPosition = 0L
     private var demandPaused = false
     private var demandSavedAt = 0L
@@ -4861,7 +4862,20 @@ class MainActivity : Activity() {
         val server = jellyfinServers.firstOrNull { it.id == id } ?: run { renderSettingsPage("Servers"); return }
         panel.page(server.name, "")
         panel.onDetailBack { renderSettingsPage("Servers"); panel.focusOption(server.name) }
-        panel.note(if (signedIn) "Signed in. Library now opens on ${server.name}." else "Signed in with Quick Connect. Its movies and shows have their own tab in Library; what you watch is reported back to it, so Continue watching and Next up stay in step.")
+        val saved = if (::library.isInitialized) runCatching { library.tvWatchlist().size }.getOrDefault(0) else 0
+        panel.note(if (signedIn) "Signed in. Library now opens on ${server.name}." + (if (saved > 0) " Copy your TV Watchlist to keep your ${counted(saved, "saved title")} there too." else "")
+            else "Signed in with Quick Connect. Its movies and shows have their own tab in Library; what you watch is reported back to it, so Continue watching and Next up stay in step.")
+        if (saved > 0) panel.action("Copy TV Watchlist", "Adds the ${counted(saved, "movie or series", "movies and series")} saved on this TV to Favorites on ${server.name}. The TV's Watchlist stays as it is.") {
+            if (copyingWatchlist) { toast("Still copying your Watchlist…"); return@action }
+            copyingWatchlist = true; toast("Copying your Watchlist to ${server.name}…")
+            library.copyWatchlist(server) { result ->
+                copyingWatchlist = false
+                result.onSuccess { (added, missing) ->
+                    val left = missing.size.takeIf { it > 0 }?.let { " · ${counted(it, "title")} not found on the server" }.orEmpty()
+                    Toast.makeText(this, "Added ${counted(added, "title")} to Favorites on ${server.name}$left", Toast.LENGTH_LONG).show()
+                }.onFailure { Toast.makeText(this, "Could not copy your Watchlist · ${SourceErrors.message(it)}", Toast.LENGTH_LONG).show() }
+            }
+        }
         panel.toggle("Allow HTTP links", "Lets versions on plain HTTP addresses play. Turn off if every link from this server uses HTTPS.", { jellyfinServers.firstOrNull { it.id == id }?.allowHttp == true }) {
             jellyfinServers = jellyfinServers.map { if (it.id == id) it.copy(allowHttp = !it.allowHttp) else it }; store.saveJellyfinServers(jellyfinServers)
         }

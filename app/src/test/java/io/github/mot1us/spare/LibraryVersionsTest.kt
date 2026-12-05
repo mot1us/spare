@@ -52,4 +52,22 @@ class LibraryVersionsTest {
         val restored = LibraryCatalog.Index.read(old.bytes("gen"), "gen")!!
         assertFalse(restored.grouped); assertEquals(2, restored.works)
     }
+
+    @Test fun titlesAreFoundByTheirImdbOrTmdbIdAfterSavingToo() {
+        val index = index(title(1, "Fixture Saga: Episode Four - A Hope (1977)", external = "tt0000101"), title(2, "Another Film (2020)", external = "tmdb:55"),
+            title(3, "4K: Fixture Saga: A Hope (1977)", external = "tt0000101"), title(4, "Film Three", external = "tmdb:0"))
+        assertEquals(listOf(0, 2), index.external("tt0000101"))
+        assertEquals(listOf(1), index.external("tmdb:55"))
+        assertEquals(emptyList<Int>(), index.external("tmdb:0")); assertEquals(emptyList<Int>(), index.external("tt0000999"))
+        val restored = LibraryCatalog.Index.read(index.bytes("gen"), "gen")!!
+        assertEquals(listOf(0, 2), restored.external("tt0000101")); assertEquals(3, restored.works)
+        // An index saved before ids (version 3) still reads; it finds nothing by id until the catalog is saved again.
+        val old = index.bytes("gen").let { bytes -> java.io.ByteArrayOutputStream().also { out ->
+            val data = java.io.DataInputStream(bytes.inputStream()); val copy = java.io.DataOutputStream(out)
+            data.readInt(); copy.writeInt(3); copy.writeUTF(data.readUTF()); val size = data.readInt(); copy.writeInt(size)
+            repeat(size) { copy.writeUTF(data.readUTF()); copy.writeInt(data.readInt()); copy.writeUTF(data.readUTF()); copy.writeLong(data.readLong()); copy.writeFloat(data.readFloat()); copy.writeLong(data.readLong()); copy.writeInt(data.readInt()) }
+            copy.flush() }.toByteArray() }
+        val older = LibraryCatalog.Index.read(old, "gen")!!
+        assertTrue(older.grouped); assertEquals(emptyList<Int>(), older.external("tt0000101")); assertEquals(index.works, older.works)
+    }
 }

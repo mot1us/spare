@@ -7,7 +7,7 @@ package io.github.mot1us.spare
 internal object SeriesCopies {
     /** A language or country in front of a title: "EN - Show", "[UK] Show", "US| Show". Capitals only, so "Us: …" is a title. */
     private val tag = Regex("^\\s*[\\[(|]*\\s*(USA|US|UK|GB|ENG|EN|CA|AU)(?:\\s*[\\])|:]+\\s*|\\s+[-–—]\\s+)")
-    private fun untagged(item: OnDemand) = tag.replace(item.title, "").ifBlank { item.title }
+    internal fun untagged(item: OnDemand) = tag.replace(item.title, "").ifBlank { item.title }
     /** The country whose version this says it is; a language says nothing about that. */
     private fun country(item: OnDemand) = when (tag.find(item.title)?.groupValues?.get(1)) {
         "US", "USA" -> "us"; "UK", "GB" -> "uk"; "CA" -> "ca"; "AU" -> "au"; else -> ""
@@ -40,6 +40,10 @@ internal object SeriesCopies {
         val a = VodStart.release(server).toIntOrNull(); val b = VodStart.release(copy).toIntOrNull()
         return a == null || b == null || kotlin.math.abs(a - b) <= 1
     }
+
+    /** The episode at [season] and [episode] in a playlist's list of a show's episodes; null when it has none or numbers are missing. */
+    fun episodeAt(entries: List<OnDemand>, season: Int, episode: Int): OnDemand? =
+        if (season <= 0 || episode <= 0) null else entries.firstOrNull { it.kind == "episode" && it.season == season && it.episode == episode && it.url.isNotBlank() }
 
     /** Whether this episode's series is one of [items] too: its page lists the episode, so Search need not. */
     fun listed(episode: OnDemand, series: Set<Pair<String, String>>) = episode.kind == "episode" && (episode.playlistId to episode.seriesId) in series

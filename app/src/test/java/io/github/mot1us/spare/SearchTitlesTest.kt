@@ -32,6 +32,13 @@ class SearchTitlesTest {
         assertFalse(SearchTitles.covered(server, OnDemand("movie:5", "The Lineup", "", year = "2010", playlistId = "p")))
         assertFalse(SearchTitles.covered(emptyList(), OnDemand("movie:1", "Sand Planet (2021)", "", playlistId = "p")))
     }
+    @Test fun theSameImdbOrTmdbIdCoversACopyUnderAnotherName() {
+        val server = listOf(dune.copy(externalId = "tt0000201"), show.copy(externalId = "tmdb:301"))
+        assertTrue(SearchTitles.covered(server, OnDemand("movie:7", "Sand Planet: Part One", "", externalId = "tt0000201", playlistId = "p")))
+        assertTrue(SearchTitles.covered(server, OnDemand("series:7", "The Harbor Crew Files", "", kind = "series", externalId = "tmdb:301", playlistId = "p")))
+        assertFalse("An id says nothing across kinds", SearchTitles.covered(server, OnDemand("movie:8", "Other", "", externalId = "tmdb:301", playlistId = "p")))
+        assertFalse("tmdb:0 is no id", SearchTitles.sameId(OnDemand("a", "A", "", externalId = "tmdb:0"), OnDemand("b", "B", "", externalId = "tmdb:0")))
+    }
     @Test fun titlesNamedLikeTheSearchComeFirst() {
         fun rank(title: String, kind: String = "series") = SearchTitles.match("harbor crew", OnDemand("x", title, "", kind = kind))
         assertEquals(0, rank("Harbor Crew"))

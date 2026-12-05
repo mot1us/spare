@@ -291,9 +291,25 @@ lineup or the playlist list's channels.
 - The token goes only in the `X-Emby-Authorization` header, or in a stream link the
   server itself builds for a file it streams; it is never logged.
 
-Later: playlist copies of episodes as backups, matching
-by IMDb/TMDB ID where the provider gives one, and offering to copy the TV's Watchlist to a
-newly added server.
+- Episodes have playlist backups too (0.73.0): when a server episode starts, the enabled
+  Xtream playlists' saved Series catalogs are searched for its show by the name the server
+  gave (`LibraryCatalog.sameSeries`: language and country tags ignored, years within one,
+  or the same IMDb/TMDB id), up to three shows a playlist; each one's episodes are read and
+  the one with the same season and episode number kept (`SeriesCopies.episodeAt`). Up to
+  six copies join the fallback chain after the server's versions. The search runs beside
+  the start and never delays it; an episode without numbers, or whose series name the
+  server did not give, has none. A playlist that did not answer is asked again next time.
+- Copies match by IMDb or TMDB id (0.73.0) where the provider gives one: the catalog index
+  keeps a sorted table of id hashes (index file version 4; an older file finds nothing by
+  id until the catalog is saved again), so a movie named differently is still found with
+  every version grouped with it. Search folds a playlist title with the server title's id
+  into its card (`SearchTitles.sameId`); `tmdb:0` is no id.
+- Copy TV Watchlist (0.73.0): a server's Settings page, when the TV has Watchlist titles on
+  its enabled playlists, offers to add them to the server's Favorites; the sign-in note
+  mentions it. Each title (each once across playlists and versions, at most 200) is
+  searched on the server by its plain name and matched by id, or by kind, name and year
+  when exactly one server title fits (`WatchlistCopy`). The TV's Watchlist is unchanged;
+  a toast says how many were added and how many were not found.
 
 ## Verification and limits
 
@@ -347,3 +363,5 @@ establishes an exhaustive current provider inventory.
 - 2026-12-05 (0.72.1): Search shows a title once; server titles start sooner (`SearchTitlesTest`,
   `DestinationsTest`, `providerRedirectChainPreservesByteRangeAndEncryptedAddonSettings`,
   `aJellyfinServerHasItsOwnLibraryTabAndPlaybackIsReportedToIt`).
+- 2026-12-05 (0.73.0): Episode backups, id matching and Copy TV Watchlist (`SeriesCopiesTest`,
+  `LibraryVersionsTest`, `SearchTitlesTest`, `WatchlistCopyTest`); device tests not run (owner: no more testing).
