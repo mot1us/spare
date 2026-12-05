@@ -1246,7 +1246,9 @@ class SpareDeviceTest {
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("library-versions")?.isShown == true }
                 scenario.onActivity { a -> val view = a.window.decorView
                     assertEquals("Server titles are saved to the server's Favorites", "Add to Favorites", view.findViewWithTag<TextView>("library-detail-watchlist").text.toString())
-                    assertEquals("▶  Play · 4K · HDR10 · HEVC · DD+ 5.1 · 21.6 GB", view.findViewWithTag<TextView>("library-play").text.toString())
+                    // A movie left part-way says where Play continues, with Start over beside it.
+                    assertEquals("▶  Resume 0:03 · 4K · HDR10 · HEVC · DD+ 5.1 · 21.6 GB", view.findViewWithTag<TextView>("library-play").text.toString())
+                    assertTrue(view.findViewWithTag<View>("library-start-over").isShown)
                 }
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("library-versions").performClick() }
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("library-version:0")?.isShown == true }
@@ -1262,7 +1264,6 @@ class SpareDeviceTest {
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("library-versions").performClick() }
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("library-version:0")?.isShown == true }
 
-                assertTrue(text(scenario, "library-status"), text(scenario, "library-status").contains("Resume at 0:03"))
                 device.waitForIdle(); Thread.sleep(800); device.takeScreenshot(File(context.getExternalFilesDir(null), "jellyfin-movie.png"))
                 // Play starts the server's first version. Its link fails (as a resolver still finding the file does), is asked
                 // for once more, then the next version plays from the server's resume point, and the server is told.
@@ -7096,7 +7097,9 @@ class SpareDeviceTest {
                     try {
                         assertTrue("Live channel startup stays fast", control.shouldStartPlayback(parameters(1500000, false, false)))
                         assertFalse("VOD must build its startup cushion", control.shouldStartPlayback(parameters(1500000, false, true)))
-                        assertTrue(control.shouldStartPlayback(parameters(5000000, false, true)))
+                        // A first start waits for Media3's usual 2.5 seconds, not more (a server title opened slowly).
+                        assertFalse(control.shouldStartPlayback(parameters(PlaybackLoadControl.VOD_START_US - 500000, false, true)))
+                        assertTrue(control.shouldStartPlayback(parameters(PlaybackLoadControl.VOD_START_US, false, true)))
                         // After a stall a movie gathers 20 seconds, so a connection that only just keeps up pauses now and then
                         // instead of every few seconds.
                         assertFalse("VOD rebuffering builds a larger cushion", control.shouldStartPlayback(parameters(12000000, true, true)))
@@ -7338,7 +7341,7 @@ class SpareDeviceTest {
 
     @Test fun providerRedirectChainPreservesByteRangeAndEncryptedAddonSettings() {
         FixtureServer().use { server ->
-            val source = ProviderDataSource { true }
+            val source = ProviderDataSource({ true })
             val spec = androidx.media3.datasource.DataSpec.Builder().setUri("${server.base}/redirect.mp4").setPosition(12).setLength(40).build()
             try {
                 assertEquals(40, source.open(spec)); val bytes = ByteArray(40); var read = 0
@@ -7347,6 +7350,14 @@ class SpareDeviceTest {
                 assertArrayEquals(expected, bytes); assertEquals(-1, source.read(ByteArray(1), 0, 1)); assertEquals("/channel1.mp4", source.uri!!.path)
                 assertEquals(1, server.requests["/redirect.mp4"]); assertEquals(1, server.requests["/redirect-relative.mp4"])
             } finally { source.close() }
+            // A media server's title asks its link once; later requests (the index, each seek) go where it led.
+            val link = "${server.base}/redirect.mp4"; Destinations.forget(link)
+            val remembering = ProviderDataSource({ true }, { true })
+            fun range(at: Long) = androidx.media3.datasource.DataSpec.Builder().setUri(link).setPosition(at).setLength(16).build()
+            try { assertEquals(16, remembering.open(range(0))) } finally { remembering.close() }
+            try { assertEquals(16, remembering.open(range(100))); assertEquals("/channel1.mp4", remembering.uri!!.path) } finally { remembering.close() }
+            assertEquals("The link is asked once", 2, server.requests["/redirect.mp4"]); assertEquals(2, server.requests["/redirect-relative.mp4"])
+            Destinations.forget(link)
         }
         FixtureServer().use { server ->
             var panel: MediaBrowserPanel? = null; var cover: android.widget.ImageView? = null; var fallback: ((String) -> Unit)? = null

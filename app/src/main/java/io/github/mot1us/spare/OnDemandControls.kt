@@ -34,15 +34,17 @@ class OnDemandControls(context: Context, button: (String, () -> Unit) -> Button,
             override fun onProgressChanged(bar: SeekBar, progress: Int, fromUser: Boolean) { if (fromUser && !dragging) seek(duration * progress / 1000) }
         })
     }
-    fun update(item: OnDemand, current: Long, total: Long, playing: Boolean, seekable: Boolean, hasNext: Boolean, ended: Boolean, videoInfo: String = "", behindLive: Long? = null) {
+    /** [starting]: the title is opening and will play by itself, so it reads "Starting" with Pause, not a paused title. */
+    fun update(item: OnDemand, current: Long, total: Long, playing: Boolean, seekable: Boolean, hasNext: Boolean, ended: Boolean, videoInfo: String = "", behindLive: Long? = null, starting: Boolean = false) {
         quality.text = videoInfo; quality.visibility = if (videoInfo.isBlank()) GONE else VISIBLE
         val episode = if (item.kind == "episode" && item.episode > 0) " · S${item.season.toString().padStart(2, '0')}E${item.episode.toString().padStart(2, '0')}" else ""
         title.text = item.title + episode.takeUnless { it.isNotBlank() && item.title.contains(it.removePrefix(" · "), ignoreCase = true) }.orEmpty() + when (item.kind) { "catchup" -> " · Catch-up"; StartOvers.KIND -> " · From start"; else -> "" }
         duration = total.coerceAtLeast(0)
-        position.text = (if (ended) "Finished · " else "") + LibraryController.duration(current) + (if (duration > 0) " / ${LibraryController.duration(duration)}" else " · Duration unavailable") +
+        position.text = if (starting) (if (current > 0) "Starting at ${LibraryController.duration(current)}…" else "Starting…")
+            else (if (ended) "Finished · " else "") + LibraryController.duration(current) + (if (duration > 0) " / ${LibraryController.duration(duration)}" else " · Duration unavailable") +
             behindLive?.let { " · ${LibraryController.duration(it)} behind live" }.orEmpty()
         if (!dragging) timeline.progress = if (duration > 0) (current.coerceAtLeast(0) * 1000 / duration).toInt().coerceIn(0, 1000) else 0
-        timeline.isEnabled = seekable && duration > 0; pause.text = if (playing) "Pause" else "Play"; nextButton.visibility = if (hasNext) VISIBLE else GONE
+        timeline.isEnabled = seekable && duration > 0; pause.text = if (playing || starting) "Pause" else "Play"; nextButton.visibility = if (hasNext) VISIBLE else GONE
         liveButton.text = if (item.kind == StartOvers.KIND) "Go live" else "Live TV"
     }
     fun appearance() { background = GuideTheme.glass(resources.displayMetrics.density); AppFont.apply(this) }

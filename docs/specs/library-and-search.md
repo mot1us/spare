@@ -264,7 +264,27 @@ lineup or the playlist list's channels.
   the source: "From <server> · <version>" or "From <playlist>".
 - Search (0.70.0) asks the server too. Its movies and shows lead the results; a playlist
   movie with the same name and year, or a series with the same name, is folded into the
-  server's card rather than shown again.
+  server's card rather than shown again. Since 0.72.1 (`SearchTitles`) the series match
+  ignores language and country tags ("EN - Show") and years one apart, a playlist movie
+  without a year folds in when the server lists only one movie of that name, a folded
+  series' episodes are left out with it, and the server's round-the-clock channel named
+  after a show it lists ("Show", genre "24/7 …") is not a second card. Other copies stay
+  on the title's page as versions. Results are ordered by how well the title's name
+  answers the search (`SearchTitles.match`): the name itself, a name starting with it
+  (spin-offs), a name holding every word, then the server's other matches; each source's
+  own order stands within a rank. Cards name their server or playlist only when results
+  mix sources (or several playlists are enabled).
+- Search opened from Library (its search button, or the menu while Library is open)
+  returns to Library on Back, without leaving its words as a guide filter (0.72.1).
+- A movie's page (0.72.1) labels Play with the resume point ("Resume 3:12 · <version>")
+  and adds Start over (`library-start-over`) when the title was left part-way; for a
+  playlist movie the point is this TV's for the version Play starts. Calendar shows on
+  Home only.
+- Starting a server title (0.72.1): Play reuses the versions its page asked for within
+  the last three minutes instead of asking again. Where the server's link redirected is
+  remembered for half an hour (`Destinations`, at most eight titles), so the title's later
+  requests (its index, each seek) go straight to the file; if that address fails, the
+  server's link is asked again.
 - Playback is reported to the server (`/Sessions/Playing`, `Progress` with the 10-second
   save, `Stopped`), so its Continue watching and Next up follow. Server titles are not
   written to the TV's own viewing history or Watchlist; their links can carry the sign-in.
@@ -323,4 +343,7 @@ establishes an exhaustive current provider inventory.
   (`JellyfinTest`, `aJellyfinServerHasItsOwnLibraryTabAndPlaybackIsReportedToIt`,
   `libraryHomeLeadsWithContinueWatchingAndWatchlistAndCountsFrames`, `upNextOffersTheNextEpisodeOfAStartedSeries`).
 - 2026-12-05 (0.72.0): The episodes calendar for a server's shows (`EpisodeAirsTest`,
+  `aJellyfinServerHasItsOwnLibraryTabAndPlaybackIsReportedToIt`).
+- 2026-12-05 (0.72.1): Search shows a title once; server titles start sooner (`SearchTitlesTest`,
+  `DestinationsTest`, `providerRedirectChainPreservesByteRangeAndEncryptedAddonSettings`,
   `aJellyfinServerHasItsOwnLibraryTabAndPlaybackIsReportedToIt`).

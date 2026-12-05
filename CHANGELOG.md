@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.72.1 — 2026-12-05
+
+- Server titles start sooner and no longer look stuck while they open (owner report: "really slow to start"). On an onn 4K Pro a 4K movie took about 3.5 s from Play to the picture, and in that time the last live channel's picture stayed under the movie's controls, with a Play button and "Duration unavailable". The picture is now black while a title opens, and the controls say "Starting at 0:48…" with Pause.
+- A movie or episode starts once 2.5 s is buffered (Media3's usual cushion, as other players use) instead of 5 s; after a stall it still gathers 20 s. Play reuses the versions the title's page just asked the server for, and where the server's link led is remembered, so the opening reads and each seek skip a trip through the server.
+- Search shows each title once (owner request: one result, with the version chosen on its page). A playlist's "EN - Show" or a copy without a year no longer appears next to the server's title, a folded show's episodes go with it, and a server's 24/7 channel named after a show is not a second card.
+- Search puts titles named like what you searched first: "Below Deck", then its spin-offs, then titles with every word, and the server's loose matches (a word in a description) last. Cards name their source only when the results mix sources, instead of ending every card with the server's name.
+- Search opened from Library (its search button, or the menu while Library is open) returns to Library on Back instead of the live TV guide.
+- A movie's page says where Play continues ("Resume 3:12 · 4K …") and offers Start over beside it, for server titles and playlist movies alike. The Calendar button stays on Home instead of following you onto show and movie pages.
 ## 0.72.0 — 2026-12-05
 
 - An episodes calendar (owner request), laid out like the Sports calendar. With a media server added, Home has a Calendar button, and Coming up's See all opens it too. It reads every episode with an air date of your server Favorites and the shows in Next up and Continue watching (up to 40 shows, three at a time, kept for 30 minutes), so past and coming episodes fill the month. Each day counts its episodes, the chosen day lists them with their code, name, time and whether you watched them, and OK opens the show; Back returns to the calendar, then Home.

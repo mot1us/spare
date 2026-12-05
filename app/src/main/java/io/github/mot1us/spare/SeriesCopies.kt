@@ -31,6 +31,16 @@ internal object SeriesCopies {
     private fun apart(items: List<OnDemand>, says: (OnDemand) -> String, agree: (Set<String>) -> Boolean): List<List<OnDemand>> =
         if (agree(items.map(says).filter(String::isNotBlank).toSet())) listOf(items) else items.groupBy(says).values.toList()
 
+    /** A series' name without a country or language tag and year ("EN - Show (2013)" → "show"), to find it elsewhere. */
+    fun name(item: OnDemand) = VodStart.titleKey(item.copy(title = untagged(item)))
+    /** Whether [copy] is the show [server] lists: the same name, and years that agree within one (or say nothing). */
+    fun same(server: OnDemand, copy: OnDemand): Boolean {
+        val name = name(server)
+        if (name.length < 2 || name != name(copy)) return false
+        val a = VodStart.release(server).toIntOrNull(); val b = VodStart.release(copy).toIntOrNull()
+        return a == null || b == null || kotlin.math.abs(a - b) <= 1
+    }
+
     /** Whether this episode's series is one of [items] too: its page lists the episode, so Search need not. */
     fun listed(episode: OnDemand, series: Set<Pair<String, String>>) = episode.kind == "episode" && (episode.playlistId to episode.seriesId) in series
     fun keys(items: List<OnDemand>) = items.filter { it.kind == "series" }.mapTo(mutableSetOf()) { it.playlistId to it.id }

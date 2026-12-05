@@ -809,9 +809,10 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
     /** The details page on screen, kept so the versions list can be opened over it and closed back to it. */
     private var shownDetail: (() -> Unit)? = null
     private var versionsShown: (() -> Unit)? = null
+    /** [resume]: where Play continues; with it the page offers [startOver] beside Play. */
     fun detail(item: OnDemand, makeButton: (String, () -> Unit) -> Button, play: () -> Unit, busy: Boolean, versions: List<Pair<String, () -> Unit>> = emptyList(), playing: String = "",
-        watchlist: Boolean = true, note: String = "") {
-        shownDetail = { detail(item, makeButton, play, busy, versions, playing, watchlist, note) }
+        watchlist: Boolean = true, note: String = "", resume: Long = 0L, startOver: (() -> Unit)? = null) {
+        shownDetail = { detail(item, makeButton, play, busy, versions, playing, watchlist, note, resume, startOver) }
         // New versions arriving while the list is open refresh the list rather than closing it.
         if (versionsShown != null && spotKey == item.id && detailPane.isVisible && versions.size > 1) { showVersions(item, makeButton, versions, playing); return }
         versionsShown = null
@@ -841,7 +842,10 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
         }
         // Actions lead the column beside the poster, so they stay in view above a long plot.
         val actions = LinearLayout(context)
-        val start = makeButton(if (playing.isNotBlank()) "▶  Play · $playing" else "▶  Play / Resume", play).apply { tag = "library-play" }; actions.addView(start, LayoutParams(-2, dp(38)).apply { marginEnd = dp(10) })
+        // A title left part-way says where Play continues, with Start over beside it.
+        val verb = if (resume > 0) "Resume ${LibraryController.duration(resume)}" else "Play"
+        val start = makeButton(if (playing.isNotBlank()) "▶  $verb · $playing" else "▶  $verb", play).apply { tag = "library-play" }; actions.addView(start, LayoutParams(-2, dp(38)).apply { marginEnd = dp(10) })
+        if (resume > 0 && startOver != null) actions.addView(makeButton("Start over", startOver).apply { tag = "library-start-over" }, LayoutParams(-2, dp(38)).apply { marginEnd = dp(10) })
         // The remote's Back button leaves this page, so the second action is the useful one: Watchlist.
         if (watchlist) {
             val watch = makeButton(watchLabel(savedNow)) { favoriteAction?.invoke() }.apply { tag = "library-detail-watchlist" }
@@ -852,7 +856,7 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
         if (versions.size > 1) {
             // Every version is one press away in its own list, so Dolby Vision (or a smaller copy for a slow connection) can be chosen by hand.
             val pick = makeButton("Versions · ${versions.size}") { showVersions(item, makeButton, versions, playing) }.apply { tag = "library-versions" }
-            actions.addView(pick, 1, LayoutParams(-2, dp(38)).apply { marginEnd = dp(10) })
+            actions.addView(pick, actions.indexOfChild(start) + if (resume > 0 && startOver != null) 2 else 1, LayoutParams(-2, dp(38)).apply { marginEnd = dp(10) })
         }
         hero.addView(copy, LayoutParams(0, -2, 1f)); detailPane.addView(hero, LayoutParams(-1, 0, 1f))
         if (restore) (detailPane.findViewWithTag<View>(focusedAction) ?: start).requestFocus()

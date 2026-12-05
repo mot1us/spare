@@ -3,6 +3,12 @@
 # "New: …" for something added, "Fixed: …" for a bug fix. Plain words, no technical detail.
 # scripts/version.py fails if the current version has no entry here.
 
+## 0.72.1
+Fixed: Movies and episodes from your server start sooner, and the screen says Starting instead of showing live TV.
+Fixed: Search shows each movie or show once; pick another version on its page.
+New: Search lists the best title matches first, and Back from Search returns to Library when you came from there.
+New: A movie's page shows where Resume continues, with Start over beside it.
+
 ## 0.72.0
 New: With a media server, Home has a Calendar of your shows' episodes, past and coming, laid out like Sports.
 New: OK on an episode in the calendar opens its show; Back returns to the calendar.

@@ -48,13 +48,15 @@ class PlaybackLoadControl(private val targetBytes: Int = bufferBytes(), private 
         // High-bitrate files may reach the byte budget before the time cushion.
         // Resume with those queued bytes rather than waiting for data we cannot allocate. After a stall, gather more before
         // resuming: a film arriving slightly slower than it plays then pauses now and then instead of every few seconds.
-        val cushionUs = if (parameters.rebuffering) VOD_REBUFFER_US else 5000000L
+        // The first start waits for Media3's usual 2.5 s, as other players do: a 4K title then opens about a second sooner.
+        val cushionUs = if (parameters.rebuffering) VOD_REBUFFER_US else VOD_START_US
         return Util.getPlayoutDurationForMediaDuration(parameters.bufferedDurationUs, parameters.playbackSpeed) >= cushionUs ||
             parameters.bufferedDurationUs > 0 && base.getAllocator(parameters.playerId).totalBytesAllocated >= vodBytes
     }
 
     companion object {
         const val VOD = "spare-vod"
+        const val VOD_START_US = 2_500_000L
         const val VOD_AHEAD_US = 120_000_000L
         const val VOD_REBUFFER_US = 20_000_000L
         /** Movies and episodes: about two fifths of the heap, at most 160 MB (with Spare's large heap on an onn, 384 MB). */

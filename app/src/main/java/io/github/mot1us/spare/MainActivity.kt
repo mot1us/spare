@@ -976,7 +976,7 @@ class MainActivity : Activity() {
         @Suppress("DEPRECATION")
         if (Build.VERSION.SDK_INT >= 30) window.insetsController?.hide(WindowInsets.Type.systemBars())
         else window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-        providerFactory = DataSource.Factory { if (onDemand == null) LiveProviderDataSource { playbackSource()?.allowHttp == true }.apply { addTransferListener(streamTraffic) } else ProviderDataSource { playbackSource()?.allowHttp == true }.apply { addTransferListener(streamTraffic) } }
+        providerFactory = DataSource.Factory { if (onDemand == null) LiveProviderDataSource { playbackSource()?.allowHttp == true }.apply { addTransferListener(streamTraffic) } else ProviderDataSource({ playbackSource()?.allowHttp == true }, { onDemand?.let { Jellyfin.native(it.id) != null } == true }).apply { addTransferListener(streamTraffic) } }
         mediaFactory = DefaultMediaSourceFactory(providerFactory, DefaultExtractorsFactory().setTsExtractorFlags(tsFlags).setTsSubtitleFormats(CaptionTracks.compatibility)).setLoadErrorHandlingPolicy(ProviderLoadErrors(demand = { onDemand != null }, demandPlaying = { onDemand != null && firstFrame }))
         val loadControl = PlaybackLoadControl()
         sourceVideoFrames = SourceVideoFrames(androidx.media3.exoplayer.mediacodec.MediaCodecAdapter.Factory.getDefault(this)) { playbackToken }
@@ -1436,7 +1436,7 @@ class MainActivity : Activity() {
                 liveSports = liveSports.mergeRefresh(scores)
             }
         }
-        library.panel.globalSearch = ::searchWithQuery
+        library.panel.globalSearch = { text -> openSearch(text, voice = true, fromLibrary = true) }
         library.catalogChanged = { if (details.isVisible) refreshDetails() }
         guidePanel.removeView(guideSearch)
         searchPanel = PlaylistSearchPanel(this, guideSearch, ::button, ::openNavigation).apply {
@@ -1602,7 +1602,7 @@ class MainActivity : Activity() {
             return
         }
         demandControls.update(item, player.currentPosition, player.duration, player.isPlaying, player.isCurrentMediaItemSeekable, library.next(item) != null, player.playbackState == Player.STATE_ENDED, demandSource(item, lastVideoInfo?.label().orEmpty()),
-            startOver?.behind(player.currentPosition, System.currentTimeMillis()))
+            startOver?.behind(player.currentPosition, System.currentTimeMillis()), starting = !firstFrame && player.playWhenReady && player.playbackState != Player.STATE_ENDED)
     }
     private fun showDemandControls() {
         if (onDemand == null || library.opened || settingsPanel?.opened == true) return
@@ -2200,6 +2200,9 @@ class MainActivity : Activity() {
         val media = if (playbackUrl.substringBefore('?').endsWith(".m3u8", true)) {
             HlsMediaSource.Factory(providerFactory).setAllowChunklessPreparation(!captionsEnabled()).setLoadErrorHandlingPolicy(ProviderLoadErrors(liveHlsEndpoint = playbackUrl.takeIf { onDemand == null }, demand = { onDemand != null }, demandPlaying = { onDemand != null && firstFrame })).setExtractorFactory(CaptionHlsExtractors(tsFlags)).createMediaSource(item)
         } else mediaFactory.createMediaSource(item)
+        // Zapping keeps the last channel's picture until the next one draws. A title opening shows black instead: the old
+        // channel's picture under a title's controls looked like the title had not started.
+        video.setKeepContentOnPlayerReset(onDemand == null)
         if (onDemand == null) player.setMediaSource(media) else player.setMediaSource(media, demandPosition.coerceAtLeast(0))
         if (!multiview.active) frameRates.begin(if (onDemand == null) videoInfo[current?.id]?.fps ?: 0f else 0f)
         applyTunneling()
@@ -2755,6 +2758,8 @@ class MainActivity : Activity() {
     /** What a search result opened: Back from it returns to these results, on that result. */
     private data class SearchReturn(val query: String, val section: String, val kind: String, val result: String, val channel: String? = null)
     private var searchReturn: SearchReturn? = null
+    /** Search was opened from Library: closing it returns there, not to the channel guide. */
+    private var searchFromLibrary = false
     /** Back in Library: from the page a search result opened, back to the results; otherwise Library's own Back. */
     private fun libraryBack() {
         searchReturn?.takeIf { it.channel == null && library.atSearchEntry }?.let { library.dismiss(); returnToSearch(it); return }
@@ -2762,11 +2767,13 @@ class MainActivity : Activity() {
     }
     private fun returnToSearch(back: SearchReturn) {
         searchReturn = null; library.leaveSearchEntry()
-        openSearch(back.query, voice = false)
+        openSearch(back.query, voice = false, fromLibrary = searchFromLibrary)
         searchPanel.restore(back.section, back.kind, back.result)
     }
-    private fun searchWithQuery(initial: String) = openSearch(initial, voice = true)
-    private fun openSearch(initial: String, voice: Boolean) {
+    /** Search from the menu while Library is open also returns to Library. */
+    private fun searchWithQuery(initial: String) = openSearch(initial, voice = true, fromLibrary = ::library.isInitialized && library.opened)
+    private fun openSearch(initial: String, voice: Boolean, fromLibrary: Boolean = false) {
+        searchFromLibrary = fromLibrary
         if (vodRequest != null) closeVodStart(restore = false)
         hideSettings()
         if (::library.isInitialized && library.opened) library.dismiss()
@@ -2885,32 +2892,36 @@ class MainActivity : Activity() {
         // the same movie on another playlist all open one details page, which lists every copy. The active playlist's leads.
         val order = (listOfNotNull(source?.id) + enabledSources().map { it.id }).distinct()
         // A title the media server has is shown once, as the server's: its page offers the playlists' copies as a backup.
-        val serverMovies = searchedServer.filter { it.kind == "movie" }.mapNotNull { MovieVersions.work(it.copy(id = "movie:0")) }.toSet()
-        val serverShows = searchedServer.filter { it.kind == "series" }.map { ChannelSearch.key(it.title) }.toSet()
-        val serverCards = searchedServer.map { item ->
+        val serverFound = SearchTitles.server(searchedServer)
+        // A playlist's episode of a show the server stands for is left out with its series (see [SeriesCopies.listed]).
+        val playlistFound = searchedDemand + searchedMedia
+        val coveredShows = SeriesCopies.keys(playlistFound.filter { it.kind == "series" && SearchTitles.covered(serverFound, it) })
+        val movies = playlistFound.filterNot { item -> SearchTitles.covered(serverFound, item) || SeriesCopies.listed(item, coveredShows)
+        }.groupBy { item -> MovieVersions.work(item) ?: "${item.playlistId}:${item.id}" }.values.map { copies ->
+            val pick = copies.minByOrNull { copy -> order.indexOf(copy.playlistId).let { if (it < 0) order.size else it } } ?: copies.first()
+            if (copies.size > 1) pick.copy(title = MovieVersions.title(pick.title)) else pick
+        }
+        // Cards name where a title comes from only when the results mix sources; one source needs no label on every card.
+        val sourcesMix = serverFound.isNotEmpty() && movies.isNotEmpty()
+        val serverCards = serverFound.map { item ->
             val server = owner(item)
-            PlaylistSearchPoster("${item.playlistId}:${item.id}", item.kind, LibraryPosterTile.Content(item.title, listOf(item.year, item.genre, server?.name.orEmpty()).filter(String::isNotBlank).joinToString(" · "), item.poster),
+            PlaylistSearchPoster("${item.playlistId}:${item.id}", item.kind, LibraryPosterTile.Content(item.title, listOf(item.year, item.genre, server?.name.orEmpty().takeIf { sourcesMix }.orEmpty()).filter(String::isNotBlank).joinToString(" · "), item.poster),
                 server?.allowHttp == true) {
                 val back = SearchReturn(query, "vod", searchPanel.kindShown, "${item.playlistId}:${item.id}")
                 clearGuideSearch(); showGuide(false); nowPlaying.hide(immediate = true); library.openSearchResult(item, fromSearch = true); showNavigation("library")
                 searchReturn = back
             }
         }
-        val movies = (searchedDemand + searchedMedia).filterNot { item ->
-            MovieVersions.work(item)?.let { it in serverMovies } == true || item.kind == "series" && ChannelSearch.key(MovieVersions.title(item.title)) in serverShows
-        }.groupBy { item -> MovieVersions.work(item) ?: "${item.playlistId}:${item.id}" }.values.map { copies ->
-            val pick = copies.minByOrNull { copy -> order.indexOf(copy.playlistId).let { if (it < 0) order.size else it } } ?: copies.first()
-            if (copies.size > 1) pick.copy(title = MovieVersions.title(pick.title)) else pick
-        }
         // One card per series too: the active playlist's copy opens, and its page offers the others as sources.
         val series = SeriesCopies.keys(movies)
-        val titles = SeriesCopies.group(movies).map { found ->
+        val groups = SeriesCopies.group(movies)
+        val titles = groups.map { found ->
             val copies = if (found.size == 1) found else found.map { it.copy(playlistId = owner(it)?.id ?: it.playlistId) }.sortedBy { copy -> order.indexOf(copy.playlistId).let { if (it < 0) order.size else it } }
             val item = copies.first()
             val key = if (item.playlistId.isBlank() || item.playlistId == playlists.legacySource) item.id else "${item.playlistId}:${item.id}"
             val provider = owner(item)
             val subtitle = listOfNotNull(item.year, item.genre, if (item.kind == "episode") "Season ${item.season} · Episode ${item.episode}" else null,
-                copies.mapNotNull { owner(it)?.name }.distinct().joinToString(", ").takeIf { showPlaylist }).filter(String::isNotBlank).joinToString(" · ")
+                copies.mapNotNull { owner(it)?.name }.distinct().joinToString(", ").takeIf { showPlaylist || sourcesMix }).filter(String::isNotBlank).joinToString(" · ")
             // No badge on the poster: Search names the kind above the grid, as Library's spotlight does.
             val content = LibraryPosterTile.Content(if (copies.size > 1) MovieVersions.title(item.title) else item.title, subtitle, item.poster)
             PlaylistSearchPoster(key, item.kind, content, provider?.allowHttp == true, SeriesCopies.listed(item, series)) {
@@ -2918,12 +2929,19 @@ class MainActivity : Activity() {
                 clearGuideSearch(); showGuide(false); nowPlaying.hide(immediate = true); library.openSearchResult(item, fromSearch = true, copies = copies.takeIf { it.size > 1 }.orEmpty()); showNavigation("library")
                 searchReturn = back
             }
-        }.distinctBy { it.key }
-        searchPanel.submit(query, live, (serverCards + titles).distinctBy { it.key }, searchLoading || liveSearchBusy || serverSearchBusy, searchWarning)
+        }
+        // Titles named like the search come first ("Show", then its spin-offs), whichever source has them; the server's
+        // looser matches (a word in the description) last. Each source's own order stands within a rank.
+        val ranked = serverFound.map { SearchTitles.match(query, it) }.zip(serverCards) + groups.map { SearchTitles.match(query, it.first()) }.zip(titles)
+        searchPanel.submit(query, live, ranked.sortedBy { it.first }.map { it.second }.distinctBy { it.key }, searchLoading || liveSearchBusy || serverSearchBusy, searchWarning)
     }
     private fun finishSearch(close: Boolean) {
         voiceInput.stop(); voiceSearchPending = false
         handler.removeCallbacks(filterSearch); query = guideSearch.query(); applyFilter(); guideSearch.hideKeyboard()
+        if (close && searchFromLibrary) {
+            // Opened from Library: Back returns there, and the guide keeps no filter it was never asked for.
+            searchFromLibrary = false; searchReturn = null; clearGuideSearch(); applyFilter(); openLibrary(); return
+        }
         if (close) {
             // Closing Search keeps its words as a guide filter. Words that match no channel (a movie, say) would leave the
             // guide empty, with only the tabs above it for the remote, and Back with no row to return to: drop the filter.
@@ -5260,7 +5278,7 @@ class MainActivity : Activity() {
         if (::scoreStrip.isInitialized && scoreStrip.isVisible && scoreStrip.interactive) { scoreStrip.releaseFocus(); return }
         if (redZoneAutoPending) { redZoneAutoPending = false; ++sportsMatchEpoch; sportsMatchTask?.cancel(true); sportsPanel.finishTuning(); return }
         if (::vodStartPanel.isInitialized && vodStartPanel.isVisible) { closeVodStart(); return }
-        if (::searchPanel.isInitialized && searchPanel.isVisible) { finishSearch(true); searchButton.requestFocus(); return }
+        if (::searchPanel.isInitialized && searchPanel.isVisible) { finishSearch(true); if (!library.opened) searchButton.requestFocus(); return }
         if (sportsCalendar?.opened == true) { closeSportsCalendar(); return }
         if (sportsVisible && sportsPanel.watching) { clearSportsPlayback(); sportsMatchTask?.cancel(true); ++sportsMatchEpoch }
 

@@ -157,3 +157,8 @@ Synthetic checks do not establish those hardware/provider properties.
   timing, and multiview contracts without changing playback behavior.
 - 2026-12-02 (0.67.1): The playback error waits behind every page
   (`aStreamThatFailsNeverLeavesItsErrorOverAnyPage`).
+- 2026-12-05 (0.72.1): A movie or episode starts after 2.5 s of buffered video (Media3's
+  usual cushion; it was 5 s), still gathering 20 s after a stall. While it opens the picture
+  is black instead of the last channel's, and its controls read "Starting at <time>…" with
+  Pause (`libraryMoviesSeriesArchiveAndFontUseSamePlayerAndReturnToLive`). Measured on an
+  onn 4K Pro: about 3.5 s from Play to the picture for a 4K title from a media server.

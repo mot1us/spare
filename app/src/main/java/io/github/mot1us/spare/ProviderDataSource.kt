@@ -14,9 +14,13 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.util.zip.GZIPInputStream
 
-/** Applies source consent to every segment, key, subtitle, and manifest request. */
+/**
+ * Applies source consent to every segment, key, subtitle, and manifest request. With [rememberRedirects] (a media server's
+ * title), where its link led is reused for the title's later requests (the header, the index, each seek), so the server is
+ * not asked to find the file again every time; if that address stops working, the server's link is asked once more.
+ */
 @UnstableApi
-class ProviderDataSource(private val allowHttp: () -> Boolean) : BaseDataSource(true) {
+class ProviderDataSource(private val allowHttp: () -> Boolean, private val rememberRedirects: () -> Boolean = { false }) : BaseDataSource(true) {
     @Volatile private var connection: HttpURLConnection? = null
     private var input: InputStream? = null
     private var opened = false
@@ -24,8 +28,18 @@ class ProviderDataSource(private val allowHttp: () -> Boolean) : BaseDataSource(
     private var destination: Uri? = null
     override fun open(dataSpec: DataSpec): Long {
         transferInitializing(dataSpec)
-        val consent = allowHttp(); var target = dataSpec.uri.toString()
-        val visited = hashSetOf<String>(); var headers = dataSpec.httpRequestHeaders
+        val original = dataSpec.uri.toString(); val remember = rememberRedirects()
+        if (remember) Destinations.get(original)?.let { known ->
+            try { return connect(dataSpec, original, known, remember) }
+            catch (error: java.io.InterruptedIOException) { throw error }
+            catch (failed: IOException) { Destinations.forget(original) }
+        }
+        return connect(dataSpec, original, original, remember)
+    }
+    private fun connect(dataSpec: DataSpec, original: String, start: String, remember: Boolean): Long {
+        val consent = allowHttp(); var target = start
+        val visited = hashSetOf<String>()
+        var headers = if (Redirects.sameOrigin(original, start)) dataSpec.httpRequestHeaders else dataSpec.httpRequestHeaders.filterKeys { !it.equals("Authorization", true) && !it.equals("Cookie", true) }
         try {
             repeat(8) {
                 Redirects.requireAllowed(target, consent)
@@ -47,7 +61,7 @@ class ProviderDataSource(private val allowHttp: () -> Boolean) : BaseDataSource(
                     client.disconnect(); connection = null; target = next
                 } else {
                     if (code !in 200..299) throw HttpDataSource.InvalidResponseCodeException(code, client.responseMessage, null, responseHeaders(client), dataSpec, byteArrayOf())
-                    destination = target.toUri()
+                    destination = target.toUri(); if (remember && target != original) Destinations.put(original, target)
                     // The whole file's size ("bytes 0-99/12345" or the full length), for the report's "title needs" rate.
                     (client.getHeaderField("Content-Range")?.substringAfterLast('/')?.trim()?.toLongOrNull()
                         ?: client.contentLengthLong.takeIf { code == 200 && dataSpec.position == 0L })?.let { if (it > 0) Traffic.titleSize(it) }
@@ -81,6 +95,19 @@ class ProviderDataSource(private val allowHttp: () -> Boolean) : BaseDataSource(
     override fun getResponseHeaders(): Map<String, List<String>> = connection?.let(::responseHeaders).orEmpty()
     override fun close() { try { input?.close() } finally { input = null; connection?.disconnect(); connection = null; destination = null; if (opened) { opened = false; transferEnded() } } }
     private fun responseHeaders(client: HttpURLConnection) = client.headerFields.entries.filter { it.key != null }.associate { it.key!! to it.value.orEmpty() }
+}
+
+/** Where a media server's links led recently (see [ProviderDataSource]); a few titles, for half an hour. */
+internal object Destinations {
+    private const val KEPT_MS = 30 * 60000L
+    private val known = LinkedHashMap<String, Pair<String, Long>>()
+    @Synchronized fun get(link: String, now: Long = android.os.SystemClock.elapsedRealtime()): String? =
+        known[link]?.takeIf { now - it.second < KEPT_MS }?.first ?: run { known.remove(link); null }
+    @Synchronized fun put(link: String, target: String, now: Long = android.os.SystemClock.elapsedRealtime()) {
+        known.remove(link); known[link] = target to now
+        while (known.size > 8) known.remove(known.keys.first())
+    }
+    @Synchronized fun forget(link: String) { known.remove(link) }
 }
 
 object Redirects {
