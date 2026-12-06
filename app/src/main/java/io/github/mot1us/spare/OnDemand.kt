@@ -7,7 +7,9 @@ import org.json.JSONObject
 data class OnDemand(val id: String, val title: String, val category: String, val url: String = "", val kind: String = "movie",
     val description: String = "", val seriesId: String = "", val season: Int = 0, val episode: Int = 0, val poster: String = "", val backdrop: String = "", val year: String = "", val genre: String = "", val runtime: String = "", val cast: String = "", val externalId: String = "", val playlistId: String = "",
     /** Provider "added" time in seconds and a 0–10 rating; catalog rows sort by them. Not saved with watch progress. */
-    val added: Long = 0, val rating: Float = 0f) {
+    val added: Long = 0, val rating: Float = 0f,
+    /** Server-only artwork and timing for the Home shelves. Kept in memory alongside the server response. */
+    val durationMs: Long = 0, val episodeStill: String = "") {
     fun json() = JSONObject().put("id", id).put("title", title).put("category", category).put("url", url).put("kind", kind)
         .put("description", description).put("seriesId", seriesId).put("season", season).put("episode", episode).put("poster", poster).put("backdrop", backdrop).put("year", year).put("genre", genre).put("runtime", runtime).put("cast", cast).put("externalId", externalId).put("playlist", playlistId)
     companion object {

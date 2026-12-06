@@ -96,6 +96,44 @@ class LogoLoaderDeviceTest {
         }
     }
 
+    @Test fun bannerRevealsLateArtworkAndSkipsTitlesPassedOnTheRemote() = withActivity { scenario ->
+        val bytes = png()
+        val gate = CountDownLatch(1)
+        val hits = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val loader = LogoLoader(opaque = true, files = object : ImageFiles {
+            override fun bytes(url: String, fetch: () -> ByteArray): ByteArray {
+                hits.add(url.substringAfterLast('/'))
+                check(gate.await(5, TimeUnit.SECONDS))
+                return bytes
+            }
+        })
+        lateinit var art: LibraryBackdrop
+        fun visible(): List<ImageView> = (0 until art.childCount).map { art.getChildAt(it) }
+            .filterIsInstance<ImageView>().filter { it.isShown && it.drawable != null && it.alpha == 1f }
+        try {
+            scenario.onActivity { activity ->
+                art = LibraryBackdrop(activity, loader)
+                activity.addContentView(art, FrameLayout.LayoutParams(640, 220))
+                art.show("https://images.example/first.png", false)
+                assertTrue(visible().isEmpty())
+            }
+            gate.countDown()
+            await("Cold artwork is revealed when it arrives") {
+                var shown = false
+                instrumentation.runOnMainSync { shown = visible().size == 1 }
+                shown
+            }
+            scenario.onActivity {
+                art.show("https://images.example/passed.png", false)
+                art.show("https://images.example/last.png", false)
+                assertEquals("The previous artwork stays until its replacement arrives", 1, visible().size)
+            }
+            await("Settled title requested") { hits.contains("last.png") }
+            assertEquals(listOf("first.png", "last.png"), hits.toList())
+            scenario.onActivity { art.clear(); assertTrue(visible().isEmpty()) }
+        } finally { gate.countDown(); instrumentation.runOnMainSync { loader.close() } }
+    }
+
     @Test fun shelfPlaceholderStaysVisibleDuringPosterFade() = withActivity { scenario ->
         val bytes = png()
         val loading = CountDownLatch(1)

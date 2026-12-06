@@ -1,13 +1,30 @@
 {
-  "versionName": "0.74.2",
-  "versionCode": 289,
-  "attempt": 3,
-  "tvSuite": "full",
+  "versionName": "0.75.0",
+  "versionCode": 290,
+  "attempt": 4,
+  "tvSuite": "focused",
   "tvTests": [
+    "libraryHomeLeadsWithContinueWatchingAndWatchlistAndCountsFrames",
+    "libraryHomeShowsRowsFromTheImportedCatalogAndReturnsFromGridsAndSearch",
     "aJellyfinServerHasItsOwnLibraryTabAndPlaybackIsReportedToIt",
-    "providerRedirectChainPreservesByteRangeAndEncryptedAddonSettings",
-    "aMovieWhoseConnectionDropsKeepsPlayingFromItsBufferWhileSpareReconnects",
-    "missingVodSegmentsKeepTheTitleWhileMissingEndpointsHideIt",
-    "libraryMoviesSeriesArchiveAndFontUseSamePlayerAndReturnToLive"
+    "aMovieListedInSeveralVersionsShowsOnceAndItsDetailsOfferEachVersion",
+    "searchShowsAMovieOnceAcrossVersionsWatchHistoryAndPlaylists",
+    "searchShowsASeriesOnceAndItsPageOffersEachPlaylistAsASource",
+    "backFromASearchResultReturnsToTheResults",
+    "leavingASearchForAMovieAfterWatchingItLeavesTheWholeGuideReachable",
+    "inlineSearchUsesNativeRecognitionAndKeepsFailedVoiceEditable",
+    "guideAndLibraryShareSearchAcrossChannelsMoviesSeriesAndKnownEpisodes",
+    "enabledPlaylistsShareSearchAndSportsWithoutMixingProviderState",
+    "indexedProgrammeSearchRendersResultsOnAHundredThousandChannelsAndTunes",
+    "libraryRowsBelowTheScreenReadTheirTitlesAndPostersAhead",
+    "combinedGridLoadsAnotherPageOnlyWhenBrowsingReachesIt",
+    "libraryMoviesSeriesArchiveAndFontUseSamePlayerAndReturnToLive",
+    "bannerRevealsLateArtworkAndSkipsTitlesPassedOnTheRemote",
+    "shelfPlaceholderStaysVisibleDuringPosterFade",
+    "instantMotionShowsNewPosterAtFullOpacity",
+    "heldKeyScrollingDefersPostersUntilItStops",
+    "warmedPosterIsDecodedWhilePausedAndShownWithoutAnotherFetch",
+    "upNextOffersTheNextEpisodeOfAStartedSeries",
+    "searchKeepsTheFocusedMovieWhenAServerGroupsItsPlaylistCopy"
   ]
 }

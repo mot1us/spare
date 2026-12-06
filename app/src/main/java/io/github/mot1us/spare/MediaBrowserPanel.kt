@@ -27,10 +27,12 @@ import androidx.recyclerview.widget.RecyclerView
 
 /** Details already available for a Library title. */
 data class Spotlight(val meta: String, val plot: String, val backdrop: String)
+data class WatchCard(val caption: String, val progress: Float? = null, val still: String = "")
 data class BrowserRow(val key: String, val title: String, val detail: String = "", val poster: String = "", val description: String = "", val requestPoster: (((String) -> Unit) -> Unit)? = null, val longPress: (() -> Unit)? = null,
     val backdrop: String = "",
     /** [detail] is the viewer's own (a resume point, a Watchlist note): the banner keeps it ahead of the provider's facts. */
     val personal: Boolean = false,
+    val watchCard: WatchCard? = null,
     /** A programme list's row state: Live, Catch-up, Aired or upcoming, shown as a tag at the row's start. */
     val status: RowStatus? = null, val select: () -> Unit) { val searchKey: String = ChannelSearch.key(title); val stableId = Channel.stableLongId(key) }
 
@@ -56,9 +58,13 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
     private val heading = label(16f).apply { tag = "library-heading"; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
     private val message = label(11f).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setTextColor(Color.LTGRAY); tag = "library-status" }
     // Spotlight: the focused title's artwork, name, details and plot above the grid, as streaming apps do.
-    private val spotArt = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; alpha = .6f; visibility = GONE; tag = "library-spot-art" }
-    private val spotScrim = View(context).apply { visibility = GONE }
-    private val spotTitle = label(28f).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; tag = "library-spot-title" }
+    private val spotSource = label(11f).apply {
+        maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+        setTextColor(0xFFBFCBDA.toInt()); visibility = GONE
+    }
+    private val spotTitle = label(31f).apply {
+        maxLines = 2; includeFontPadding = false; ellipsize = android.text.TextUtils.TruncateAt.END; tag = "library-spot-title"
+    }
     private val spotMeta = label(13f).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setTextColor(0xFFC9D1DB.toInt()); tag = "library-spot-meta" }
     private val spotPlot = label(13f).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; setTextColor(0xFFE3E8EE.toInt()); setLineSpacing(0f, 1.1f); tag = "library-spot-plot" }
     private val spotlight = LinearLayout(context).apply { orientation = VERTICAL; tag = "library-spotlight"; visibility = GONE }
@@ -146,7 +152,8 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
     // some 270 posters; only the details page asks for the larger 480 px copy. TMDB artwork is fetched at w342.
     private val images = LogoLoader(480, 36 * 1024 * 1024, posterFiles(context), opaque = true, threads = 2, source = PosterUrls::sized, dropOldest = true)
     private val tileDecode = posterDecodeSize(resources.displayMetrics)
-    private val backdrops = LogoLoader(960, 12 * 1024 * 1024, posterFiles(context), opaque = true)
+    private val backdrops = LogoLoader(1280, 12 * 1024 * 1024, posterFiles(context), opaque = true, threads = 1, dropOldest = true)
+    private val spotArt = LibraryBackdrop(context, backdrops).apply { tag = "library-spot-art" }
     private val shelves = CatalogShelves(context, images).apply { setPadding(dp(8), dp(4), dp(8), dp(12)); decode = tileDecode }
     /** Set while Movies/Series browse by category rows: the category picker opens a category (or, for All, the rows). */
     private var shelfPicked: ((String?) -> Unit)? = null
@@ -190,8 +197,9 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
     private val archiveHome = button("Channels") { mode("catchup") }.apply { tag = "archive-channels"; visibility = GONE }
     private fun tabTitle() = tabs.firstOrNull { it.second == selectedTab }?.first ?: "Library"
     private var archive = false
+    private var guideOpacity = -1
     init {
-        orientation = VERTICAL; tag = "library-panel"; visibility = GONE; setPadding(dp(24), dp(18), dp(24), dp(18)); background = GuideTheme.guideBackground()
+        orientation = VERTICAL; clipToPadding = false; tag = "library-panel"; visibility = GONE; setPadding(dp(24), dp(18), dp(24), dp(18)); background = GuideTheme.guideBackground()
         tabs.forEach { (title, key) ->
             sectionControls.add(button(title) { selectTab(key); hideKeyboard(); mode(key) }.apply { tag = "library-tab:$key" })
         }
@@ -229,18 +237,18 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
         titleLine.addView(heading, LayoutParams(-2, -2))
         titleLine.addView(message, LayoutParams(0, -2, 1f).apply { marginStart = dp(12) })
         titleLine.addView(banner, LayoutParams(dp(18), dp(26)).apply { marginStart = dp(8) })
+        spotlight.addView(spotSource, LayoutParams(-1, -2).apply { bottomMargin = dp(5) })
         spotlight.addView(spotTitle, LayoutParams(-1, -2))
         spotlight.addView(spotMeta, LayoutParams(-1, -2).apply { topMargin = dp(4) })
-        spotlight.addView(spotPlot, LayoutParams(dp(470), -2).apply { topMargin = dp(8) })
+        spotlight.addView(spotPlot, LayoutParams(dp(445), -2).apply { topMargin = dp(8) })
         hero.apply { tag = "library-hero"; clipChildren = true }
         // The artwork spans the whole banner; the scrim hides it under the text on the left and fades it in to the right.
         hero.addView(spotArt, FrameLayout.LayoutParams(-1, -1))
-        hero.addView(spotScrim, FrameLayout.LayoutParams(-1, -1))
         hero.addView(LinearLayout(context).apply {
-            orientation = VERTICAL; setPadding(0, 0, 0, dp(10))
+            orientation = VERTICAL; setPadding(dp(24), dp(18), dp(24), dp(12))
             addView(tabStrip, LayoutParams(-1, dp(40)))
             addView(View(context), LayoutParams(-1, 0, 1f))
-            addView(spotlight, LayoutParams(-1, -2).apply { marginStart = dp(6) })
+            addView(spotlight, LayoutParams(dp(534), -2).apply { marginStart = dp(6) })
         }, FrameLayout.LayoutParams(-1, -1))
         body.orientation = HORIZONTAL
         body.addView(categories, LayoutParams(dp(CATEGORY_WIDTH_DP), -1).apply { marginEnd = dp(8) })
@@ -258,7 +266,9 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
         shelves.exitUp = { leaveUp() }
         shelves.exitLeft = { navigation?.invoke() }
         shelves.focused = { row -> rememberedKey = row.key; ++focusEpoch; pending = null; shelfFocus = row; showSpot(row) }
-        addView(hero, LayoutParams(-1, dp(HERO_COMPACT_DP)))
+        addView(hero, LayoutParams(-1, dp(HERO_COMPACT_DP)).apply {
+            leftMargin = -dp(24); rightMargin = -dp(24); topMargin = -dp(18)
+        })
         addView(loading, LayoutParams(-1, dp(3)))
         addView(titleLine, LayoutParams(-1, dp(28)).apply { leftMargin = dp(6) })
         addView(search, LayoutParams(-1, dp(36)).apply { bottomMargin = dp(4) })
@@ -398,7 +408,15 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
         layoutParams = RecyclerView.LayoutParams(-1, dp(height)).apply { bottomMargin = dp(5) }
         setOnFocusChangeListener { _, active -> if (active) { ++focusEpoch; pending = null } }
     }
-    fun page(title: String, detail: String, busy: Boolean) { listBusy = busy && archive; heading.text = title; message.text = detail; loading.isVisible = busy && (archive || shownRows.isEmpty() && !shelvesShown && !detailPane.isVisible) }
+    fun page(title: String, detail: String, busy: Boolean) { listBusy = busy && archive; heading.text = title; message.text = detail; loading.isVisible = busy && (archive || shownRows.isEmpty() && !shelvesShown && !detailPane.isVisible); syncTitleLine() }
+
+    private fun syncTitleLine() {
+        val info = message.text.toString()
+        val home = shelvesShown && heading.text == "Home" && (info.startsWith("From ") || info.endsWith("saved on this TV") || info.isEmpty())
+        titleLine.isVisible = !detailPane.isVisible && !home
+        spotSource.isVisible = home && info.isNotBlank()
+        if (home) spotSource.text = info
+    }
     fun confirmation(value: String) { message.text = value; message.announceForAccessibility(value) }
     @SuppressLint("NotifyDataSetChanged")
     /** [focusKey]: the row the cursor starts on. */
@@ -508,9 +526,13 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
         shelves.show(key, groups.map { (id, title) -> CatalogShelves.Shelf(id, title) }, initial)
         if (loadingView.showing) endLoading(shelves)
         catalogLabels(rail); spotMode()
+        if (spotKey == null) groups.keys.firstNotNullOfOrNull { initial[it]?.rows?.firstOrNull() }?.let(::showSpot)
         if (focus || catalogFocusRequested) { catalogFocusRequested = false; shelves.post { if (shelvesShown) shelves.focusCurrent() } }
     }
-    internal fun shelf(id: String, value: CatalogShelves.Data) = shelves.update(id, value)
+    internal fun shelf(id: String, value: CatalogShelves.Data) {
+        shelves.update(id, value)
+        if (shelvesShown && spotKey == null) value.rows.firstOrNull()?.let(::showSpot)
+    }
     val shelfCatalog get() = shelves.catalog.takeIf { shelvesShown }
     @SuppressLint("NotifyDataSetChanged")
     fun catalogLabels(groups: Map<String, String>) {
@@ -588,6 +610,7 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
     }
     fun refreshPosters() { rows.adapter?.notifyItemRangeChanged(0, shownRows.size) }
     fun archiveMode(value: Boolean) {
+        if (archive != value) background = GuideTheme.guideBackground(if (value) guideOpacity else 100)
         archive = value; if (!value) loading.isVisible = false
         channels("", null)
         archiveHome.isVisible = value; spotMode()
@@ -729,20 +752,18 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
         nostalgiaLoading = nostalgia
         if (!archive && !nostalgia) loading.isVisible = false
         loading.useNostalgia(nostalgia, GuideTheme.current.accent)
-        background = GuideTheme.guideBackground(opacity); AppFont.apply(this)
+        // The playing channel behind Archive would compete with Library's own artwork.
+        guideOpacity = opacity
+        background = GuideTheme.guideBackground(if (archive) opacity else 100); AppFont.apply(this)
         search.background = GuideTheme.background(resources.displayMetrics.density, GuideTheme.current.background or 0x66000000); search.setPadding(dp(12), 0, dp(12), 0); search.setTextColor(GuideTheme.ink())
         heading.textSize = 15f * GuideTheme.textScale; message.textSize = 11f * GuideTheme.textScale; search.textSize = 13f * GuideTheme.textScale
-        spotTitle.textSize = 28f * GuideTheme.textScale; spotMeta.textSize = 13f * GuideTheme.textScale; spotPlot.textSize = 13f * GuideTheme.textScale
+        spotTitle.textSize = 31f * GuideTheme.textScale; spotMeta.textSize = 12.5f * GuideTheme.textScale; spotPlot.textSize = 13f * GuideTheme.textScale
         spotTitle.typeface = AppFont.face(true); heading.typeface = AppFont.face(true)
-        // Tabs read as text on the banner: a soft fill marks the open one, the accent marks the cursor.
         val density = resources.displayMetrics.density
-        sectionControls.forEach { it.background = GuideTheme.background(density); it.setTextColor(GuideTheme.ink()); it.setPadding(dp(14), 0, dp(14), 0); it.minWidth = 0; it.minimumWidth = 0 }
-        listOf(refreshButton, searchButton).forEach { it.background = GuideTheme.background(density, 0x33000000); it.imageTintList = GuideTheme.ink() }
-        val base = (GuideTheme.current.background or 0xFF000000.toInt()) and 0xFFFFFF
-        fun shade(alpha: Int) = base or (alpha shl 24)
-        spotScrim.background = android.graphics.drawable.LayerDrawable(arrayOf(
-            android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(shade(0xFF), shade(0xF2), shade(0x8C), shade(0x10))),
-            android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.BOTTOM_TOP, intArrayOf(shade(0xFF), shade(0x00), shade(0x00)))))
+        sectionControls.forEach { LibraryStyle.control(it, tab = true) }
+        listOf(calendarButton, sortButton, saveTitle, markWatched).forEach { LibraryStyle.control(it, overlay = true) }
+        listOf(refreshButton, searchButton).forEach { it.background = GuideTheme.background(density, 0x88090D14.toInt()); it.imageTintList = GuideTheme.ink() }
+        spotArt.appearance()
         loading.indeterminateTintList = android.content.res.ColorStateList.valueOf(GuideTheme.current.accent)
         styleSources()
         channelList.adapter?.notifyItemRangeChanged(0, channelRows.size)
@@ -754,11 +775,18 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
     private fun spotMode() {
         val on = !archive && (detailPane.isVisible || (body.isVisible && (grid || seriesSpot != null)))
         spotlight.isVisible = on
-        // A series page gets a taller hero: its artwork is the page, not a strip above a poster grid.
-        val height = dp(if (!on) HERO_COMPACT_DP else if (seriesSpot != null && !detailPane.isVisible) HERO_SERIES_DP else HERO_SPOTLIGHT_DP)
+        spotArt.isVisible = on
+        syncTitleLine()
+        val height = dp(when {
+            !on -> HERO_COMPACT_DP
+            detailPane.isVisible -> 240
+            seriesSpot != null -> HERO_SERIES_DP
+            shelvesShown -> 246
+            else -> HERO_SPOTLIGHT_DP
+        })
         if (hero.layoutParams != null && hero.layoutParams.height != height) hero.layoutParams = hero.layoutParams.apply { this.height = height }
         if (!on) { clearSpot(); return }
-        spotPlot.isVisible = !detailPane.isVisible
+        spotPlot.isVisible = !detailPane.isVisible && spotPlot.text.isNotBlank()
         if (!detailPane.isVisible && seriesSpot != null) { showSeriesSpot(); return }
         if (spotKey == null) {
             clearSpot()
@@ -770,7 +798,7 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
     }
     private fun clearSpot() {
         searchHandler.removeCallbacks(spotApply); spotKey = null
-        spotTitle.text = ""; spotMeta.text = ""; spotPlot.text = ""; backdrops.bind(spotArt, ""); spotArt.visibility = GONE; spotScrim.visibility = GONE
+        spotTitle.text = ""; spotMeta.text = ""; spotPlot.text = ""; spotWaiting = null; spotArt.clear()
     }
     private var seriesSpot: Pair<OnDemand, Spotlight?>? = null
     /** An episode list keeps its series in the spotlight: backdrop, facts and plot. */
@@ -784,6 +812,7 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
         spotTitle.text = series.title
         spotMeta.text = spot?.meta?.takeIf { it.isNotBlank() } ?: listOf(series.year, series.category).filter { it.isNotBlank() }.joinToString("  ·  ")
         spotPlot.text = spot?.plot.orEmpty().ifBlank { series.description }
+        spotPlot.isVisible = spotPlot.text.isNotBlank()
         spotArtwork(spot?.backdrop.orEmpty().ifBlank { series.backdrop.ifBlank { series.poster } })
     }
     /** Once the remote rests in a grid, the next two lines of posters below the screen load, as [CatalogShelves] does for rows. */
@@ -803,24 +832,23 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
         val held = images.quietFor()
         if (held > 0) { spotWaiting = row; searchHandler.removeCallbacks(spotApply); searchHandler.postDelayed(spotApply, held + 20); return }
         spotWaiting = null
-        if (spotKey == row.key) return
-        spotKey = row.key
+        val identity = row.key + "\u0000" + row.detail + "\u0000" + row.backdrop
+        if (spotKey == identity) return
+        spotKey = identity
         val cached = cachedSpotlight?.invoke(row)
         spotTitle.text = row.title
         spotMeta.text = cached?.meta?.takeIf { it.isNotBlank() }?.let {
             if (row.personal && row.detail.isNotBlank()) "${row.detail}  ·  $it" else it
         } ?: row.detail
         spotPlot.text = cached?.plot.orEmpty().ifBlank { row.description }
+        spotPlot.isVisible = spotPlot.text.isNotBlank()
         // The new title's words fade in rather than snapping, as the cursor moves along a row.
-        spotlight.animate().cancel(); if (Motion.enter == 0) spotlight.alpha = 1f else { spotlight.alpha = .55f; spotlight.animate().alpha(1f).setDuration(150).start() }
+        spotlight.animate().cancel(); if (Motion.enter == 0) spotlight.alpha = 1f else { spotlight.alpha = .8f; spotlight.animate().alpha(1f).setDuration(Motion.enter.toLong()).start() }
         spotArtwork(cached?.backdrop.orEmpty().ifBlank { row.backdrop.ifBlank { row.poster } })
         searchHandler.removeCallbacks(spotApply)
     }
-    private fun spotArtwork(url: String) {
-        if (url.isBlank()) { backdrops.bind(spotArt, ""); spotArt.visibility = GONE; spotScrim.visibility = GONE; return }
-        spotArt.visibility = VISIBLE; spotScrim.visibility = VISIBLE
-        backdrops.bind(spotArt, url, artworkHttp) { bitmap -> if (bitmap == null && spotArt.drawable == null) { spotArt.visibility = GONE; spotScrim.visibility = GONE } }
-    }
+    private fun spotArtwork(url: String) = spotArt.show(url, artworkHttp, settle = !detailPane.isVisible)
+
     /**
      * [versions]: a movie the provider lists more than once (4K Dolby Vision, 4K, HD…) names each version under the
      * actions, best first; [playing] is the one Play starts.
@@ -851,10 +879,10 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
         spotMeta.text = LibraryFacts.meta(item)
         spotArtwork(item.backdrop.ifBlank { item.poster })
         val hero = LinearLayout(context)
-        val cover = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; setBackgroundColor(0xFF202835.toInt()) }
+        val cover = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; background = LibraryStyle.surface(resources.displayMetrics.density, 0xFF202835.toInt()); clipToOutline = true }
         fun redraw() { images.get(item.poster, artworkHttp) {}?.let(cover::setImageBitmap) }
         // The tile's copy fills the cover at once; the sharper one replaces it a moment later.
-        cover.setImageBitmap(images.get(item.poster, artworkHttp, redraw = ::redraw) ?: images.peek(item.poster, tileDecode)); hero.addView(cover, LayoutParams(dp(150), dp(225)).apply { marginEnd = dp(24) })
+        cover.setImageBitmap(images.get(item.poster, artworkHttp, redraw = ::redraw) ?: images.peek(item.poster, tileDecode)); hero.addView(cover, LayoutParams(dp(138), dp(207)).apply { marginEnd = dp(24) })
         val copy = LinearLayout(context).apply { orientation = VERTICAL }
         copy.addView(label(14f).apply { tag = "library-detail-plot"; text = item.description.ifBlank { "No description supplied by the provider." }; maxLines = 8; setLineSpacing(0f, 1.15f) }, LayoutParams(-1, -2))
         LibraryFacts.cast(item.cast).takeIf { it.isNotBlank() }?.let { starring ->
@@ -864,7 +892,16 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
         val actions = LinearLayout(context)
         // A title left part-way says where Play continues, with Start over beside it.
         val verb = if (resume > 0) "Resume ${LibraryController.duration(resume)}" else "Play"
-        val start = makeButton(if (playing.isNotBlank()) "▶  $verb · $playing" else "▶  $verb", play).apply { tag = "library-play" }; actions.addView(start, LayoutParams(-2, dp(38)).apply { marginEnd = dp(10) })
+        val start = makeButton("▶  $verb", play).apply {
+            tag = "library-play"
+            contentDescription = listOf(verb, playing).filter(String::isNotBlank).joinToString(", ")
+        }
+        actions.addView(start, LayoutParams(-2, dp(38)).apply { marginEnd = dp(10) })
+        val picture = PICTURE.findAll(playing).map { it.value }.distinct().take(2).joinToString("  ·  ")
+        if (picture.isNotEmpty()) copy.addView(label(12f).apply {
+            tag = "library-detail-format"; text = picture; typeface = AppFont.face(true)
+            setTextColor(0xFFD6E1ED.toInt())
+        }, 0, LayoutParams(-2, -2).apply { bottomMargin = dp(8) })
         if (resume > 0 && startOver != null) actions.addView(makeButton("Start over", startOver).apply { tag = "library-start-over" }, LayoutParams(-2, dp(38)).apply { marginEnd = dp(10) })
         // The remote's Back button leaves this page, so the second action is the useful one: Watchlist.
         if (watchlist) {
@@ -878,6 +915,7 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
             val pick = makeButton("Versions · ${versions.size}") { versionGroup = null; showVersions(makeButton, versions, playing, versionSources) }.apply { tag = "library-versions" }
             actions.addView(pick, actions.indexOfChild(start) + if (resume > 0 && startOver != null) 2 else 1, LayoutParams(-2, dp(38)).apply { marginEnd = dp(10) })
         }
+        for (i in 0 until actions.childCount) LibraryStyle.control(actions.getChildAt(i) as Button)
         hero.addView(copy, LayoutParams(0, -2, 1f)); detailPane.addView(hero, LayoutParams(-1, 0, 1f))
         if (restore) (detailPane.findViewWithTag<View>(focusedAction) ?: start).requestFocus()
     }
@@ -935,7 +973,7 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
         if (versionsShown == null || !detailPane.isVisible) { versionsShown = null; return false }
         versionsShown = null; shownDetail?.invoke(); detailPane.findViewWithTag<View>("library-versions")?.requestFocus(); return true
     }
-    fun pauseImages() { if (shelvesShown) shelves.rememberFocus(); rememberAnchor(); searchHandler.removeCallbacks(searchLater); searchHandler.removeCallbacks(spotApply); ++focusEpoch; pending = null; spotKey = null; images.pause(); backdrops.pause() }
+    fun pauseImages() { if (shelvesShown) shelves.rememberFocus(); rememberAnchor(); searchHandler.removeCallbacks(searchLater); searchHandler.removeCallbacks(spotApply); ++focusEpoch; pending = null; spotKey = null; spotWaiting = null; spotArt.clear(); images.pause(); backdrops.pause() }
     /** Frame times are counted only while Library is actually on screen (see [LibraryFrames]). */
     override fun onVisibilityAggregated(isVisible: Boolean) {
         super.onVisibilityAggregated(isVisible)
@@ -945,11 +983,12 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
     fun resumeImages() { images.resume(); backdrops.resume() }
     fun trimImages() { images.trim(); backdrops.trim() }
     /** Closing also drops pending delayed work (search, spotlight), which must never run after its owner is gone. */
-    fun closeImages() { searchHandler.removeCallbacksAndMessages(null); images.close(); backdrops.close() }
+    fun closeImages() { searchHandler.removeCallbacksAndMessages(null); spotArt.clear(); images.close(); backdrops.close() }
     private class Holder(val text: TextView) : RecyclerView.ViewHolder(text)
     private companion object {
         const val MAX_SOURCES = 6
-        const val HERO_COMPACT_DP = 44; const val HERO_SPOTLIGHT_DP = 200; const val HERO_SERIES_DP = 250; const val CATEGORY_WIDTH_DP = 200
+        private val PICTURE = Regex("""\b(?:4K|UHD|1080p|720p|HD|SD|Dolby Vision|DV|HDR(?:10)?\+?)(?!\w)""", RegexOption.IGNORE_CASE)
+        const val HERO_COMPACT_DP = 62; const val HERO_SPOTLIGHT_DP = 212; const val HERO_SERIES_DP = 260; const val CATEGORY_WIDTH_DP = 200
         const val CHANNEL_WIDTH_DP = 230; const val DAY_WIDTH_DP = 130
         /** The panel's own left and right padding beside the main menu, plus the grid's padding. */
         const val LIBRARY_INSET_DP = 84 + 24 + 32

@@ -41,10 +41,10 @@ class GuideSearchBar(
                 hideKeyboard(); onResults(); true
             } else false
         }
-        doAfterTextChanged { onChanged() }
+        doAfterTextChanged { message(""); onChanged() }
     }
     val voice = makeButton("Voice", onVoice).apply { tag = "guide-search-voice"; contentDescription = "Search by voice" }
-    private val clear = makeButton("Clear") { input.setText(""); input.requestFocus() }.apply { tag = "guide-search-clear" }
+    private val clear = makeButton("Clear") { onTyping(); message(""); input.setText(""); input.requestFocus() }.apply { tag = "guide-search-clear" }
     // Back closes Search, so there is no separate Done button.
     internal val controls = listOf(input, voice, clear)
     internal var direction: ((Int, Int) -> Unit)? = null
@@ -54,8 +54,8 @@ class GuideSearchBar(
         setPadding(dp(160), dp(2), 0, dp(6))
         val row = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
         row.addView(input, LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(12) })
-        row.addView(voice)
-        row.addView(clear)
+        row.addView(voice, LayoutParams(-2, dp(38)).apply { marginEnd = dp(8) })
+        row.addView(clear, LayoutParams(-2, dp(38)))
         addView(row); addView(hint, LayoutParams(-1, dp(20)))
         for (i in 0 until row.childCount) row.getChildAt(i).setOnKeyListener { view, code, event ->
             when {
@@ -68,16 +68,34 @@ class GuideSearchBar(
                 else -> false
             }
         }
-        message("Type a channel, movie or show, or press Voice.")
+        message("")
+        appearance()
+    }
+    internal fun appearance() {
+        val density = resources.displayMetrics.density
+        val accent = GuideTheme.current.accent
+        input.background = FocusFade().apply {
+            addState(intArrayOf(android.R.attr.state_focused), LibraryStyle.surface(density, 0xFF202B3B.toInt()).apply {
+                setStroke(dp(2), accent)
+            })
+            addState(intArrayOf(), LibraryStyle.surface(density, 0xDD17212E.toInt()))
+        }
+        input.setTextColor(Color.WHITE); input.setHintTextColor(0xFFBDC8D6.toInt())
+        input.setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.ic_search, 0, 0, 0)
+        input.compoundDrawableTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
+        input.compoundDrawablePadding = dp(10)
+        input.setPadding(dp(14), 0, dp(14), 0)
+        LibraryStyle.control(voice, overlay = true)
+        LibraryStyle.control(clear, overlay = true)
     }
     fun query() = input.text.toString().trim().take(128)
     fun setQuery(value: String) { if (input.text.toString() != value) { input.setText(value); input.setSelection(input.length()) } }
-    fun message(value: String) { hint.text = value }
+    fun message(value: String) { hint.text = value; hint.visibility = if (value.isBlank()) GONE else VISIBLE }
     fun hideKeyboard() { keyboard.hideSoftInputFromWindow(input.windowToken, 0) }
     private fun openKeyboard() {
         onTyping()
-        // TV keyboards can reset the selection when opening, so give dictation an empty field.
-        input.text.clear()
+        message("")
+        input.setSelection(input.length())
         keyboard.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
     }
 }

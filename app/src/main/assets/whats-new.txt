@@ -3,6 +3,12 @@
 # "New: …" for something added, "Fixed: …" for a bug fix. Plain words, no technical detail.
 # scripts/version.py fails if the current version has no entry here.
 
+## 0.75.0
+New: Wide Continue watching cards show progress and time left. Next up shows the episode to watch.
+New: Search live TV, movies, series and episodes together or filter with one row of buttons.
+Fixed: Opening the keyboard keeps your search. Choose Voice when you want to speak.
+Fixed: Library artwork appears as it loads and follows your selection when you stop scrolling.
+
 ## 0.74.2
 Fixed: If a server movie or episode sends no data, Spare tries a fresh link from your saved position.
 Fixed: More server playlists open correctly. Playback diagnostics shows what delayed a title.

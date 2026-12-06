@@ -88,6 +88,21 @@ class JellyfinTest {
         assertTrue("jf:m320" in ids)
     }
 
+    @Test fun episodeArtworkAndProgressSurviveASparseCatalogResponse() {
+        val episode = org.json.JSONObject("""{"Id":"still01","Type":"Episode","Name":"First night","SeriesId":"show01",
+            "RunTimeTicks":18000000000,"ImageTags":{"Primary":"still"},"SeriesPrimaryImageTag":"cover",
+            "UserData":{"PlaybackPositionTicks":3000000000}}""")
+        fun read() = Jellyfin.parse(server, org.json.JSONArray().put(episode)).single()
+        val card = read()
+        assertTrue(card.poster.contains("/Items/show01/Images/Primary"))
+        assertTrue(card.episodeStill.contains("/Items/still01/Images/Primary"))
+        assertEquals(1_800_000L, card.durationMs)
+        episode.remove("UserData")
+        assertEquals(300_000L, Jellyfin.resumeAt(read().id))
+        episode.put("UserData", org.json.JSONObject().put("PlaybackPositionTicks", 0))
+        assertEquals(0L, Jellyfin.resumeAt(read().id))
+    }
+
     @Test fun episodesComeInSeasonsWithSpecialsLast() {
         answers = { _, _ -> """{"Items":[
             {"Id":"e0","Type":"Episode","Name":"Special","ParentIndexNumber":0,"IndexNumber":1,"SeriesId":"ser1","SeriesName":"A Show"},

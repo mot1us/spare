@@ -262,17 +262,25 @@ object Jellyfin {
         val external = ids?.optString("Imdb")?.takeIf { it.matches(Regex("tt[0-9]{5,12}")) } ?: ids?.optString("Tmdb")?.takeIf { it.matches(Regex("[0-9]{1,12}")) }?.let { "tmdb:$it" } ?: ""
         val cast = j.optJSONArray("People").objects().filter { it.optString("Type") == "Actor" }.take(6).joinToString(", ") { it.optString("Name").take(60) }
         val title = j.optString("Name").take(256).ifBlank { return@mapNotNull null }
-        position(j).takeIf { it > 0 }?.let { resumes[PREFIX + id] = it } ?: resumes.remove(PREFIX + id)
-        if (j.optJSONObject("UserData")?.optBoolean("Played") == true) watched.add(PREFIX + id) else watched.remove(PREFIX + id)
-        // An answer without the user's data (some lists leave it out) keeps what is known.
-        j.optJSONObject("UserData")?.takeIf { it.has("IsFavorite") }?.let { if (it.optBoolean("IsFavorite")) favorite.add(PREFIX + id) else favorite.remove(PREFIX + id) }
+        // A catalog or search result can arrive after Resume and omit some or all user fields.
+        // Only an explicit position (including zero) or completion can clear the existing bar.
+        j.optJSONObject("UserData")?.let { data ->
+            val key = PREFIX + id
+            if (data.has("PlaybackPositionTicks") || data.optBoolean("Played")) {
+                position(j).takeIf { it > 0 }?.let { resumes[key] = it } ?: resumes.remove(key)
+            }
+            if (data.has("Played")) { if (data.optBoolean("Played")) watched.add(key) else watched.remove(key) }
+            if (data.has("IsFavorite")) { if (data.optBoolean("IsFavorite")) favorite.add(key) else favorite.remove(key) }
+        }
         runCatching { java.time.Instant.parse(j.optString("PremiereDate")).toEpochMilli() }.getOrNull()?.let { airs[PREFIX + id] = it }
         j.optString("SeriesName").takeIf { kind == "episode" && it.isNotBlank() && seriesId.isNotBlank() }?.let { seriesNames[seriesId] = it.take(256) }
         OnDemand(PREFIX + id, title, if (kind == "episode") (if (season > 0) "Season $season" else "Specials") else j.optString("SeriesName").ifBlank { server.name }.take(120),
             kind = kind, description = j.optString("Overview").take(2000), seriesId = seriesId, season = season, episode = episode,
             poster = poster, backdrop = backdrop, year = j.optInt("ProductionYear").takeIf { it > 0 }?.toString().orEmpty(),
             genre = j.optJSONArray("Genres").strings().take(3).joinToString(", "), runtime = runtime, cast = cast, externalId = external, playlistId = server.id,
-            rating = j.optDouble("CommunityRating", 0.0).toFloat().coerceIn(0f, 10f))
+            rating = j.optDouble("CommunityRating", 0.0).toFloat().coerceIn(0f, 10f),
+            durationMs = (ticks / TICKS).coerceAtLeast(0L),
+            episodeStill = if (kind == "episode" && primary.isNotBlank()) image(server, id, "Primary", primary, 480, width = true) else "")
     }
     /** The series an episode belongs to, enough to open its episodes. */
     fun seriesOf(episode: OnDemand, server: Source) = OnDemand(episode.seriesId, seriesName(episode), server.name, kind = "series", playlistId = server.id, poster = episode.poster, backdrop = episode.backdrop)

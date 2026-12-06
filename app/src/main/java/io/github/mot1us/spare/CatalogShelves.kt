@@ -24,7 +24,9 @@ import androidx.recyclerview.widget.RecyclerView
 @SuppressLint("ViewConstructor", "NotifyDataSetChanged", "SetTextI18n", "RestrictedApi")
 internal class CatalogShelves(context: Context, private val images: LogoLoader) : VerticalGridView(context) {
     data class Shelf(val id: String, val title: String)
-    data class Data(val rows: List<BrowserRow>, val total: Int, val busy: Boolean, val failed: Boolean = false, val more: Boolean = true)
+    data class Data(val rows: List<BrowserRow>, val total: Int, val busy: Boolean, val failed: Boolean = false, val more: Boolean = true) {
+        val wide get() = rows.firstOrNull()?.watchCard != null
+    }
 
     var load: ((String) -> Unit)? = null
     var release: ((String) -> Unit)? = null
@@ -58,7 +60,7 @@ internal class CatalogShelves(context: Context, private val images: LogoLoader) 
     }
     private var focusEpoch = 0
     /** Every row draws from one stock of poster tiles, so a row scrolling in reuses the tiles of the row that left instead of building new ones. */
-    private val tilePool = RecycledViewPool().apply { setMaxRecycledViews(0, COLUMNS * 10); setMaxRecycledViews(1, 8) }
+    private val tilePool = RecycledViewPool().apply { setMaxRecycledViews(0, COLUMNS * 10); setMaxRecycledViews(1, 8); setMaxRecycledViews(2, 10) }
 
     init {
         tag = "library-shelves"; visibility = GONE; itemAnimator = null; overScrollMode = OVER_SCROLL_NEVER
@@ -93,7 +95,7 @@ internal class CatalogShelves(context: Context, private val images: LogoLoader) 
         for (position in last + 1..minOf(shelves.lastIndex, last + READ_AHEAD_ROWS)) {
             val id = shelves[position].id; val value = data[id]
             if (value == null) { load?.invoke(id); continue }
-            value.rows.asSequence().take(COLUMNS).map { it.poster }.filter { it.isNotBlank() }.forEach { images.prefetch(it, http, decode) }
+            value.rows.asSequence().take(if (value.wide) 5 else COLUMNS).map { it.artwork() }.filter { it.isNotBlank() }.forEach { images.prefetch(it, http, decodeSize(value.wide)) }
         }
     }
     override fun onDetachedFromWindow() { removeCallbacks(readAhead); super.onDetachedFromWindow() }
@@ -103,7 +105,7 @@ internal class CatalogShelves(context: Context, private val images: LogoLoader) 
         visibility = VISIBLE; scheduleReadAhead()
         if (catalog == key && values == shelves) {
             // Unchanged rows are left alone: touching a row's tiles here would disturb the position it is about to be focused at.
-            initial.forEach { (id, value) -> val before = data[id]; if (before == null || before.total != value.total || before.more != value.more || before.rows.size != value.rows.size || before.rows.indices.any { before.rows[it].key != value.rows[it].key || before.rows[it].detail != value.rows[it].detail }) update(id, value) }
+            initial.forEach { (id, value) -> val before = data[id]; if (before == null || before.total != value.total || before.more != value.more || before.rows.size != value.rows.size || before.rows.indices.any { !before.rows[it].sameCard(value.rows[it]) }) update(id, value) }
             return
         }
         if (catalog != key) { rememberFocus(); data.clear(); positions.clear(); current = null; resumeAnchor = anchors[catalog]; selectedPosition = 0 }
@@ -160,6 +162,11 @@ internal class CatalogShelves(context: Context, private val images: LogoLoader) 
         override fun onViewRecycled(holder: ShelfHolder) { holder.id?.let { id -> if (data[id]?.busy != false) release?.invoke(id) } }
     }
 
+    private fun BrowserRow.artwork() = if (watchCard == null) poster else watchCard.still.ifBlank { backdrop }.ifBlank { poster }
+    private fun BrowserRow.sameCard(other: BrowserRow) = key == other.key && title == other.title && detail == other.detail &&
+        poster == other.poster && backdrop == other.backdrop && watchCard == other.watchCard
+    private fun decodeSize(wide: Boolean) = if (wide) maxOf(decode, 448) else decode
+
     private fun tileWidth(): Int {
         val available = (if (width > 0) width else resources.displayMetrics.widthPixels - dp(CONTENT_INSET_DP)) - paddingLeft - paddingRight
         return (available / COLUMNS).coerceAtLeast(dp(72))
@@ -170,6 +177,13 @@ internal class CatalogShelves(context: Context, private val images: LogoLoader) 
         private var items = emptyList<BrowserRow>()
         private var more: Data? = null
         private var total = 0
+        private val wide get() = more?.wide == true
+        private fun cardWidth() = if (wide) (tileWidth() * 1.9f).toInt() else tileWidth()
+        private fun cardHeight(width: Int): Int {
+            val padding = dp(4) * 2
+            val art = (width - padding).coerceAtLeast(0)
+            return padding + if (wide) art * 9 / 16 else art * 3 / 2
+        }
         private val heading = TextView(context).apply {
             textSize = 13f * GuideTheme.textScale; setTextColor(Color.WHITE); typeface = AppFont.face(true); maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(dp(8), 0, dp(8), 0); gravity = Gravity.CENTER_VERTICAL
@@ -194,11 +208,11 @@ internal class CatalogShelves(context: Context, private val images: LogoLoader) 
         }
         fun bind(shelf: Shelf, value: Data?) {
             id = shelf.id; root.tag = "library-shelf:${shelf.id}"
-            heading.typeface = AppFont.face(true); heading.textSize = 13f * GuideTheme.textScale
+            heading.typeface = AppFont.face(true); heading.textSize = 14.5f * GuideTheme.textScale
             heading.text = shelf.title + (value?.total?.takeIf { it > 0 }?.let { "  ·  $it" } ?: "")
             items = value?.rows.orEmpty(); more = value; total = value?.total ?: 0
             // A fixed height keeps a row's own updates from re-measuring every other row.
-            val tile = posterHeight(tileWidth()); val height = tile + dp(16)
+            val tile = cardHeight(cardWidth()); val height = tile + dp(16)
             list.setRowHeight(tile)
             if (list.layoutParams.height != height) list.layoutParams = list.layoutParams.apply { this.height = height }
             list.adapter?.notifyDataSetChanged()
@@ -207,13 +221,15 @@ internal class CatalogShelves(context: Context, private val images: LogoLoader) 
         fun apply(before: Data?, value: Data) {
             val focusedAt = list.focusedChild?.let(list::getChildAdapterPosition)
             val shelf = shelves.firstOrNull { it.id == id } ?: return
+            if ((before?.wide == true) != value.wide || before != null && before.more != value.more) { bind(shelf, value); return }
             heading.text = shelf.title + (value.total.takeIf { it > 0 }?.let { "  ·  $it" } ?: "")
             val old = items
             items = value.rows; more = value; total = value.total
             // Growing rows keep the tile under the cursor; a loading placeholder that becomes posters hands focus to the first one.
             if (old.isNotEmpty() && value.rows.size >= old.size && old.indices.all { old[it].key == value.rows[it].key }) {
                 if (value.rows.size > old.size) list.adapter?.notifyItemRangeInserted(old.size, value.rows.size - old.size)
-                list.adapter?.notifyItemChanged(count() - 1)
+                old.indices.forEach { if (!old[it].sameCard(items[it])) list.adapter?.notifyItemChanged(it) }
+                if (value.more) list.adapter?.notifyItemChanged(count() - 1)
             } else {
                 list.adapter?.notifyDataSetChanged()
                 if (focusedAt != null) { positions[shelf.id] = 0; list.selectedPosition = 0; list.post { if (!list.hasFocus() && this@CatalogShelves.hasFocus()) focus() } }
@@ -232,14 +248,14 @@ internal class CatalogShelves(context: Context, private val images: LogoLoader) 
 
         private inner class Tiles : Adapter<ViewHolder>() {
             override fun getItemCount() = count()
-            override fun getItemViewType(position: Int) = if (position < items.size) 0 else 1
+            override fun getItemViewType(position: Int) = when { position >= items.size -> 1; wide -> 2; else -> 0 }
             override fun onCreateViewHolder(parent: ViewGroup, type: Int): ViewHolder =
-                if (type == 0) PosterHolder(LibraryPosterTile(context, artworkOnly = true)) else object : ViewHolder(TextView(context).apply {
+                if (type != 1) PosterHolder(LibraryPosterTile(context, artworkOnly = true, wide = type == 2)) else object : ViewHolder(TextView(context).apply {
                     gravity = Gravity.CENTER; isFocusableInTouchMode = true; isClickable = true; maxLines = 3
                     setPadding(dp(8), dp(8), dp(8), dp(8))
                 }) {}
             override fun onBindViewHolder(holder: ViewHolder, position: Int) {
-                val width = tileWidth(); val height = posterHeight(width)
+                val width = cardWidth(); val height = cardHeight(width)
                 val view = holder.itemView
                 val params = view.layoutParams
                 if (params !is RecyclerView.LayoutParams || params.width != width || params.height != height || params.marginEnd != 0 || params.bottomMargin != 0)
@@ -249,7 +265,12 @@ internal class CatalogShelves(context: Context, private val images: LogoLoader) 
                     holder.box.appearance()
                     holder.box.tag = "library-item:${item.key}"
                     holder.box.contentDescription = "${item.title}. ${item.detail}" + if (favorite) ". In Watchlist" else ""
-                    holder.box.bind(item.key, LibraryPosterTile.Content((if (favorite) "★ " else "") + item.title, favoriteLabels[item.key] ?: item.detail, item.poster), images, http, item.requestPoster, decode)
+                    val url = item.artwork()
+                    val fallback = if (url != item.poster && item.poster.isNotBlank()) {
+                        { receive: (String) -> Unit -> receive(item.poster) }
+                    } else item.requestPoster
+                    holder.box.bind(item.key, LibraryPosterTile.Content((if (favorite) "★ " else "") + item.title,
+                        favoriteLabels[item.key] ?: item.detail, url, watch = item.watchCard), images, http, fallback, decodeSize(wide))
                     view.setOnClickListener { items.getOrNull(holder.bindingAdapterPosition)?.select?.invoke() }
                     view.setOnLongClickListener { items.getOrNull(holder.bindingAdapterPosition)?.longPress?.let { it(); true } ?: false }
                     view.setOnFocusChangeListener { _, active -> if (active) { val at = holder.bindingAdapterPosition; id?.let { positions[it] = at; current = it }; items.getOrNull(at)?.let { focused?.invoke(it) } } }
@@ -273,8 +294,6 @@ internal class CatalogShelves(context: Context, private val images: LogoLoader) 
             }
         }
     }
-
-    private fun posterHeight(width: Int): Int { val padding = dp(5) * 2; return ((width - padding).coerceAtLeast(0) * 3) / 2 + padding }
 
     companion object {
         const val COLUMNS = 8

@@ -10,6 +10,7 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -21,7 +22,9 @@ import androidx.recyclerview.widget.RecyclerView
 internal class PlaylistSearchPoster(
     val key: String, val kind: String, val content: LibraryPosterTile.Content, val http: Boolean,
     /** An episode whose series is also a result. */
-    val inSeries: Boolean = false, val select: () -> Unit,
+    val inSeries: Boolean = false, val backdrop: String = "",
+    /** A later result can group the playlist card the viewer already chose under a server copy. */
+    val aliases: Set<String> = emptySet(), val select: () -> Unit,
 ) {
     val id = Channel.stableLongId(key)
     val tag = "search-result:$key"
@@ -29,7 +32,8 @@ internal class PlaylistSearchPoster(
     /** The line under the title above the grid: what it is, then its year, season or playlist. */
     val meta get() = listOf(kindName, content.subtitle).filter(String::isNotBlank).joinToString("  ·  ")
     private val kindName get() = when (kind) { "movie" -> "Movie"; "series" -> "Series"; "episode" -> "Episode"; else -> "" }
-    fun same(other: PlaylistSearchPoster) = content == other.content && http == other.http
+    fun matches(value: String?) = key == value || value != null && value in aliases
+    fun same(other: PlaylistSearchPoster) = content == other.content && http == other.http && backdrop == other.backdrop
 }
 
 internal class PlaylistSearchChannel(
@@ -58,13 +62,15 @@ internal class PlaylistSearchPanel(context: Context, private val field: GuideSea
     }
     private val artwork = GuideLogoFiles(context)
     // Same tile size and TMDB rendition as Library, so both read the same saved poster files.
-    private val posters = LogoLoader(posterDecodeSize(context.resources.displayMetrics), 8 * 1024 * 1024, posterFiles(context), source = PosterUrls::sized)
+    private val posters = LogoLoader(posterDecodeSize(context.resources.displayMetrics), 8 * 1024 * 1024, posterFiles(context), opaque = true, source = PosterUrls::sized, dropOldest = true)
+    private val backdrops = LogoLoader(960, 5 * 1024 * 1024, posterFiles(context), opaque = true, threads = 1, dropOldest = true)
+    private val art = LibraryBackdrop(context, backdrops).apply { tag = "search-art" }
     private val logos = LogoLoader(96, 2 * 1024 * 1024, artwork)
-    private val filters = LinearLayout(context)
+    private val filters = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
     private val message = label(11f)
-    private val titleHeader = label(13f, true).apply { tag = "search-library-heading" }
+    private val titleHeader = label(11.5f).apply { tag = "search-library-heading"; gravity = Gravity.END or Gravity.CENTER_VERTICAL }
     // Posters carry no text, as in Library: the title under the cursor and its details show here, above the grid.
-    private val spotTitle = label(16f, true).apply { tag = "search-spot-title" }
+    private val spotTitle = label(23f, true).apply { tag = "search-spot-title" }
     private val spotMeta = label(11.5f).apply { tag = "search-spot-meta" }
     private val spot = LinearLayout(context).apply {
         orientation = VERTICAL; tag = "search-spot"
@@ -72,34 +78,31 @@ internal class PlaylistSearchPanel(context: Context, private val field: GuideSea
     }
     private var spotKey: String? = null
     private fun showSpot(item: PlaylistSearchPoster?) {
-        if (item?.key == spotKey) return
         spotKey = item?.key
+        if (item == null) art.clear() else art.show(item.backdrop.ifBlank { item.content.poster }, item.http)
         spotTitle.text = item?.content?.title.orEmpty(); spotMeta.text = item?.meta.orEmpty()
     }
-    private val liveHeader = label(13f, true).apply { tag = "search-live-heading" }
+    private val liveHeader = label(13f, true).apply { tag = "search-live-heading"; text = "Live TV" }
     private val grid = list("search-poster-grid", PosterGridLayout(context))
     private val live = list("playlist-search-results", TvFocus.Layout(context))
-    private val gridAdapter = PosterAdapter(grid, LibraryPosterTile.Layout.GRID)
+    private val gridAdapter = PosterAdapter(grid)
     private val liveAdapter = LiveAdapter()
     private val skeleton = LinearLayout(context).apply {
         orientation = VERTICAL; tag = "search-skeleton"
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         addView(LinearLayout(context).apply {
-            repeat(5) { addView(View(context).apply { background = GuideTheme.glass(resources.displayMetrics.density) },
-                LayoutParams(dp(120), dp(145)).apply { marginEnd = dp(8) }) }
+            repeat(PosterGridLayout.COLUMNS) { addView(View(context).apply { background = LibraryStyle.surface(resources.displayMetrics.density, 0x19FFFFFF) },
+                LayoutParams(0, dp(154), 1f).apply { setMargins(dp(7), dp(7), dp(7), dp(7)) }) }
         })
         repeat(3) { addView(View(context).apply { background = GuideTheme.glass(resources.displayMetrics.density) },
             LayoutParams(-1, dp(36)).apply { topMargin = dp(8) }) }
     }
-    private val tabs = linkedMapOf<String, Button>()
     private val kinds = linkedMapOf<String, Button>()
     private var allPosters = emptyList<PlaylistSearchPoster>()
     /** What All shows: not the episodes of a series that is itself a result; the Episodes filter lists those. */
     private var listed = emptyList<PlaylistSearchPoster>()
     private var allLive = emptyList<PlaylistSearchChannel>()
-    /** "live" or "vod": live channels and on-demand titles are never mixed in one list. */
-    private var section = "live"
-    private var sectionChosen = false
+    private var restoreLive = false
     private var kind = ""
     private var text = ""
     private var busy = false
@@ -110,32 +113,34 @@ internal class PlaylistSearchPanel(context: Context, private val field: GuideSea
     /** Recent searches, shown as one-press chips while the field is empty. */
     var recent: List<String> = emptyList()
     var resultChosen: (String) -> Unit = {}
-    private val recentRow = LinearLayout(context).apply { tag = "search-recent"; gravity = Gravity.CENTER_VERTICAL; visibility = GONE }
+    private val recentRow = LinearLayout(context).apply { tag = "search-recent"; gravity = Gravity.CENTER_VERTICAL }
+    private val recentScroll = android.widget.HorizontalScrollView(context).apply {
+        isFocusable = false; isHorizontalScrollBarEnabled = false; visibility = GONE
+        addView(recentRow, FrameLayout.LayoutParams(-2, -1))
+    }
 
     init {
         orientation = VERTICAL; tag = "playlist-search"; visibility = GONE; background = GuideTheme.guideBackground(100)
-        setPadding(dp(104), dp(14), dp(24), dp(12))
-        field.setPadding(0, 0, 0, dp(4))
-        addView(field, LayoutParams(-1, -2))
-        listOf("Live TV" to "live", "Movies and series" to "vod").forEach { (title, key) ->
-            val tab = button(title) {
-                section = key; sectionChosen = true; display()
-                if (firstResults() != null) focusResults()
-            }.apply { tag = "search-kind:$key" }
-            tabs[key] = tab; filters.addView(tab)
-        }
-        filters.addView(View(context), LayoutParams(dp(18), 1))
-        listOf("All" to "", "Movies" to "movie", "Series" to "series", "Episodes" to "episode").forEach { (title, key) ->
+        setPadding(dp(104), 0, dp(24), dp(12))
+        clipToPadding = false
+        field.setPadding(0, 0, 0, dp(8))
+        listOf("All" to "", "Live TV" to "live", "Movies" to "movie", "Series" to "series", "Episodes" to "episode").forEach { (title, key) ->
             val chip = button(title) {
-                kind = key; display()
+                restoreKey = null; kind = key; display()
                 if (firstResults() != null) focusResults()
-            }.apply { tag = "search-kind:${key.ifEmpty { "vod-all" }}"; alpha = .85f }
-            kinds[key] = chip; filters.addView(chip)
+            }.apply { tag = "search-kind:${key.ifEmpty { "all" }}"; LibraryStyle.control(this, tab = true) }
+            kinds[key] = chip
+            filters.addView(chip, LayoutParams(-2, dp(34)).apply { marginEnd = dp(5) })
         }
-        val chipViews = { tabs.values.toList() + kinds.values.filter { it.isVisible } }
-        tabs.values.toList().plus(kinds.values).forEach { tab ->
+        filters.addView(View(context), LayoutParams(0, 1, 1f))
+        titleHeader.setPadding(dp(10), 0, dp(10), 0)
+        titleHeader.setTextColor(Color.WHITE)
+        titleHeader.background = LibraryStyle.surface(resources.displayMetrics.density, 0xAD090D14.toInt())
+        filters.addView(titleHeader, LayoutParams(-2, dp(26)))
+        val row = kinds.values.toList()
+        row.forEach { tab ->
             directions(tab) { key ->
-                val row = chipViews(); val index = row.indexOf(tab)
+                val index = row.indexOf(tab)
                 when (key) {
                     KeyEvent.KEYCODE_DPAD_UP -> field.input.requestFocus()
                     KeyEvent.KEYCODE_DPAD_DOWN -> focusResults()
@@ -145,21 +150,38 @@ internal class PlaylistSearchPanel(context: Context, private val field: GuideSea
             }
         }
         field.direction = { index, key ->
-            ++focusRequest; waitingForResults = false
+            ++focusRequest; waitingForResults = false; restoreKey = null
             when (key) {
-                KeyEvent.KEYCODE_DPAD_DOWN -> { field.hideKeyboard(); tabs.getValue(section).requestFocus() }
+                KeyEvent.KEYCODE_DPAD_DOWN -> { field.hideKeyboard(); kinds.getValue(kind).requestFocus() }
                 KeyEvent.KEYCODE_DPAD_LEFT -> if (index == 0) leave() else field.controls[index - 1].requestFocus()
                 KeyEvent.KEYCODE_DPAD_RIGHT -> field.controls.getOrNull(index + 1)?.requestFocus()
             }
         }
-        addView(filters)
-        addView(message, LayoutParams(-1, dp(22)))
-        addView(recentRow, LayoutParams(-1, dp(40)))
+        val controls = LinearLayout(context).apply {
+            orientation = VERTICAL
+            setPadding(dp(20), dp(18), dp(24), dp(8))
+            addView(field, LayoutParams(-1, -2))
+            addView(filters, LayoutParams(-1, dp(38)))
+            addView(spot, LayoutParams(dp(600), dp(58)).apply { topMargin = dp(12); marginStart = dp(6) })
+            addView(message, LayoutParams(-1, dp(30)).apply { marginStart = dp(6) })
+        }
+        // Only the controls determine the header height. A MATCH_PARENT image measured against
+        // the full page would leave no space for the results when an image arrives.
+        val header = object : FrameLayout(context) {
+            override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+                measureChild(controls, widthMeasureSpec, heightMeasureSpec)
+                setMeasuredDimension(controls.measuredWidth, controls.measuredHeight)
+                art.measure(MeasureSpec.makeMeasureSpec(measuredWidth, MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(measuredHeight, MeasureSpec.EXACTLY))
+            }
+        }
+        header.addView(art, FrameLayout.LayoutParams(-1, -1))
+        header.addView(controls, FrameLayout.LayoutParams(-1, -2))
+        addView(header, LayoutParams(-1, -2).apply { leftMargin = -dp(20); rightMargin = -dp(24) })
+        addView(recentScroll, LayoutParams(-1, dp(48)))
         addView(skeleton, LayoutParams(-1, 0, 1f))
-        addView(titleHeader, LayoutParams(-1, dp(25)))
-        addView(spot, LayoutParams(-1, -2).apply { bottomMargin = dp(6) })
-        addView(grid, LayoutParams(-1, 0, 1f))
-        addView(liveHeader, LayoutParams(-1, dp(25)))
+        addView(grid, LayoutParams(-1, 0, 1.45f))
+        addView(liveHeader, LayoutParams(-1, dp(25)).apply { marginStart = dp(6) })
         addView(live, LayoutParams(-1, 0, 1f))
         grid.adapter = gridAdapter; live.adapter = liveAdapter
     }
@@ -174,7 +196,8 @@ internal class PlaylistSearchPanel(context: Context, private val field: GuideSea
             if (code !in KeyEvent.KEYCODE_DPAD_UP..KeyEvent.KEYCODE_DPAD_RIGHT) false
             else {
                 if (event.action == KeyEvent.ACTION_DOWN) {
-                    ++focusRequest; waitingForResults = false
+                    ++focusRequest; waitingForResults = false; restoreKey = null
+                    if (event.repeatCount > 0) posters.quiet()
                     move(code)
                 }
                 true
@@ -182,13 +205,13 @@ internal class PlaylistSearchPanel(context: Context, private val field: GuideSea
         }
     }
 
-    private inner class PosterAdapter(private val list: RecyclerView, private val layout: LibraryPosterTile.Layout) : RecyclerView.Adapter<PosterHolder>() {
+    private inner class PosterAdapter(private val list: RecyclerView) : RecyclerView.Adapter<PosterHolder>() {
         private var items = emptyList<PlaylistSearchPoster>()
         init { setHasStableIds(true) }
         override fun getItemCount() = items.size
         override fun getItemId(position: Int) = items[position].id
         override fun onCreateViewHolder(parent: ViewGroup, type: Int): PosterHolder {
-            val tile = LibraryPosterTile(context).apply { configure(layout, captioned = false) }
+            val tile = LibraryPosterTile(context).apply { configure(LibraryPosterTile.Layout.GRID, captioned = false); appearance() }
             val holder = PosterHolder(tile)
             tile.onFocusChangeListener = OnFocusChangeListener { _, focused -> if (focused) items.getOrNull(holder.bindingAdapterPosition)?.let(::showSpot) }
             tile.setOnClickListener { items.getOrNull(holder.bindingAdapterPosition)?.let { field.hideKeyboard(); resultChosen(text); it.select() } }
@@ -196,12 +219,14 @@ internal class PlaylistSearchPanel(context: Context, private val field: GuideSea
                 val at = holder.bindingAdapterPosition
                 if (at == RecyclerView.NO_POSITION) return@directions
                 val columns = PosterGridLayout.COLUMNS
-                val horizontal = layout == LibraryPosterTile.Layout.SHELF
                 when (key) {
-                    KeyEvent.KEYCODE_DPAD_UP -> if (horizontal || at < columns) tabs.getValue(section).requestFocus() else focusAt(list, at - columns)
-                    KeyEvent.KEYCODE_DPAD_DOWN -> if (horizontal) focusAt(live, 0) else focusAt(list, at + columns)
-                    KeyEvent.KEYCODE_DPAD_LEFT -> if (at == 0 || !horizontal && at % columns == 0) leave() else focusAt(list, at - 1)
-                    KeyEvent.KEYCODE_DPAD_RIGHT -> if (horizontal || at % columns < columns - 1) focusAt(list, at + 1)
+                    KeyEvent.KEYCODE_DPAD_UP -> if (at < columns) kinds.getValue(kind).requestFocus() else focusAt(list, at - columns)
+                    KeyEvent.KEYCODE_DPAD_DOWN -> {
+                        if (at / columns < items.lastIndex / columns) focusAt(list, minOf(at + columns, items.lastIndex))
+                        else if (live.isVisible) focusAt(live, 0)
+                    }
+                    KeyEvent.KEYCODE_DPAD_LEFT -> if (at % columns == 0) leave() else focusAt(list, at - 1)
+                    KeyEvent.KEYCODE_DPAD_RIGHT -> if (at % columns < columns - 1) focusAt(list, at + 1)
                 }
             }
             return holder
@@ -211,12 +236,16 @@ internal class PlaylistSearchPanel(context: Context, private val field: GuideSea
             holder.box.tag = item.tag; holder.box.contentDescription = item.description
             holder.box.bind(item.key, item.content, posters, item.http)
         }
-        fun indexOf(key: String) = items.indexOfFirst { it.key == key }
+        fun indexOf(key: String?) = items.indexOfFirst { it.matches(key) }
+        fun keyAt(position: Int) = items.getOrNull(position)?.key
         fun submit(next: List<PlaylistSearchPoster>) {
+            val focused = list.hasFocus()
+            val previous = spotKey
             val before = items; items = next
             diff(before, next, this, { it.key }, PlaylistSearchPoster::same)
-            // Until the remote reaches the grid, the first result is named above it.
-            if (!list.hasFocus()) showSpot(next.firstOrNull()) else if (next.none { it.key == spotKey }) showSpot(next.firstOrNull())
+            val at = if (focused || live.hasFocus()) indexOf(previous) else -1
+            showSpot(next.getOrNull(at) ?: next.firstOrNull())
+            if (focused && at >= 0 && (previous != next[at].key || before.getOrNull(at)?.key != previous)) focusAt(list, at)
         }
     }
 
@@ -232,7 +261,11 @@ internal class PlaylistSearchPanel(context: Context, private val field: GuideSea
                 val at = holder.bindingAdapterPosition
                 if (at == RecyclerView.NO_POSITION) return@directions
                 when (key) {
-                    KeyEvent.KEYCODE_DPAD_UP -> if (at > 0) focusAt(live, at - 1) else tabs.getValue(section).requestFocus()
+                    KeyEvent.KEYCODE_DPAD_UP -> when {
+                        at > 0 -> focusAt(live, at - 1)
+                        grid.isVisible -> focusAt(grid, gridAdapter.indexOf(spotKey).coerceAtLeast(0))
+                        else -> kinds.getValue(kind).requestFocus()
+                    }
                     KeyEvent.KEYCODE_DPAD_DOWN -> focusAt(live, at + 1)
                     KeyEvent.KEYCODE_DPAD_LEFT -> leave()
                 }
@@ -320,67 +353,68 @@ internal class PlaylistSearchPanel(context: Context, private val field: GuideSea
         FocusFinder.getInstance().findNextFocus(this, focused, direction) ?: focused
 
     fun show(query: String) {
-        text = query; kind = ""; section = "live"; sectionChosen = false; waitingForResults = false; restoreKey = null
+        ++focusRequest; text = query; kind = ""; waitingForResults = false; restoreKey = null
+        allPosters = emptyList(); listed = emptyList(); allLive = emptyList(); warning = ""; busy = query.isNotBlank()
         backgroundContent?.descendantFocusability = FOCUS_BLOCK_DESCENDANTS
         visibility = VISIBLE; field.visibility = VISIBLE
         display()
     }
     fun submit(query: String, channels: List<PlaylistSearchChannel>, titles: List<PlaylistSearchPoster>, loading: Boolean, notice: String = "") {
+        if (query != text) { ++focusRequest; restoreKey = null; waitingForResults = false }
         text = query; allLive = channels; allPosters = titles; listed = titles.filterNot { it.inSeries }; busy = loading; warning = notice
         display()
         restoreKey?.let { key ->
             // Back from a result: the cursor returns to that result once it is listed again, or to the first one.
-            val at = if (section == "live") liveAdapter.indexOf(key) else gridAdapter.indexOf(key)
-            val list = firstResults()
-            if (at >= 0 && list != null) { restoreKey = null; waitingForResults = false; focusAt(list, at) }
+            val at = if (restoreLive) liveAdapter.indexOf(key) else gridAdapter.indexOf(key)
+            val list = if (restoreLive) live else grid
+            if (at >= 0 && list.isVisible) { restoreKey = null; waitingForResults = false; focusAt(list, at) }
             else if (!loading) { restoreKey = null; focusResults() }
             return
         }
         if (waitingForResults && firstResults() != null && hasFocus()) focusResults()
     }
-    /** Search as it was left: the Live TV or Movies and series tab, its kind filter, and the result that was picked. */
-    val sectionShown get() = section
     val kindShown get() = kind
     private var restoreKey: String? = null
     fun restore(section: String, kind: String, result: String) {
-        this.section = section; sectionChosen = true; this.kind = kind; restoreKey = result
-        display(); tabs.getValue(section).requestFocus()
+        restoreLive = section == "live"; this.kind = kind; restoreKey = result
+        display(); kinds.getValue(kind).requestFocus()
     }
     private fun display() {
-        val titles = if (text.isBlank()) emptyList() else if (kind.isEmpty()) listed else allPosters.filter { it.kind == kind }
-        val channels = if (text.isNotBlank()) allLive else emptyList()
-        // Open on whichever side has matches until the viewer picks a tab themselves.
-        if (!sectionChosen && text.isNotBlank()) section = if (channels.isEmpty() && allPosters.isNotEmpty()) "vod" else "live"
-        val showLive = section == "live"
-        gridAdapter.submit(if (showLive) emptyList() else titles)
-        liveAdapter.submit(if (showLive) channels else emptyList())
-        grid.isVisible = !showLive && titles.isNotEmpty()
-        live.isVisible = showLive && channels.isNotEmpty()
-        titleHeader.isVisible = !showLive && text.isNotBlank()
+        val titles = when {
+            text.isBlank() || kind == "live" -> emptyList()
+            kind.isEmpty() -> listed
+            else -> allPosters.filter { it.kind == kind }
+        }
+        val channels = if (text.isNotBlank() && (kind.isEmpty() || kind == "live")) allLive else emptyList()
+        gridAdapter.submit(titles)
+        liveAdapter.submit(channels)
+        grid.isVisible = titles.isNotEmpty()
+        live.isVisible = channels.isNotEmpty()
         spot.isVisible = grid.isVisible
-        liveHeader.isVisible = showLive && text.isNotBlank()
-        titleHeader.text = "On demand · ${titles.size} ${if (kind.isEmpty()) "movies, series and episodes" else kinds[kind]?.text.toString().lowercase()}"
-        liveHeader.text = "Live channels · ${channels.size}"
-        tabs.getValue("live").text = if (text.isBlank()) "Live TV" else "Live TV · ${allLive.size}"
-        tabs.getValue("vod").text = if (text.isBlank()) "Movies and series" else "Movies and series · ${listed.size}"
-        kinds.values.forEach { it.isVisible = !showLive }
+        liveHeader.isVisible = grid.isVisible && live.isVisible
+        val count = titles.size + channels.size
+        titleHeader.isVisible = text.isNotBlank()
+        titleHeader.text = when {
+            busy && count == 0 -> "Searching…"
+            busy -> counted(count, "result") + "  ·  Searching…"
+            else -> counted(count, "result")
+        }
         showRecent()
-        skeleton.isVisible = text.isNotBlank() && busy && firstResults() == null
+        skeleton.isVisible = text.isNotBlank() && busy && count == 0
         message.text = when {
-            text.isBlank() -> "Search live channels and on-demand movies, series and episodes."
-            busy -> "Searching…"
+            text.isBlank() && recent.isEmpty() -> "Press OK to type, or choose Voice to speak."
+            text.isBlank() -> ""
             warning.isNotBlank() -> warning
-            firstResults() == null -> if (showLive) "No live channels match · try Movies and series" else "No on-demand titles match · try Live TV"
+            count == 0 && !busy -> if (kind.isEmpty()) "No matches. Try a shorter title or channel name." else "No matches here. Choose All to search every category."
             else -> ""
         }
         message.isVisible = message.text.isNotEmpty()
-        tabs.forEach { (key, tab) -> tab.isSelected = key == section }
         kinds.forEach { (key, chip) -> chip.isSelected = key == kind }
     }
     private var shownRecent = emptyList<String>()
     private fun showRecent() {
         val wanted = if (text.isBlank()) recent else emptyList()
-        recentRow.isVisible = wanted.isNotEmpty()
+        recentScroll.isVisible = wanted.isNotEmpty()
         if (wanted == shownRecent) return
         shownRecent = wanted; recentRow.removeAllViews()
         if (wanted.isEmpty()) return
@@ -389,10 +423,12 @@ internal class PlaylistSearchPanel(context: Context, private val field: GuideSea
             button(query) { field.input.setText(query); field.input.setSelection(query.length) }.apply { tag = "search-recent:$query" }
         }
         chips.forEachIndexed { index, chip ->
-            recentRow.addView(chip)
+            LibraryStyle.control(chip)
+            chip.maxWidth = dp(250); chip.maxLines = 1; chip.ellipsize = TextUtils.TruncateAt.END
+            recentRow.addView(chip, LayoutParams(-2, dp(36)).apply { marginEnd = dp(8) })
             directions(chip) { key ->
                 when (key) {
-                    KeyEvent.KEYCODE_DPAD_UP -> tabs.getValue(section).requestFocus()
+                    KeyEvent.KEYCODE_DPAD_UP -> kinds.getValue(kind).requestFocus()
                     KeyEvent.KEYCODE_DPAD_LEFT -> if (index == 0) leave() else chips[index - 1].requestFocus()
                     KeyEvent.KEYCODE_DPAD_RIGHT -> chips.getOrNull(index + 1)?.requestFocus()
                 }
@@ -406,7 +442,7 @@ internal class PlaylistSearchPanel(context: Context, private val field: GuideSea
     }
     fun focusResults() {
         val list = firstResults()
-        if (list == null && recentRow.isVisible && recentRow.childCount > 1) { recentRow.getChildAt(1).requestFocus(); return }
+        if (list == null && recentScroll.isVisible && recentRow.childCount > 1) { recentRow.getChildAt(1).requestFocus(); return }
         waitingForResults = list == null
         if (list == null) field.input.requestFocus() else focusAt(list, 0)
     }
@@ -415,26 +451,34 @@ internal class PlaylistSearchPanel(context: Context, private val field: GuideSea
         if (!list.isVisible || position !in 0 until adapter.itemCount) return
         val request = ++focusRequest
         val id = adapter.getItemId(position)
+        val key = if (list === grid) gridAdapter.keyAt(position) else null
         fun attempt(remaining: Int) {
-            if (request != focusRequest || !isShown || !list.isShown || position !in 0 until adapter.itemCount || adapter.getItemId(position) != id) return
-            val row = list.findViewHolderForAdapterPosition(position)?.itemView
+            if (request != focusRequest || !isShown || !list.isShown) return
+            val target = when {
+                position < adapter.itemCount && adapter.getItemId(position) == id -> position
+                key != null -> gridAdapter.indexOf(key)
+                else -> (0 until adapter.itemCount).firstOrNull { adapter.getItemId(it) == id } ?: -1
+            }
+            if (target < 0) return
+            val row = list.findViewHolderForAdapterPosition(target)?.takeIf { it.itemId == adapter.getItemId(target) }?.itemView
             if (row != null && row.requestFocus()) TvFocus.center(list, row)
-            else if (remaining > 0) { list.scrollToPosition(position); list.postOnAnimation { attempt(remaining - 1) } }
+            else if (remaining > 0) { list.scrollToPosition(target); list.postOnAnimation { attempt(remaining - 1) } }
             // A freshly shown grid can need more than a few frames to lay out its first row.
             else waitingForResults = true
         }
         attempt(12)
     }
     fun dismiss() {
-        ++focusRequest; waitingForResults = false; field.hideKeyboard(); field.visibility = GONE; visibility = GONE
+        ++focusRequest; waitingForResults = false; restoreKey = null; art.clear(); field.hideKeyboard(); field.visibility = GONE; visibility = GONE
         backgroundContent?.descendantFocusability = FOCUS_AFTER_DESCENDANTS
     }
     fun appearance(opacity: Int = -1) {
         // Search is a full page: an opaque background keeps the guide underneath from ghosting through results.
         background = GuideTheme.guideBackground(100)
-        AppFont.apply(this)
+        AppFont.apply(this); field.appearance(); art.appearance()
+        kinds.values.forEach { LibraryStyle.control(it, tab = true) }
         for (list in listOf(grid)) for (i in 0 until list.childCount) (list.getChildAt(i) as? LibraryPosterTile)?.appearance()
     }
-    fun trimImages() { posters.trim(); logos.trim() }
-    fun closeImages() { posters.close(); logos.close() }
+    fun trimImages() { posters.trim(); logos.trim(); backdrops.trim() }
+    fun closeImages() { art.clear(); posters.close(); logos.close(); backdrops.close() }
 }

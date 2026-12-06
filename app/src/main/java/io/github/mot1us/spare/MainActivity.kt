@@ -1463,7 +1463,7 @@ class MainActivity : Activity() {
                 liveSports = liveSports.mergeRefresh(scores)
             }
         }
-        library.panel.globalSearch = { text -> openSearch(text, voice = true, fromLibrary = true) }
+        library.panel.globalSearch = { text -> openSearch(text, fromLibrary = true) }
         library.catalogChanged = { if (details.isVisible) refreshDetails() }
         guidePanel.removeView(guideSearch)
         searchPanel = PlaylistSearchPanel(this, guideSearch, ::button, ::openNavigation).apply {
@@ -2840,12 +2840,12 @@ class MainActivity : Activity() {
     }
     private fun returnToSearch(back: SearchReturn) {
         searchReturn = null; library.leaveSearchEntry()
-        openSearch(back.query, voice = false, fromLibrary = searchFromLibrary)
+        openSearch(back.query, fromLibrary = searchFromLibrary)
         searchPanel.restore(back.section, back.kind, back.result)
     }
     /** Search from the menu while Library is open also returns to Library. */
-    private fun searchWithQuery(initial: String) = openSearch(initial, voice = true, fromLibrary = ::library.isInitialized && library.opened)
-    private fun openSearch(initial: String, voice: Boolean, fromLibrary: Boolean = false) {
+    private fun searchWithQuery(initial: String) = openSearch(initial, fromLibrary = ::library.isInitialized && library.opened)
+    private fun openSearch(initial: String, fromLibrary: Boolean) {
         searchFromLibrary = fromLibrary
         if (vodRequest != null) closeVodStart(restore = false)
         hideSettings()
@@ -2859,7 +2859,7 @@ class MainActivity : Activity() {
         searchPanel.recent = store.recentSearches
         searchPanel.show(query); root.bringChildToFront(searchPanel); showNavigation("search")
         updatePlaylistSearch()
-        if (voice) voiceSearch()
+        guideSearch.message(""); guideSearch.input.requestFocus()
     }
     private fun watchVodFromBeginning() {
         val programme = current?.let { guide.at(it, System.currentTimeMillis()) } ?: return
@@ -2956,7 +2956,7 @@ class MainActivity : Activity() {
             val progress = if (playing) ((now - programme.start).toDouble() / (programme.end - programme.start) * 100).toInt().coerceIn(0, 100) else -1
             PlaylistSearchChannel(channel, provider?.name.orEmpty().takeIf { showPlaylist }.orEmpty(),
                 programme?.title ?: "No programme information", status, progress, provider?.allowHttp == true) {
-                val back = SearchReturn(query, "live", "", "live:${channel.id}", channel.id)
+                val back = SearchReturn(query, "live", searchPanel.kindShown, "live:${channel.id}", channel.id)
                 clearGuideSearch(); if (current?.id != channel.id || !hasPlayedChannel || player.playerError != null) tune(channel); showGuide(false)
                 searchReturn = back
             }
@@ -2972,17 +2972,24 @@ class MainActivity : Activity() {
         val byServer = playlistFound.mapNotNull { copy -> matcher.owner(copy, complete = searchedServer.size < 40)?.let { it.id to copy } }.groupBy({ it.first }, { it.second })
         val covered = byServer.values.flatten().toHashSet()
         val coveredShows = SeriesCopies.keys(covered.filter { it.kind == "series" })
-        val movies = playlistFound.filterNot { item -> item in covered || SeriesCopies.listed(item, coveredShows)
-        }.groupBy { item -> MovieVersions.work(item) ?: "${item.playlistId}:${item.id}" }.values.map { copies ->
+        fun cardKey(item: OnDemand) = if (item.playlistId.isBlank() || item.playlistId == playlists.legacySource) item.id else "${item.playlistId}:${item.id}"
+        val works = playlistFound.filterNot { item -> item in covered || SeriesCopies.listed(item, coveredShows)
+        }.groupBy { item -> MovieVersions.work(item) ?: "${item.playlistId}:${item.id}" }
+        val movies = works.values.map { copies ->
             val pick = copies.minByOrNull { copy -> order.indexOf(copy.playlistId).let { if (it < 0) order.size else it } } ?: copies.first()
             if (copies.size > 1) pick.copy(title = MovieVersions.title(pick.title)) else pick
         }
-        // Cards name where a title comes from only when the results mix sources; one source needs no label on every card.
-        val sourcesMix = serverFound.isNotEmpty() && movies.isNotEmpty()
+        fun metadata(item: OnDemand, copies: List<OnDemand>, versions: Int = 0): String {
+            val sources = copies.mapNotNull { owner(it)?.name }.distinct().joinToString(", ")
+            return listOfNotNull(item.year, if (item.kind == "episode") "Season ${item.season} · Episode ${item.episode}" else null,
+                sources, if (versions > 1) counted(versions, "version") else null, item.genre).filter(String::isNotBlank).joinToString(" · ")
+        }
         val serverCards = serverFound.map { item ->
             val server = owner(item)
-            PlaylistSearchPoster("${item.playlistId}:${item.id}", item.kind, LibraryPosterTile.Content(item.title, listOf(item.year, item.genre, server?.name.orEmpty().takeIf { sourcesMix }.orEmpty()).filter(String::isNotBlank).joinToString(" · "), item.poster),
-                server?.allowHttp == true) {
+            val backups = byServer[item.id].orEmpty()
+            val info = metadata(item, listOf(item) + backups, library.knownVersionCount(item))
+            PlaylistSearchPoster("${item.playlistId}:${item.id}", item.kind, LibraryPosterTile.Content(item.title, info, item.poster),
+                server?.allowHttp == true, backdrop = item.backdrop, aliases = backups.mapTo(mutableSetOf(), ::cardKey)) {
                 val back = SearchReturn(query, "vod", searchPanel.kindShown, "${item.playlistId}:${item.id}")
                 clearGuideSearch(); showGuide(false); nowPlaying.hide(immediate = true); library.openSearchResult(item, fromSearch = true, copies = byServer[item.id].orEmpty()); showNavigation("library")
                 searchReturn = back
@@ -2994,13 +3001,14 @@ class MainActivity : Activity() {
         val titles = groups.map { found ->
             val copies = if (found.size == 1) found else found.map { it.copy(playlistId = owner(it)?.id ?: it.playlistId) }.sortedBy { copy -> order.indexOf(copy.playlistId).let { if (it < 0) order.size else it } }
             val item = copies.first()
-            val key = if (item.playlistId.isBlank() || item.playlistId == playlists.legacySource) item.id else "${item.playlistId}:${item.id}"
+            val key = cardKey(item)
             val provider = owner(item)
-            val subtitle = listOfNotNull(item.year, item.genre, if (item.kind == "episode") "Season ${item.season} · Episode ${item.episode}" else null,
-                copies.mapNotNull { owner(it)?.name }.distinct().joinToString(", ").takeIf { showPlaylist || sourcesMix }).filter(String::isNotBlank).joinToString(" · ")
+            val variants = MovieVersions.work(item)?.let(works::get) ?: copies
+            val subtitle = metadata(item, variants, if (item.kind == "movie") variants.distinctBy(::cardKey).size else 0)
             // No badge on the poster: Search names the kind above the grid, as Library's spotlight does.
             val content = LibraryPosterTile.Content(if (copies.size > 1) MovieVersions.title(item.title) else item.title, subtitle, item.poster)
-            PlaylistSearchPoster(key, item.kind, content, provider?.allowHttp == true, SeriesCopies.listed(item, series)) {
+            PlaylistSearchPoster(key, item.kind, content, provider?.allowHttp == true, SeriesCopies.listed(item, series),
+                backdrop = item.backdrop, aliases = variants.mapTo(mutableSetOf(), ::cardKey)) {
                 val back = SearchReturn(query, "vod", searchPanel.kindShown, key)
                 clearGuideSearch(); showGuide(false); nowPlaying.hide(immediate = true); library.openSearchResult(item, fromSearch = true, copies = copies.takeIf { it.size > 1 }.orEmpty()); showNavigation("library")
                 searchReturn = back

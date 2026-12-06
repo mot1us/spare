@@ -47,11 +47,12 @@ data class RowStatus(val label: String, val tone: Tone, val progress: Float = -1
     }
 }
 
-internal class LibraryPosterTile(context: Context, private val artworkOnly: Boolean) : LinearLayout(context) {
+internal class LibraryPosterTile(context: Context, private val artworkOnly: Boolean, private val wide: Boolean = false) : LinearLayout(context) {
     constructor(context: Context) : this(context, artworkOnly = false)
 
     enum class Layout { GRID, SHELF, LIST, ROW }
-    data class Content(val title: String, val subtitle: String, val poster: String, val badge: String = "", val status: RowStatus? = null)
+    data class Content(val title: String, val subtitle: String, val poster: String, val badge: String = "",
+        val status: RowStatus? = null, val watch: WatchCard? = null)
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
     private fun label(size: Float) = TextView(context).apply {
         textSize = size * GuideTheme.textScale
@@ -73,12 +74,28 @@ internal class LibraryPosterTile(context: Context, private val artworkOnly: Bool
         setPadding(dp(5), dp(3), dp(5), dp(3)); setTextColor(Color.WHITE); typeface = AppFont.face(true)
         setBackgroundColor(0xDB151C25.toInt())
     }
+    private val watchTitle = if (wide) label(13f).apply { setTextColor(Color.WHITE); tag = "watch-title" } else null
+    private val watchDetail = if (wide) label(10.5f).apply { setTextColor(0xFFE2E8F0.toInt()); tag = "watch-caption" } else null
+    private val watchProgress = if (wide) ProgressLine(context).apply { tag = "watch-progress" } else null
     // No background: the opaque placeholder covers this area until the poster does, so a fill here was drawn every
     // frame and never seen. On an onn 4K Pro each Library frame spent about 5 ms on fills like it.
     private val art = FrameLayout(context).apply {
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
         addView(placeholder, FrameLayout.LayoutParams(-1, -1))
         addView(image, FrameLayout.LayoutParams(-1, -1))
+        if (wide) {
+            val footer = LinearLayout(context).apply {
+                orientation = VERTICAL
+                gravity = Gravity.BOTTOM
+                setPadding(dp(10), 0, dp(10), dp(9))
+                background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                    intArrayOf(0x0003070E, 0x1603070E, 0x9C03070E.toInt(), 0xF403070E.toInt()))
+                addView(watchTitle, LinearLayout.LayoutParams(-1, -2))
+                addView(watchDetail, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(3) })
+                addView(watchProgress, LinearLayout.LayoutParams(-1, dp(3)).apply { topMargin = dp(7) })
+            }
+            addView(footer, FrameLayout.LayoutParams(-1, -1))
+        }
         badge?.let { addView(it, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply { topMargin = dp(4); marginStart = dp(4) }) }
     }
     private val title = if (artworkOnly) null else label(12f).apply { maxLines = 2 }
@@ -136,7 +153,7 @@ internal class LibraryPosterTile(context: Context, private val artworkOnly: Bool
             marginEnd = dp(8); bottomMargin = dp(GuideTheme.rowGapDp + 5)
         }
         // Category rows show artwork only: the spotlight above names the title under the cursor.
-        val padding = dp(if (next == Layout.ROW) 5 else 7); setPadding(padding, padding, padding, padding)
+        val padding = dp(if (next == Layout.ROW) 4 else 7); setPadding(padding, padding, padding, padding)
         art.layoutParams = if (next == Layout.LIST) LayoutParams(dp(70), -1).apply { marginEnd = dp(8) } else LayoutParams(-1, 0, 1f)
         captions?.layoutParams = if (next == Layout.LIST) LayoutParams(0, -1, 1f) else LayoutParams(-1, dp(43))
         edge?.layoutParams = LayoutParams(dp(3), -1).apply { marginEnd = dp(9) }
@@ -154,16 +171,28 @@ internal class LibraryPosterTile(context: Context, private val artworkOnly: Bool
 
     /** Rebinding during a scroll must not rebuild drawables or re-measure text unless the theme changed. */
     fun appearance() {
-        val key = listOf(GuideTheme.signature, AppFont.face(true), AppFont.face(), resources.displayMetrics.density)
+        val key = listOf(GuideTheme.signature, AppFont.face(true), AppFont.face(), resources.displayMetrics.density, layout, captioned)
         if (key == appearanceKey) return
         appearanceKey = key
         // A bright ring drawn over the artwork: the accent background alone is mostly hidden behind the poster.
+        val poster = artworkOnly || layout == Layout.GRID && !captioned
+        val radius = if (poster) dp(7).toFloat() else GuideTheme.cornerRadiusDp * resources.displayMetrics.density
+        art.clipToOutline = poster
+        if (poster) art.outlineProvider = object : android.view.ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: android.graphics.Outline) {
+                outline.setRoundRect(0, 0, view.width, view.height, dp(5).toFloat())
+            }
+        }
         foreground = FocusFade().apply { addState(intArrayOf(android.R.attr.state_focused), GradientDrawable().apply {
-                cornerRadius = GuideTheme.cornerRadiusDp * resources.displayMetrics.density; setStroke(dp(3), Color.WHITE)
+                cornerRadius = radius; setStroke(dp(if (poster) 2 else 3), Color.WHITE)
             })
             addState(intArrayOf(), Color.TRANSPARENT.toDrawable())
         }
-        background = GuideTheme.background(resources.displayMetrics.density, GuideTheme.current.background or 0x66000000)
+        background = if (poster) null else GuideTheme.background(resources.displayMetrics.density, GuideTheme.current.background or 0x66000000)
+        watchTitle?.typeface = AppFont.face(true)
+        watchDetail?.typeface = AppFont.face()
+        watchProgress?.track(0x66FFFFFF)
+        bound?.watch?.progress?.let { watchProgress?.show(it, GuideTheme.current.accent) }
         title?.typeface = AppFont.face(true); detail?.typeface = AppFont.face()
         badge?.typeface = AppFont.face(true); placeholder.typeface = AppFont.face(true)
         val base = GuideTheme.current.background or Color.BLACK
@@ -182,7 +211,14 @@ internal class LibraryPosterTile(context: Context, private val artworkOnly: Bool
         if (key == identity && content == previous && http == boundHttp && decode == boundDecode) return
         if (content.title != previous?.title) {
             title?.text = content.title
-            if (artworkOnly || !captioned) placeholder.text = content.title
+            if (!wide && (artworkOnly || !captioned)) placeholder.text = content.title
+            watchTitle?.text = content.title
+        }
+        content.watch?.let { watch ->
+            watchDetail?.text = watch.caption
+            watchDetail?.isVisible = watch.caption.isNotBlank()
+            watchProgress?.isVisible = watch.progress != null
+            watch.progress?.let { watchProgress?.show(it, GuideTheme.current.accent) }
         }
         if (content.subtitle != previous?.subtitle) detail?.apply {
             text = content.subtitle
@@ -192,8 +228,10 @@ internal class LibraryPosterTile(context: Context, private val artworkOnly: Bool
             text = content.badge
             visibility = if (content.badge.isBlank()) GONE else VISIBLE
         }
+        val sameArt = key == identity && previous?.poster == content.poster && http == boundHttp && decode == boundDecode
         identity = key; bound = content; boundHttp = http; boundDecode = decode
         if (content.status != previous?.status) showStatus(content.status)
+        if (sameArt && image.drawable != null) return
         val request = ++generation
         showPlaceholder(image.drawable == null)
         var requested = false
@@ -260,7 +298,7 @@ internal class LibraryPosterTile(context: Context, private val artworkOnly: Bool
         // Lift the focused poster so it stands out from its neighbours at TV viewing distance.
         val lift = gainFocus && layout != Layout.LIST
         animate().cancel()
-        val scale = if (lift) 1.07f else 1f
+        val scale = if (!lift) 1f else if (wide) 1.045f else 1.07f
         val elevation = if (lift) dp(8).toFloat() else 0f
         val duration = Motion.enter
         if (duration == 0) {

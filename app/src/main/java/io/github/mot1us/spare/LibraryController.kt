@@ -648,7 +648,10 @@ class LibraryController(private val activity: Activity, private val store: Secur
         // One tile per series: its most recently watched episode.
         val series by lazy { runCatching { (store.followedSeries(selected).entries + favorites.entries).map { it.item }.filter { it.kind == "series" }.associateBy { it.id } }.getOrDefault(emptyMap()) }
         val resumed = progress.filter { mode == null || it.item.kind == if (mode == "movie") "movie" else "episode" }.distinctBy { it.item.seriesId.ifBlank { it.item.id } }.map { entry ->
-            if (entry.item.kind == "movie") browserRow(entry.item).copy(detail = "Resume at ${duration(entry.position)}", personal = true) else continueRow(selected, entry, series) }
+            val row = if (entry.item.kind == "movie") browserRow(entry.item).copy(detail = "Resume at ${duration(entry.position)}", personal = true)
+                else continueRow(selected, entry, series)
+            row.copy(watchCard = resumeCard(entry.item, entry.position, entry.duration))
+        }
         fun shelf(id: String, title: String, rows: List<BrowserRow>) {
             // See all (only when the row is cut short) opens the full list in its own Library section.
             // On Home every list leads to its own page (Up next's checks, the Watchlist's episode counts), so See all is always there.
@@ -658,12 +661,25 @@ class LibraryController(private val activity: Activity, private val store: Secur
         shelf(HOME_WATCHLIST, "Watchlist$suffix", favorites.entries.filter { mode == null || it.item.kind == mode }.map { entry -> browserRow(entry.item).copy(detail = entry.label(favorites.watched), personal = entry.item.kind == "series") })
         return result
     }
+    private fun resumeCard(item: OnDemand, position: Long, length: Long): WatchCard {
+        val episode = if (item.episode > 0) "S${item.season} E${item.episode}" else ""
+        val minutes = ((length - position).coerceAtLeast(0L) + 59_999) / 60_000
+        val time = when {
+            minutes >= 60 -> "${minutes / 60}h ${minutes % 60}m left"
+            minutes > 0 -> "$minutes min left"
+            position > 0 -> "Resume ${duration(position)}"
+            else -> item.runtime
+        }
+        val fraction = if (length > 0 && position > 0) (position.toFloat() / length).coerceIn(0f, 1f) else null
+        return WatchCard(listOf(episode, time).filter(String::isNotBlank).joinToString("  ·  "), fraction, item.episodeStill)
+    }
     /** Episodes are shown as their series: its poster and name, with the episode code and resume point. */
     private fun continueRow(selected: Source, entry: WatchProgress, series: Map<String, OnDemand>): BrowserRow {
         val item = entry.item; val show = series[item.seriesId].takeIf { item.kind == "episode" }
         val resume = "Resume at ${duration(entry.position)}"
         return BrowserRow(item.id, show?.title ?: item.title, if (item.kind == "episode" && item.season > 0) "S${item.season} E${item.episode} · $resume" else resume,
-            poster = item.poster.ifBlank { show?.poster.orEmpty() }, description = if (show != null) item.title else item.description, backdrop = show?.backdrop.orEmpty()) {
+            poster = item.poster.ifBlank { show?.poster.orEmpty() }, description = if (show != null) item.title else item.description,
+            backdrop = item.backdrop.ifBlank { show?.backdrop.orEmpty() }, personal = true) {
             if (show != null) { parentSeries = show; episodeList = episodeCache["${selected.id}:${show.id}"].orEmpty() }
             select(item)
         }
@@ -882,6 +898,12 @@ class LibraryController(private val activity: Activity, private val store: Secur
     private val jellyfinVersions = linkedMapOf<String, Jellyfin.Versions>()
     /** When each entry of [jellyfinVersions] was asked for (elapsed time), so Play reuses the details page's answer. */
     private val jellyfinVersionsAt = hashMapOf<String, Long>()
+    /** Search may show a recent count, but scrolling never requests a playback link. */
+    fun knownVersionCount(item: OnDemand): Int = synchronized(jellyfinVersions) {
+        val key = "${item.playlistId}:${item.id}"
+        val at = jellyfinVersionsAt[key] ?: return@synchronized 0
+        if (android.os.SystemClock.elapsedRealtime() - at < VERSIONS_REUSE_MS) jellyfinVersions[key]?.list?.size ?: 0 else 0
+    }
     private fun jellyfinRow(item: OnDemand): BrowserRow {
         val resume = Jellyfin.resumeAt(item.id)
         val code = if (item.kind == "episode" && item.season > 0) "S${item.season} E${item.episode}" else ""
@@ -946,7 +968,17 @@ class LibraryController(private val activity: Activity, private val store: Secur
     }
     private fun keepServerHome(server: Source, home: ServerHome) {
         // Coming up's See all opens the calendar.
-        home.personal.forEach { (id, items) -> jellyfinShelves[id] = CatalogShelves.Data(items.map { if (id == JF_UPCOMING) upcomingRow(server, it) else jellyfinRow(it) }, 0, busy = false, more = id == JF_UPCOMING) }
+        home.personal.forEach { (id, items) ->
+            val rows = items.map { item ->
+                val row = if (id == JF_UPCOMING) upcomingRow(server, item) else jellyfinRow(item)
+                when (id) {
+                    JF_CONTINUE -> row.copy(watchCard = resumeCard(item, Jellyfin.resumeAt(item.id), item.durationMs))
+                    JF_NEXT -> row.copy(watchCard = WatchCard(listOf(row.detail, item.title).filter(String::isNotBlank).joinToString("  ·  "), still = item.episodeStill))
+                    else -> row
+                }
+            }
+            jellyfinShelves[id] = CatalogShelves.Data(rows, 0, busy = false, more = id == JF_UPCOMING)
+        }
         jellyfinTvRows = home.tv
         home.libraries.getOrNull()?.let { found -> if (found != jellyfinLibraries) jellyfinShelves.keys.removeAll { it.startsWith(JF_LIBRARY) }; jellyfinLibraries = found }
         if (home.libraries.isSuccess) Diagnostics.library("${server.name}: ${jellyfinLibraries.size} libraries")
@@ -1567,7 +1599,10 @@ class LibraryController(private val activity: Activity, private val store: Secur
         val rows = result.picks.map { pick ->
             val episodes = result.loaded["${selected.id}:${pick.series.id}"].orEmpty()
             BrowserRow(pick.episode.id, pick.series.title, pick.label, poster = pick.series.poster.ifBlank { pick.episode.poster }, description = pick.episode.title,
-                backdrop = pick.series.backdrop) { parentSeries = pick.series; episodeList = episodes; returnTo = kind; playSelected(pick.episode) }
+                backdrop = pick.episode.backdrop.ifBlank { pick.series.backdrop },
+                watchCard = WatchCard(pick.label + "  ·  " + pick.episode.title)) {
+                parentSeries = pick.series; episodeList = episodes; returnTo = kind; playSelected(pick.episode)
+            }
         }
         upNextRows = rows; upNextChecked = System.currentTimeMillis()
         return rows

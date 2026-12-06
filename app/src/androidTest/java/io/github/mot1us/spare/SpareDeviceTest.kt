@@ -1111,7 +1111,7 @@ class SpareDeviceTest {
                 waitFor(scenario) { a -> a.window.decorView.findViewWithTag<RecyclerView>("library-items").let { it.isShown && it.adapter?.itemCount == 1 } && a.window.decorView.findViewWithTag<View>("library-item:movie:9001")?.isShown == true }
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("library-item:movie:9001").performClick() }
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("library-versions")?.isShown == true }
-                scenario.onActivity { a -> assertEquals("▶  Play · 4K", a.window.decorView.findViewWithTag<TextView>("library-play").text.toString()); assertEquals("Versions · 3", a.window.decorView.findViewWithTag<TextView>("library-versions").text.toString()) }
+                scenario.onActivity { a -> assertEquals("▶  Play", a.window.decorView.findViewWithTag<TextView>("library-play").text.toString()); assertEquals("4K", a.window.decorView.findViewWithTag<TextView>("library-detail-format").text.toString()); assertEquals("Versions · 3", a.window.decorView.findViewWithTag<TextView>("library-versions").text.toString()) }
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("library-versions").performClick() }
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("library-version:0")?.isShown == true }
                 scenario.onActivity { a -> val view = a.window.decorView
@@ -1237,7 +1237,9 @@ class SpareDeviceTest {
                 scenario.onActivity { a -> val view = a.window.decorView
                     assertEquals("Server titles are saved to the server's Favorites", "Add to Favorites", view.findViewWithTag<TextView>("library-detail-watchlist").text.toString())
                     // A movie left part-way says where Play continues, with Start over beside it.
-                    assertEquals("▶  Resume 0:03 · 4K · HDR10 · HEVC · DD+ 5.1 · 21.6 GB", view.findViewWithTag<TextView>("library-play").text.toString())
+                    assertEquals("▶  Resume 0:03", view.findViewWithTag<TextView>("library-play").text.toString())
+                    assertEquals("4K  ·  HDR10", view.findViewWithTag<TextView>("library-detail-format").text.toString())
+                    assertTrue(view.findViewWithTag<TextView>("library-play").contentDescription.contains("21.6 GB"))
                     assertTrue(view.findViewWithTag<View>("library-start-over").isShown)
                 }
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("library-versions").performClick() }
@@ -1306,7 +1308,7 @@ class SpareDeviceTest {
                     it.window.decorView.findViewWithTag<View>("search").performClick()
                     it.window.decorView.findViewWithTag<EditText>("guide-search-input").setText("Fixture Server")
                 }
-                scenario.onActivity { it.window.decorView.findViewWithTag<View>("search-kind:vod").performClick() }
+                scenario.onActivity { it.window.decorView.findViewWithTag<View>("search-kind:all").performClick() }
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("search-result:${jellyfinServer.id}:jf:mv1") != null }
                 Thread.sleep(1500)
                 scenario.onActivity { a -> assertNull("One card for the movie", a.window.decorView.findViewWithTag<View>("search-result:movie:9101")) }
@@ -1413,14 +1415,14 @@ class SpareDeviceTest {
                     it.window.decorView.findViewWithTag<View>("search").performClick()
                     it.window.decorView.findViewWithTag<EditText>("guide-search-input").setText("Fixture Heroes")
                 }
-                scenario.onActivity { it.window.decorView.findViewWithTag<View>("search-kind:vod").performClick() }
+                scenario.onActivity { it.window.decorView.findViewWithTag<View>("search-kind:all").performClick() }
                 // Five copies, one card, named without version tags; it stays one card once every source has answered.
                 waitFor(scenario) { a -> grid(a)?.let { it.isShown && it.adapter?.itemCount == 1 } == true && a.window.decorView.findViewWithTag<TextView>("search-spot-title").text.toString() == "Fixture Heroes (2011)" }
                 Thread.sleep(3000)
                 scenario.onActivity { a -> assertEquals("Still one card after every source answered", 1, grid(a).adapter?.itemCount) }
                 scenario.onActivity { a -> grid(a).getChildAt(0).performClick() }
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("library-versions")?.isShown == true }
-                scenario.onActivity { a -> assertEquals("▶  Resume 1:00 · 4K", a.window.decorView.findViewWithTag<TextView>("library-play").text.toString()) }
+                scenario.onActivity { a -> assertEquals("▶  Resume 1:00", a.window.decorView.findViewWithTag<TextView>("library-play").text.toString()); assertEquals("4K", a.window.decorView.findViewWithTag<TextView>("library-detail-format").text.toString()) }
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("library-versions").performClick() }
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("library-version:0")?.isShown == true }
                 scenario.onActivity { a -> val view = a.window.decorView
@@ -1459,12 +1461,12 @@ class SpareDeviceTest {
                     it.window.decorView.findViewWithTag<View>("search").performClick()
                     it.window.decorView.findViewWithTag<EditText>("guide-search-input").setText("Fixture Fiance")
                 }
-                scenario.onActivity { it.window.decorView.findViewWithTag<View>("search-kind:vod").performClick() }
+                scenario.onActivity { it.window.decorView.findViewWithTag<View>("search-kind:all").performClick() }
                 waitFor(scenario) { a -> grid(a)?.let { it.isShown && it.adapter?.itemCount == 1 } == true }
                 Thread.sleep(3000)
                 scenario.onActivity { a -> assertEquals("One card: its watched episode is on its page", 1, grid(a).adapter?.itemCount); a.window.decorView.findViewWithTag<View>("search-kind:episode").performClick() }
                 waitFor(scenario) { a -> grid(a)?.let { it.childCount == 1 && it.getChildAt(0).tag.toString().endsWith("episode:201") } == true }
-                scenario.onActivity { it.window.decorView.findViewWithTag<View>("search-kind:vod-all").performClick() }
+                scenario.onActivity { it.window.decorView.findViewWithTag<View>("search-kind:all").performClick() }
                 waitFor(scenario) { a -> grid(a)?.let { it.childCount == 1 && it.getChildAt(0).tag.toString().endsWith("series:1") } == true }
                 scenario.onActivity { a -> grid(a).getChildAt(0).requestFocus(); grid(a).getChildAt(0).performClick() }
                 waitFor(scenario) { episodeFocused(it) }
@@ -1493,6 +1495,36 @@ class SpareDeviceTest {
         }
     }
 
+    @Test fun searchKeepsTheFocusedMovieWhenAServerGroupsItsPlaylistCopy() {
+        val saved = store.sources()
+        store.saveSources(emptyList())
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                fun card(key: String, title: String, aliases: Set<String> = emptySet()) =
+                    PlaylistSearchPoster(key, "movie", LibraryPosterTile.Content(title, "2025", ""), false, aliases = aliases) {}
+                lateinit var panel: PlaylistSearchPanel
+                val other = card("movie-1", "Other")
+                scenario.onActivity { a ->
+                    panel = a.window.decorView.findViewWithTag("playlist-search")
+                    panel.show("Film"); panel.bringToFront()
+                    panel.submit("Film", emptyList(), listOf(other, card("playlist-2", "Film")), true)
+                }
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("search-result:playlist-2")?.requestFocus() == true }
+                scenario.onActivity {
+                    assertEquals("search-result:playlist-2", it.currentFocus?.tag)
+                    panel.submit("Film", emptyList(), listOf(card("new", "Film 2"), other,
+                        card("server-2", "Film", setOf("playlist-2"))), false)
+                }
+                waitFor(scenario) { it.currentFocus?.tag == "search-result:server-2" }
+                scenario.onActivity {
+                    assertEquals("Film", panel.findViewWithTag<TextView>("search-spot-title").text.toString())
+                    assertEquals("3 results", panel.findViewWithTag<TextView>("search-library-heading").text.toString())
+                    panel.dismiss()
+                }
+            }
+        } finally { store.saveSources(saved) }
+    }
+
     @Test fun backFromASearchResultReturnsToTheResults() {
         store.performanceOverlay = false
         FixtureServer(libraryCategories = true, longVideo = true, parallelClients = true).use { server ->
@@ -1516,7 +1548,7 @@ class SpareDeviceTest {
                 waitFor(scenario) { a -> search(a).isShown && a.window.decorView.findViewWithTag<EditText>("guide-search-input").text.toString() == "Second" && focusedTag(a) == "search-result:live:xc:2" }
                 // A movie opens its details page; Back returns to the results on that movie, not to Library.
                 scenario.onActivity { it.window.decorView.findViewWithTag<EditText>("guide-search-input").setText("Fixture") }
-                scenario.onActivity { it.window.decorView.findViewWithTag<View>("search-kind:vod").performClick() }
+                scenario.onActivity { it.window.decorView.findViewWithTag<View>("search-kind:all").performClick() }
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("search-result:movie:101")?.isShown == true }
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("search-result:movie:101").performClick() }
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("library-play")?.isShown == true }
@@ -1562,7 +1594,7 @@ class SpareDeviceTest {
                     it.window.decorView.findViewWithTag<View>("search").performClick()
                     it.window.decorView.findViewWithTag<EditText>("guide-search-input").setText("Fixture movie")
                 }
-                scenario.onActivity { it.window.decorView.findViewWithTag<View>("search-kind:vod").performClick() }
+                scenario.onActivity { it.window.decorView.findViewWithTag<View>("search-kind:all").performClick() }
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("search-result:movie:101")?.isShown == true }
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("search-result:movie:101").performClick() }
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("library-play")?.isShown == true }
@@ -2959,8 +2991,11 @@ class SpareDeviceTest {
                     scenario.onActivity { attempt = find<PlayerView>(it.window.decorView)!!.player!!.currentMediaItem!!.mediaId; assertTrue(it.window.decorView.findViewWithTag<View>("search").requestFocus()) }
                     instrumentation.waitForIdleSync()
                     scenario.onActivity { assertTrue("Search icon must retain remote focus", it.window.decorView.findViewWithTag<View>("search").hasFocus()) }
-                    // OK on the menu's Search icon starts native voice without a keyboard step.
+                    // Opening Search leaves the microphone off. Voice is a separate remote action.
                     device.pressDPadCenter()
+                    waitFor(scenario) { it.window.decorView.findViewWithTag<EditText>("guide-search-input")?.hasFocus() == true }
+                    scenario.onActivity { assertFalse(it.window.decorView.findViewWithTag<View>("guide-search-hint").isShown) }
+                    device.pressDPadRight(); device.pressDPadCenter()
                     waitFor(scenario) { activity -> activity.window.decorView.findViewWithTag<EditText>("guide-search-input")?.text.toString() == "Channel 2" && channelList(activity)?.adapter?.itemCount == 1 && activity.window.decorView.findViewWithTag<RecyclerView>("playlist-search-results")?.hasFocus() == true }
                     assertEquals("Native speech must not launch a chooser/activity", 0, monitor.hits)
                     scenario.onActivity { assertEquals(attempt, find<PlayerView>(it.window.decorView)!!.player!!.currentMediaItem!!.mediaId); assertEquals(1f, find<PlayerView>(it.window.decorView)!!.player!!.volume, 0f) }
@@ -2982,7 +3017,8 @@ class SpareDeviceTest {
                 assertTrue(device.wait(Until.hasObject(By.pkg(keyboardPackage)), 5000))
                 scenario.onActivity {
                     val field = it.window.decorView.findViewWithTag<EditText>("guide-search-input")
-                    assertEquals("The TV keyboard starts with an empty query for typing or dictation", "", field.text.toString())
+                    assertEquals("OK keeps the words available for editing", "Channel 2", field.text.toString())
+                    assertFalse("A voice error clears when typing", it.window.decorView.findViewWithTag<View>("guide-search-hint").isShown)
                 }
                 device.findObject(By.desc("Search playlist")).text = "Channel 7"
                 waitFor(scenario) { it.window.decorView.findViewWithTag<RecyclerView>("playlist-search-results").getChildAt(0)?.contentDescription?.contains("Test Channel 7") == true }
@@ -6886,7 +6922,9 @@ class SpareDeviceTest {
                     it.window.decorView.findViewWithTag<View>("search").performClick()
                     it.window.decorView.findViewWithTag<EditText>("guide-search-input").setText("Fixture")
                 }
-                // Live channels open first and are never mixed with on-demand posters.
+                // All starts with both groups. Live filters out the posters, then All brings them back.
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("search-result:movie:101")?.isShown == true }
+                scenario.onActivity { it.window.decorView.findViewWithTag<View>("search-kind:live").performClick() }
                 waitFor(scenario) { activity ->
                     val channelResult = activity.window.decorView.findViewWithTag<View>("search-result:live:xc:1")
                     channelResult?.isShown == true && find<ImageView>(channelResult)?.drawable is android.graphics.drawable.BitmapDrawable
@@ -6894,18 +6932,18 @@ class SpareDeviceTest {
                 scenario.onActivity { activity ->
                     val root = activity.window.decorView
                     assertNull("Live TV lists no on-demand titles", root.findViewWithTag<View>("search-result:movie:101")?.takeIf { it.isShown })
-                    assertTrue(root.findViewWithTag<TextView>("search-kind:live").text.contains("Live TV · 1"))
-                    assertTrue(root.findViewWithTag<TextView>("search-kind:vod").text.contains("Movies and series · "))
+                    assertEquals("Live TV", root.findViewWithTag<TextView>("search-kind:live").text.toString())
+                    assertEquals("1 result", root.findViewWithTag<TextView>("search-library-heading").text.toString().substringBefore("  ·"))
                 }
-                scenario.onActivity { it.window.decorView.findViewWithTag<View>("search-kind:vod").performClick() }
+                scenario.onActivity { it.window.decorView.findViewWithTag<View>("search-kind:all").performClick() }
                 waitFor(scenario) { activity ->
                     val root = activity.window.decorView
                     val movie = root.findViewWithTag<View>("search-result:movie:101")
                     movie?.isShown == true && root.findViewWithTag<View>("search-result:series:1")?.isShown == true &&
                         find<ImageView>(movie)?.drawable is android.graphics.drawable.BitmapDrawable &&
-                        root.findViewWithTag<View>("search-result:live:xc:1")?.isShown != true
+                        root.findViewWithTag<View>("search-result:live:xc:1")?.isShown == true
                 }
-                // This test's voice search times out and returns focus to Voice, so place focus directly.
+                // Select a known card before checking remote movement across the two groups.
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("search-result:movie:101").requestFocus() }
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("search-result:movie:101")?.hasFocus() == true }
                 // Posters carry no text, as in Library: the title under the cursor and what it is show above the grid.
@@ -6916,8 +6954,12 @@ class SpareDeviceTest {
                     fun texts(view: View) { if (view is TextView && view.isShown && view.text.isNotBlank() && view.tag != "poster-placeholder") words += view.text.toString(); (view as? ViewGroup)?.let { g -> (0 until g.childCount).forEach { texts(g.getChildAt(it)) } } }
                     texts(tile); assertTrue("A search poster carries no text: $words", words.isEmpty())
                 }
+                device.pressDPadDown()
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("search-result:live:xc:1")?.hasFocus() == true }
                 device.pressDPadUp()
-                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("search-kind:vod")?.hasFocus() == true }
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("search-result:movie:101")?.hasFocus() == true }
+                device.pressDPadUp()
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("search-kind:all")?.hasFocus() == true }
                 instrumentation.waitForIdleSync(); device.waitForIdle()
                 device.takeScreenshot(File(context.getExternalFilesDir(null), "search-all.png"))
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("search-kind:series").performClick() }
@@ -7041,7 +7083,13 @@ class SpareDeviceTest {
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("library").performClick() }
                 // Library opens on Home (something was watched); its Up next row leads to the Up next page.
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("library-tab:home")?.isSelected == true && it.window.decorView.findViewWithTag<View>("library-shelf-more:upnext")?.isShown == true }
-                scenario.onActivity { it.window.decorView.findViewWithTag<View>("library-shelf-more:upnext").performClick() }
+                scenario.onActivity {
+                    val next = it.window.decorView.findViewWithTag<View>("library-item:episode:202")
+                    assertTrue("The next episode has a landscape card", next.width > next.height)
+                    assertFalse("An unwatched episode has no progress bar", next.findViewWithTag<View>("watch-progress").isShown)
+                    assertTrue(next.findViewWithTag<TextView>("watch-caption").text.contains("S1 E2"))
+                    it.window.decorView.findViewWithTag<View>("library-shelf-more:upnext").performClick()
+                }
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("library-item:episode:202")?.isShown == true }
                 waitFor(scenario) { (it.currentFocus?.tag as? String) == "library-item:episode:202" }
                 scenario.onActivity { activity ->
@@ -8889,7 +8937,14 @@ class SpareDeviceTest {
                 // Library opens on Home: Continue watching holds the movie and the episode, and leads to its own page.
                 waitFor(scenario) { a -> a.window.decorView.findViewWithTag<View>("library-tab:home")?.isSelected == true && a.window.decorView.findViewWithTag<View>("library-item:episode:9001")?.isShown == true }
                 scenario.onActivity { a -> val root = a.window.decorView
-                    assertNotNull(root.findViewWithTag<View>("library-item:movie:5005")); assertNotNull(root.findViewWithTag<View>("library-shelf-more:continue"))
+                    val movie = root.findViewWithTag<View>("library-item:movie:5005")
+                    assertTrue("Landscape resume card", movie.width > movie.height * 1.6)
+                    assertEquals("Home title 5", movie.findViewWithTag<TextView>("watch-title").text.toString())
+                    assertEquals("9 min left", movie.findViewWithTag<TextView>("watch-caption").text.toString())
+                    assertTrue(movie.findViewWithTag<View>("watch-progress").isShown)
+                    val episode = root.findViewWithTag<View>("library-item:episode:9001")
+                    assertTrue(episode.findViewWithTag<TextView>("watch-caption").text.startsWith("S1 E1"))
+                    assertNotNull(root.findViewWithTag<View>("library-shelf-more:continue"))
                     assertNotNull(root.findViewWithTag<View>("library-shelf:watchlist"))
                     (MainActivity::class.java.getDeclaredField("library").apply { isAccessible = true }.get(a) as LibraryController).open("movie", focusContent = true)
                 }

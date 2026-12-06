@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.75.0 — 2026-12-05
+
+- Library adds widescreen Continue watching and Next up cards, progress bars, time remaining and a larger backdrop that follows the remote. Play and Resume stay compact, with picture quality beside the description.
+- Search puts live TV and on-demand results under one set of filters. Opening the keyboard keeps your words, Voice starts on request, and Back returns to your result.
+- Late artwork now appears when it finishes loading. Fast scrolling skips intermediate backdrops and follows the TV’s motion preference.
+
 ## 0.74.2 — 2026-12-05
 
 - When a Jellyfin or AIOStreams version sends no data for ten seconds, Spare retries its original link at the same resume point. Server versions share a one-minute startup window. Failed redirects expire and a distant seek that returns the entire file stops promptly.
