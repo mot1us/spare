@@ -3,6 +3,10 @@
 # "New: …" for something added, "Fixed: …" for a bug fix. Plain words, no technical detail.
 # scripts/version.py fails if the current version has no entry here.
 
+## 0.74.1
+Fixed: Movies and Series load more titles as you scroll and keep the selected poster’s information visible.
+Fixed: Back from a playlist copy opened on server Home returns to Home.
+
 ## 0.74.0
 New: Browse all your sources in Movies and Series. Choose a server or playlist in Versions.
 New: A server show includes episodes only your playlist has. Scroll to see more titles in a server library.

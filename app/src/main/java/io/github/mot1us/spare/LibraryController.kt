@@ -443,8 +443,8 @@ class LibraryController(private val activity: Activity, private val store: Secur
             val item = card.item
             val owner = owners[item.playlistId] ?: return@mapNotNull null
             val row = if (owner.kind == Jellyfin.KIND) jellyfinRow(item) else browserRow(item)
-            val names = (listOf(item) + card.copies).mapNotNull { owners[it.playlistId]?.name }.distinct().joinToString(" · ")
-            row.copy(key = "${owner.id}:${item.id}", detail = listOf(row.detail, names).filter(String::isNotBlank).distinct().joinToString(" · "),
+            val names = (listOf(item) + card.copies).mapNotNull { owners[it.playlistId]?.name }
+            row.copy(key = "${owner.id}:${item.id}", detail = (row.detail.split(" · ") + names).filter(String::isNotBlank).distinct().joinToString(" · "),
                 poster = row.poster.takeIf { Network.allowed(it, owner.allowHttp) }.orEmpty(),
                 backdrop = row.backdrop.takeIf { Network.allowed(it, owner.allowHttp) }.orEmpty(),
                 longPress = if (owner.kind == Jellyfin.KIND) row.longPress else null,
@@ -1836,7 +1836,12 @@ class LibraryController(private val activity: Activity, private val store: Secur
             panel.visibility = View.VISIBLE; panel.resumeImages(); panel.browse(); kind = Jellyfin.KIND; jellyfinEpisodes(server, serverShow); return
         }
         if (item?.kind == "movie") directoryOrigin?.let { restoreDirectory(it); return }
-        if (item != null && Jellyfin.native(item.id) != null && server != null) { jellyfinReopen(item); return }
+        if (item != null && server != null) {
+            if (Jellyfin.native(item.id) != null) { jellyfinReopen(item); return }
+            val report = Jellyfin.report(item.url)
+            val origin = detailItem?.takeIf { kind == Jellyfin.KIND && it.kind == "movie" && report?.server?.id == server.id && Jellyfin.native(it.id) == report.item }
+            if (origin != null) { jellyfinReopen(origin); return }
+        }
         if (item?.playlistId?.isNotBlank() == true) selectPlaylist(resolveSource(item.playlistId))
         val selected = selectedSource()
         if (item?.kind == "movie") { open("movie", focusContent = true, keepCategory = true); return }

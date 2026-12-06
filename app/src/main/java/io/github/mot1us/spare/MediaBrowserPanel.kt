@@ -352,6 +352,7 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
                 holder.box.setOnClickListener { if (contentsAvailable) { hideKeyboard(); shownRows.getOrNull(holder.bindingAdapterPosition)?.select?.invoke() } }
                 holder.box.setOnLongClickListener { shownRows.getOrNull(holder.bindingAdapterPosition)?.longPress?.let { it(); true } ?: false }
                 holder.box.setOnFocusChangeListener { _, active -> if (active) { rememberedKey = item.key; ++focusEpoch; pending = null; shownRows.getOrNull(holder.bindingAdapterPosition)?.let(::showSpot) } }
+                if (holder.box.hasFocus()) showSpot(item)
                 scheduleGridReadAhead()
             }
         }
@@ -540,8 +541,11 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
         empty.visibility = if (values.isEmpty()) VISIBLE else GONE; empty.text = "No matching titles."
         if ((catalogFocusRequested || !append && focus && !samePrefix) && values.isNotEmpty()) { catalogFocusRequested = false; rememberedKey = restore; focusRows() }
         // A short page of duplicates can leave every tile visible without generating another scroll event.
-        if (append && more && values.isNotEmpty()) rows.post {
-            if (shownRows === values && hasMore && !rows.canScrollVertically(1)) { hasMore = false; catalogMore?.invoke() }
+        if (append && more && values.size in 1..(columns * 3)) rows.post {
+            if (shownRows === values && hasMore && rows.findViewHolderForAdapterPosition(values.lastIndex) != null) {
+                hasMore = false
+                catalogMore?.invoke()
+            }
         }
     }
     val gridGroup get() = group

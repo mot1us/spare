@@ -1286,6 +1286,7 @@ class SpareDeviceTest {
                 scenario.onActivity { MainActivity::class.java.getDeclaredMethod("stopDemandToLibrary").apply { isAccessible = true }.invoke(it) }
                 waitFor(scenario) { server.jellyfinCalls.count { it.first == "POST /Sessions/Playing/Stopped" } == 2 }
                 assertTrue(store.watchProgress(source).none { it.item.id == "movie:9101" })
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("library-shelf:jf-continue")?.findViewWithTag<View>("library-item:jf:mv1")?.isShown == true }
                 // Search: the server's movie leads, and the playlist's copy of it is not a second card.
                 scenario.onActivity { a -> MainActivity::class.java.getDeclaredMethod("closeLibrary").apply { isAccessible = true }.invoke(a) }
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("search")?.isShown == true }
@@ -1301,6 +1302,39 @@ class SpareDeviceTest {
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("search-result:${jellyfinServer.id}:jf:mv1").performClick() }
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("library-versions")?.isShown == true && text(scenario, "library-spot-title") == "Fixture Server Film" }
             } } finally { store.saveSources(emptyList()); store.removeCache(source); store.saveJellyfinServers(emptyList()) }
+        }
+    }
+
+    @Test fun combinedGridLoadsAnotherPageOnlyWhenBrowsingReachesIt() {
+        FixtureServer(jellyfin = true, parallelClients = true, longVideo = true).use { fixture ->
+            val playlist = Source(name = "Paged fixture", kind = "xtream", url = fixture.base, username = "test", password = "test-secret", allowHttp = true)
+            val server = Source(name = "Server fixture", kind = Jellyfin.KIND, url = "${fixture.base}/jf", username = "u1", password = "fixture-token", allowHttp = true)
+            store.saveSources(listOf(playlist)); store.active = playlist.id; store.bindProvider(playlist); store.saveJellyfinServers(listOf(server))
+            LibraryCatalog(store).run {
+                Writer(playlist, "movie").run {
+                    (1..420).chunked(60).forEach { page ->
+                        append(page.map { OnDemand("movie:$it", "Independent Title $it", "Category 1", "${fixture.base}/movie/test/test-secret/$it.mp4") })
+                    }
+                    finish(mapOf("1" to "Cinema"))
+                }
+                close()
+            }
+            try { ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                fun grid(a: MainActivity) = a.window.decorView.findViewWithTag<androidx.leanback.widget.VerticalGridView>("library-items")
+                waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.let { p -> p.repeatMode = Player.REPEAT_MODE_ONE; p.isPlaying } == true }
+                device.pressBack(); waitFor(scenario) { channelList(it)?.hasFocus() == true }
+                scenario.onActivity { it.window.decorView.findViewWithTag<View>("library").performClick() }
+                scenario.onActivity { it.window.decorView.findViewWithTag<View>("library-tab:movie").performClick() }
+                waitFor(scenario) { a -> grid(a).isShown && (grid(a).adapter?.itemCount ?: 0) >= 61 && grid(a).findViewHolderForAdapterPosition(0) != null }
+                scenario.onActivity { a -> grid(a).findViewHolderForAdapterPosition(0)!!.itemView.requestFocus() }
+                Thread.sleep(1800)
+                scenario.onActivity { a ->
+                    assertEquals("No more pages while focus stays on the first poster", 61, grid(a).adapter?.itemCount)
+                    assertTrue(a.window.decorView.findViewWithTag<TextView>("library-spot-title").text.isNotBlank())
+                    grid(a).setSelectedPosition(55)
+                }
+                waitFor(scenario) { a -> (grid(a).adapter?.itemCount ?: 0) >= 121 }
+            } } finally { store.saveJellyfinServers(emptyList()); store.saveSources(emptyList()); store.removeCache(playlist) }
         }
     }
 

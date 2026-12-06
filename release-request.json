@@ -1,9 +1,10 @@
 {
-  "versionName": "0.74.0",
-  "versionCode": 287,
+  "versionName": "0.74.1",
+  "versionCode": 288,
   "attempt": 2,
   "tvSuite": "focused",
   "tvTests": [
+    "combinedGridLoadsAnotherPageOnlyWhenBrowsingReachesIt",
     "combinedLibraryKeepsConfirmedCopiesAndRestoresItsFilter",
     "aJellyfinServerIsAddedWithAQuickConnectCode",
     "aJellyfinServerHasItsOwnLibraryTabAndPlaybackIsReportedToIt",

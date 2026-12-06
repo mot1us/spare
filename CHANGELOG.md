@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.74.1 — 2026-12-05
+
+- Movies and Series load additional pages as you browse. A large catalog stays idle while the first poster is focused, and its title and source stay readable as results arrive.
+- Leaving a playlist copy of a movie opened from server Home returns to Home with its viewing progress.
+
 ## 0.74.0 — 2026-12-05
 
 - Movies and Series open on All sources when several are available. Filter by server or playlist, browse server libraries a page at a time, and return to the selected title.
