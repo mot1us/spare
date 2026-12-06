@@ -1227,7 +1227,8 @@ class SpareDeviceTest {
                 waitFor(scenario) { text(scenario, "library-favorite") == "Add to Favorites" }
                 assertTrue(server.jellyfinCalls.any { it.first == "DELETE /Users/u1/FavoriteItems/s1" })
                 device.pressBack()
-                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("library-shelves")?.isShown == true }
+                // Back posts focus restoration. Let it finish before asking the shelf to scroll elsewhere.
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("library-shelves")?.hasFocus() == true }
                 scenario.onActivity { a -> a.window.decorView.findViewWithTag<RecyclerView>("library-shelves").scrollToPosition(0) }
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("library-shelf:jf-continue")?.findViewWithTag<View>("library-item:jf:mv1") != null }
                 // The movie's page lists the versions this TV can play, in the server's order: the emulator has no Dolby Vision.
@@ -1258,13 +1259,24 @@ class SpareDeviceTest {
                 // for once more, then the next version plays from the server's resume point, and the server is told.
                 device.pressBack()
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("library-versions")?.hasFocus() == true }
+                // The next copy has a cached destination that accepts the connection but never sends headers.
+                // Reopen its original link at the same resume point before the ordinary 30-second startup timer.
+                Destinations.put("${server.base}/jf-video/standard.ts", "${server.base}/hang-old-destination")
                 click(scenario, "library-play")
                 waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.currentMediaItem?.localConfiguration?.uri?.path == "/jf-video/standard.ts" }
                 waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.let { p -> p.isPlaying && p.currentPosition >= 2_500 } == true }
                 assertEquals(2, server.requests["/jf-video/hdr.ts"])
-                // The controls say where it plays from.
-                scenario.onActivity { a -> MainActivity::class.java.getDeclaredMethod("showDemandControls").apply { isAccessible = true }.invoke(a) }
-                waitFor(scenario) { text(scenario, "on-demand-quality") == "From Fixture Jellyfin · 1080p · H.264 · DD+ 5.1 · 10.8 GB" }
+                assertEquals(1, server.requests["/hang-old-destination"])
+                scenario.onActivity { activity ->
+                    val journal = MainActivity::class.java.getDeclaredField("playbackJournal").apply { isAccessible = true }.get(activity) as PlaybackJournal
+                    val history = journal.report("fixture")
+                    assertTrue(history, history.contains("no stream data"))
+                    assertFalse(history.contains("hang-old-destination"))
+                    // The retry must have opened that same version, even with an IPTV backup available.
+                    MainActivity::class.java.getDeclaredMethod("showDemandControls").apply { isAccessible = true }.invoke(activity)
+                    val quality = activity.window.decorView.findViewWithTag<TextView>("on-demand-quality")
+                    assertEquals(history, "From Fixture Jellyfin · 1080p · H.264 · DD+ 5.1 · 10.8 GB", quality.text.toString())
+                }
                 waitFor(scenario, 30_000) { server.jellyfinCalls.any { it.first == "POST /Sessions/Playing" } }
                 val started = org.json.JSONObject(server.jellyfinCalls.first { it.first == "POST /Sessions/Playing" }.second)
                 assertEquals("mv1", started.getString("ItemId")); assertEquals("v3", started.getString("MediaSourceId")); assertEquals("fixture-session", started.getString("PlaySessionId"))
@@ -7424,6 +7436,11 @@ class SpareDeviceTest {
             try { assertEquals(16, remembering.open(range(0))) } finally { remembering.close() }
             try { assertEquals(16, remembering.open(range(100))); assertEquals("/channel1.mp4", remembering.uri!!.path) } finally { remembering.close() }
             assertEquals("The link is asked once", 2, server.requests["/redirect.mp4"]); assertEquals(2, server.requests["/redirect-relative.mp4"])
+            // This fixture always answers 200. A large tail seek must fail before reading the file from byte zero.
+            val failure = try { runCatching { remembering.open(range(5_000_000_000)) }.exceptionOrNull() }
+                finally { remembering.close() }
+            assertTrue(failure is RangeIgnored)
+            assertNull(Destinations.get(link))
             Destinations.forget(link)
         }
         FixtureServer().use { server ->
@@ -7903,8 +7920,17 @@ class SpareDeviceTest {
                 waitFor(scenario) { it.window.decorView.findViewWithTag<TextView>("library-versions")?.text?.toString() == "Versions · 2" }
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("library-versions").performClick() }
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("library-version:0")?.isShown == true }
-                waitFor(scenario) { it.window.decorView.findViewWithTag<TextView>("library-version:1")?.text?.toString()?.endsWith("· ${b.name}") == true }
-                scenario.onActivity { it.window.decorView.findViewWithTag<View>("library-version:1").performClick() }
+                // Versions groups copies by provider. Switch groups with the remote and play the second provider's copy.
+                device.pressDPadUp()
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("library-version-source:0")?.hasFocus() == true }
+                device.pressDPadRight()
+                waitFor(scenario) {
+                    val source = it.window.decorView.findViewWithTag<TextView>("library-version-source:1")
+                    source?.hasFocus() == true && source.text.toString() == "${b.name} (1)"
+                }
+                device.pressDPadCenter()
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("library-version:1")?.hasFocus() == true }
+                device.pressDPadCenter()
                 waitFor(scenario) { activity ->
                     val item = MainActivity::class.java.getDeclaredField("onDemand").apply { isAccessible = true }.get(activity) as? OnDemand
                     item?.playlistId == b.id && playing!!.currentMediaItem?.localConfiguration?.uri?.port.toString() == second.base.substringAfterLast(':') && playing!!.isPlaying

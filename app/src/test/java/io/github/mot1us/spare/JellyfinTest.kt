@@ -125,6 +125,18 @@ class JellyfinTest {
         assertEquals(listOf("v3"), Jellyfin.playable(versions.list, { it == "video/avc" }, dolbyVision = true).map { it.id })
     }
 
+    @Test fun opaqueManifestLinksUseTheContainerOfTheirOwnVersion() {
+        answers = { _, _ -> """{"MediaSources":[
+            {"Id":"a","Protocol":"Http","Path":"https://fixture.test/open/1","Container":"m3u8"},
+            {"Id":"b","Protocol":"Http","Path":"https://fixture.test/open/2","Container":"DASH"},
+            {"Id":"c","Protocol":"File","Path":"/media/sample.mkv","Container":"mkv"},
+            {"Id":"d","Protocol":"Http","Path":"https://fixture.test/open/4","Container":"mp4"}]}""" }
+        val movie = OnDemand("jf:mov1", "A Film", "", kind = "movie", playlistId = server.id)
+        val sources = Jellyfin.versions(server, movie).list
+        assertEquals(listOf(androidx.media3.common.MimeTypes.APPLICATION_M3U8,
+            androidx.media3.common.MimeTypes.APPLICATION_MPD, null, null), sources.map { it.manifestMimeType })
+    }
+
     @Test fun playbackIsReportedInTicksToTheRightSession() {
         val report = Jellyfin.Report(server, "mov1", "v2", "ps1")
         Jellyfin.remember("https://cdn.example.test/b.mkv", report)

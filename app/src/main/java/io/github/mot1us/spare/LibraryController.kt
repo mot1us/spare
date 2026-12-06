@@ -1302,10 +1302,15 @@ class LibraryController(private val activity: Activity, private val store: Secur
                 val playable = Jellyfin.playable(versions.list, ::decodes, DolbyVision.supported(panel.context))
                 val chosen = version ?: playable.firstOrNull() ?: throw NothingPlayable()
                 val native = Jellyfin.native(item.id).orEmpty()
-                playable.forEach { Jellyfin.remember(it.url, Jellyfin.Report(server, native, it.id, versions.playSession), it.label) }
-                Jellyfin.remember(chosen.url, Jellyfin.Report(server, native, chosen.id, versions.playSession), chosen.label)
+                fun rememberVersion(copy: Jellyfin.Version) {
+                    val report = Jellyfin.Report(server, native, copy.id, versions.playSession, copy.manifestMimeType)
+                    Jellyfin.remember(copy.url, report, copy.label)
+                }
                 // If this version will not play, the others follow in the server's order, then the playlists' copies.
-                val rest = playable.filter { it.id != chosen.id }.map { item.copy(url = it.url, playlistId = server.id) }
+                val alternatives = playable.filter { it.id != chosen.id && it.url != chosen.url }.distinctBy { it.url }
+                alternatives.forEach(::rememberVersion)
+                rememberVersion(chosen)
+                val rest = alternatives.map { item.copy(url = it.url, playlistId = server.id) }
                 val backups = backupsFor[item.id] ?: runCatching { providerCopies(item) }.getOrDefault(emptyList())
                 fallbacks = item.id to (rest + backups); reportBackups(server, item, versions, backups)
                 findEpisodeBackups(server, item, versions)

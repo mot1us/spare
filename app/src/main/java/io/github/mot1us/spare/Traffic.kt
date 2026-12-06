@@ -34,6 +34,7 @@ internal object Traffic {
     @Volatile private var streamFrom = -1L
     @Volatile private var streamTotal = 0L
     @Volatile private var streamLast = -1L
+    val hasStreamData: Boolean get() = streamLast >= 0
     private val others = ConcurrentHashMap<String, Meter>()
 
     /** A movie's or episode's size and length, so the report can say how fast it has to arrive (zero when unknown). */

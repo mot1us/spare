@@ -2,7 +2,10 @@ package io.github.mot1us.spare
 
 /** A bounded local report with structured numbers only; titles, URLs and account data never enter it. */
 class PlaybackJournal {
-    enum class Event { OPEN, FIRST_FRAME, BUFFERING, RECONNECT, FAILED, DROPPED_FRAMES, SAMPLE, LOAD_ERROR, DISCONTINUITY, LIVE_WINDOW_RECOVERY, FAILOVER }
+    enum class Event {
+        OPEN, FIRST_FRAME, BUFFERING, RECONNECT, FAILED, DROPPED_FRAMES, SAMPLE, LOAD_ERROR,
+        DISCONTINUITY, LIVE_WINDOW_RECOVERY, FAILOVER, NO_STREAM_DATA, SOCKET_TIMEOUT, RANGE_IGNORED, STARTUP_TIMEOUT
+    }
     private val lines = ArrayDeque<String>()
     private var started = -1L
     @Synchronized fun record(event: Event, now: Long, bufferMs: Long, heapBytes: Long, maxHeapBytes: Long, streams: Int, dropped: Int = 0, code: Int? = null, liveOffsetMs: Long? = null, loading: Boolean? = null) {

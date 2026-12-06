@@ -1,5 +1,6 @@
 package io.github.mot1us.spare
 
+import androidx.media3.common.MimeTypes
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -39,7 +40,8 @@ object Jellyfin {
     data class Info(val name: String, val version: String, val quickConnect: Boolean)
     data class Code(val code: String, val secret: String)
     /** A playable copy of a title: its server version ID, link, label and what this box needs to play it. */
-    data class Version(val id: String, val url: String, val label: String, val size: Long, val videoCodec: String, val range: String, val height: Int)
+    data class Version(val id: String, val url: String, val label: String, val size: Long, val videoCodec: String,
+        val range: String, val height: Int, val manifestMimeType: String? = null)
     data class Versions(val list: List<Version>, val playSession: String)
 
     internal var transport: (method: String, url: String, http: Boolean, headers: Map<String, String>, body: String?) -> String = ::request
@@ -156,7 +158,14 @@ object Jellyfin {
         val video = streams.firstOrNull { it.optString("Type") == "Video" }
         val audio = streams.firstOrNull { it.optString("Type") == "Audio" && it.optBoolean("IsDefault") } ?: streams.firstOrNull { it.optString("Type") == "Audio" }
         val height = video?.optInt("Height") ?: 0
-        return Version(sourceId, url, label(video, audio, source.optLong("Size")), source.optLong("Size"), video?.optString("Codec").orEmpty().lowercase(), video?.optString("VideoRangeType").orEmpty(), height)
+        // A resolver URL can hide the manifest extension. Leave ordinary files to Media3's extractors.
+        val manifest = when (source.optString("Container").trim().lowercase()) {
+            "hls", "m3u8", "application/vnd.apple.mpegurl", "application/x-mpegurl" -> MimeTypes.APPLICATION_M3U8
+            "dash", "mpd", "application/dash+xml" -> MimeTypes.APPLICATION_MPD
+            else -> null
+        }
+        return Version(sourceId, url, label(video, audio, source.optLong("Size")), source.optLong("Size"),
+            video?.optString("Codec").orEmpty().lowercase(), video?.optString("VideoRangeType").orEmpty(), height, manifest)
     }
     /** "4K · Dolby Vision · HEVC · TrueHD Atmos 7.1 · 38.2 GB", from the version's streams rather than its decorated name. */
     internal fun label(video: JSONObject?, audio: JSONObject?, size: Long): String {
@@ -183,7 +192,7 @@ object Jellyfin {
         (mime.isEmpty() || decodes(mime)) && (v.range.uppercase() != "DOVI" || dolbyVision)
     }
 
-    data class Report(val server: Source, val item: String, val version: String, val session: String)
+    data class Report(val server: Source, val item: String, val version: String, val session: String, val manifestMimeType: String? = null)
     private val reports = java.util.Collections.synchronizedMap(object : LinkedHashMap<String, Report>() { override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Report>?) = size > 200 })
     /** Remembers which server playback of a version link reports to; [report] finds it again when that link plays. */
     private val labels = java.util.Collections.synchronizedMap(object : LinkedHashMap<String, String>() { override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > 200 })

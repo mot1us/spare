@@ -30,6 +30,7 @@ import androidx.core.net.toUri
 import androidx.core.view.isVisible
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
@@ -931,11 +932,23 @@ class MainActivity : Activity() {
     }
     private val workingUrls = mutableMapOf<String, String>()
     private val retry = Runnable { if (started && (current != null || onDemand != null)) playAttempt(PlaybackPhase.RECONNECTING) }
+    // Give a resolver one fresh request if no stream bytes arrive. A slow but active transfer keeps its full window.
+    private val serverFirstBytesTimeout = Runnable {
+        if (ownsPlayback() && openingServer() && !serverRetried && !Traffic.hasStreamData) {
+            journal(PlaybackJournal.Event.NO_STREAM_DATA)
+            serverCopyFailed(null)
+        }
+    }
     private val revealBuffering = Runnable { if (started && (current != null || onDemand != null) && player.playbackState == Player.STATE_BUFFERING) showPlaybackLoading(PlaybackPhase.BUFFERING) }
     private val startupTimeout = Runnable {
         if (started && (current != null || onDemand != null) && !firstFrame) {
-            if (tunnelingFailed()) return@Runnable
+            if ((!openingServer() || Traffic.hasStreamData) && tunnelingFailed()) return@Runnable
             performanceOverlay?.sports?.playing?.outcome("startup timeout")
+            if (openingServer()) {
+                journal(PlaybackJournal.Event.STARTUP_TIMEOUT)
+                serverCopyFailed(null)
+                return@Runnable
+            }
             if (onDemand != null) { reconnectOrFail("This title did not resume. Retry continues from your saved position. (STREAM_TIMEOUT)"); return@Runnable }
             if (!hasPlayedChannel && !resumeCanFallBack() && tryAlternate()) return@Runnable
             if (onDemand == null && hasPlayedChannel) { reconnectOrFail("The channel did not resume. Choose Retry to reconnect. (STREAM_TIMEOUT)"); return@Runnable }
@@ -1129,8 +1142,14 @@ class MainActivity : Activity() {
                 }
             }
             override fun onLoadError(eventTime: AnalyticsListener.EventTime, loadEventInfo: androidx.media3.exoplayer.source.LoadEventInfo, mediaLoadData: androidx.media3.exoplayer.source.MediaLoadData, error: java.io.IOException, wasCanceled: Boolean) {
-                if (!wasCanceled && !eventTime.timeline.isEmpty && eventTime.timeline.getWindow(eventTime.windowIndex, Timeline.Window()).mediaItem.mediaId == expectedMediaId) {
-                    playbackLoadErrors++; journal(PlaybackJournal.Event.LOAD_ERROR, code = PlaybackErrors.httpFailure(error)?.responseCode)
+                if ((!wasCanceled || openingServer()) && !eventTime.timeline.isEmpty && eventTime.timeline.getWindow(eventTime.windowIndex, Timeline.Window()).mediaItem.mediaId == expectedMediaId) {
+                    val event = when (error) {
+                        is java.net.SocketTimeoutException -> PlaybackJournal.Event.SOCKET_TIMEOUT
+                        is RangeIgnored -> PlaybackJournal.Event.RANGE_IGNORED
+                        else -> PlaybackJournal.Event.LOAD_ERROR
+                    }
+                    playbackLoadErrors++
+                    journal(event, code = PlaybackErrors.httpFailure(error)?.responseCode)
                 }
             }
             override fun onRenderedFirstFrame(eventTime: AnalyticsListener.EventTime, output: Any, renderTimeMs: Long) {
@@ -1411,7 +1430,12 @@ class MainActivity : Activity() {
         retryPanel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(24), dp(20), dp(24), dp(20)); setBackgroundColor(0xF20B1018.toInt()); visibility = View.GONE; tag = "playback-retry" }
         playbackError = text("", 14f); retryPanel.addView(playbackError, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(16) })
         val retryActions = LinearLayout(this)
-        retryActions.addView(button("Retry") { if (onDemand != null) playAttempt() else current?.let { tune(it) } })
+        retryActions.addView(button("Retry") {
+            if (onDemand != null) {
+                resetTitleStartup()
+                playAttempt()
+            } else current?.let { tune(it) }
+        })
         retryActions.addView(button("Other game streams") { showSportsAlternatives("Choose another stream for this game") }.apply { tag = "sports-other-streams"; visibility = View.GONE })
         retryActions.addView(button("Guide") { retryPanel.visibility = View.GONE; returnToLive() }.apply { tag = "playback-retry-guide" }); retryPanel.addView(retryActions)
         root.addView(retryPanel, FrameLayout.LayoutParams(dp(560), -2, Gravity.CENTER))
@@ -1539,7 +1563,7 @@ class MainActivity : Activity() {
     }
     private fun playOnDemand(item: OnDemand, position: Long) = playOnDemand(item, position, null)
     /** [from] is set for Watch from start, before the controls first draw (they show how far behind live it is). */
-    private fun playOnDemand(item: OnDemand, position: Long, from: StartOver?) {
+    private fun playOnDemand(item: OnDemand, position: Long, from: StartOver?, fallback: Boolean = false) {
         startOver = from; startOverTask?.cancel(true); startOverTask = null; startOverSeek = null; handler.removeCallbacks(applyStartOverSeek)
         voiceInput.stop(); if (multiview.active) multiview.close()
         clearSportsPlayback(); stopSportsPrefetch(); watchingSports = null
@@ -1552,6 +1576,7 @@ class MainActivity : Activity() {
         saveDemandProgress(); closeDetails(); cancelPlaybackCallbacks()
         watchingRedZone = false; onDemand = item.copy(playlistId = selected.id); demandPosition = position; demandPaused = false; demandSubtitleMode = null
         hasPlayedChannel = false; firstFrame = false; lastVideoInfo = null; alternateUsed = false; reconnects = ReconnectBudget()
+        if (fallback) serverRetried = false else resetTitleStartup()
         playbackUrl = item.url; retryPanel.visibility = View.GONE
         player.volume = 1f
         player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().clearOverrides().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false).build(); applyCaptionPreference(); applySubtitleAppearance()
@@ -1560,6 +1585,8 @@ class MainActivity : Activity() {
     }
     private fun saveDemandProgress(ended: Boolean = false) {
         val item = onDemand ?: return; val selected = owner(item) ?: return
+        // A failed open can leave Media3 at zero. Keep the requested resume point for the fresh link or next copy.
+        if (openingServer()) return
         if (!::player.isInitialized || player.currentMediaItem?.mediaId?.startsWith("${item.id}:") != true) return
         if (player.currentMediaItem?.mediaId == expectedMediaId && player.playbackState != Player.STATE_IDLE) demandPosition = player.currentPosition.coerceAtLeast(0)
         val duration = player.duration.takeIf { it > 0 } ?: 0L
@@ -1939,7 +1966,12 @@ class MainActivity : Activity() {
         val channel = current ?: return false
         return startupResumeId == channel.id && !hasPlayedChannel && onDemand == null && recentWorkingChannel(channel) != null
     }
-    private fun startupTimeoutMs() = if (onDemand != null) 30000L else if (resumeCanFallBack()) 10000L else 15000L
+    private fun startupTimeoutMs() = when {
+        openingServer() -> (serverDeadline - android.os.SystemClock.elapsedRealtime()).coerceIn(0L, 30_000L)
+        onDemand != null -> 30_000L
+        resumeCanFallBack() -> 10_000L
+        else -> 15_000L
+    }
     /**
      * The channel Spare reopened at startup failed before showing a picture. Usually it is an event slot whose game has
      * ended ("NBA LP 03" after the game): the provider answers with no stream, and every launch greeted the viewer with an
@@ -2187,6 +2219,9 @@ class MainActivity : Activity() {
         if (!guideVisible) showNowPlaying()
         scheduleEpg()
     }
+    private fun playingHls() = jellyfinReport?.manifestMimeType?.let { it == MimeTypes.APPLICATION_M3U8 }
+        ?: playbackUrl.substringBefore('?').endsWith(".m3u8", true)
+
     private fun playAttempt(phase: PlaybackPhase = PlaybackPhase.OPENING) {
         if (playbackUrl.isBlank() || pausedPlayback != null) return
         cancelPlaybackCallbacks(); failedBehindPage = false
@@ -2197,10 +2232,12 @@ class MainActivity : Activity() {
         performanceOverlay?.sports?.playing?.attempt(expectedMediaId)
         firstFrame = false; lastVideoInfo = null; measuredFrameRate = 0f; decoderFrameRate = 0f; scanEvidence = "unknown"; audioRoute = ""; audioDecoderName = ""; unplayableAudio = ""; captionSawCue = false; captionScanCount = 0; cancelCaptionProbe(); showPlaybackLoading(phase)
         val itemBuilder = MediaItem.Builder().setUri(playbackUrl.toUri()).setMediaId(expectedMediaId)
+        val manifest = jellyfinReport?.manifestMimeType
+        if (manifest != null) itemBuilder.setMimeType(manifest)
         if (onDemand?.kind in setOf("movie", "episode")) itemBuilder.setTag(PlaybackLoadControl.VOD)
         if (onDemand == null) itemBuilder.setLiveConfiguration(MediaItem.LiveConfiguration.Builder().setMinPlaybackSpeed(1f).setMaxPlaybackSpeed(1f).build())
         val item = itemBuilder.build()
-        val media = if (playbackUrl.substringBefore('?').endsWith(".m3u8", true)) {
+        val media = if (playingHls()) {
             HlsMediaSource.Factory(providerFactory).setAllowChunklessPreparation(!captionsEnabled()).setLoadErrorHandlingPolicy(ProviderLoadErrors(liveHlsEndpoint = playbackUrl.takeIf { onDemand == null }, demand = { onDemand != null }, demandPlaying = { onDemand != null && firstFrame })).setExtractorFactory(CaptionHlsExtractors(tsFlags)).createMediaSource(item)
         } else mediaFactory.createMediaSource(item)
         // Zapping keeps the last channel's picture until the next one draws. A title opening shows black instead: the old
@@ -2211,6 +2248,7 @@ class MainActivity : Activity() {
         applyTunneling()
         journal(PlaybackJournal.Event.OPEN)
         player.prepare(); player.playWhenReady = onDemand == null || !demandPaused
+        if (openingServer() && !serverRetried) handler.postDelayed(serverFirstBytesTimeout, 10_000L)
         handler.postDelayed(startupTimeout, startupTimeoutMs())
     }
     private fun tryAlternate(): Boolean {
@@ -2290,6 +2328,7 @@ class MainActivity : Activity() {
         return false
     }
     private fun cancelPlaybackCallbacks() {
+        handler.removeCallbacks(serverFirstBytesTimeout)
         handler.removeCallbacks(retry); handler.removeCallbacks(startupTimeout); handler.removeCallbacks(revealBuffering)
         handler.removeCallbacks(monitorPlayback); monitoringPlayback = false; playbackProgress.reset(); debugVideoOutput?.pause()
     }
@@ -2317,8 +2356,17 @@ class MainActivity : Activity() {
             topMargin = dp(175) + if (guideSearch.isVisible) dp(60) else 0; marginEnd = dp(18)
         } else FrameLayout.LayoutParams(-1, dp(3), Gravity.BOTTOM)
     }
-    /** The server link asked for once more after it failed (see [serverCopyFailed]). */
-    private var serverRetried = ""
+    private var serverRetried = false
+    private var serverDeadline = 0L
+    private fun openingServer() = !hasPlayedChannel && onDemand?.let { Jellyfin.native(it.id) != null } == true
+    private fun resetTitleStartup() {
+        playbackRebuffers = 0
+        playbackReconnects = 0
+        playbackLoadErrors = 0
+        serverRetried = false
+        // All versions share this budget. A long version list must never multiply the wait by its size.
+        serverDeadline = android.os.SystemClock.elapsedRealtime() + 60_000L
+    }
     /**
      * A media server's link can fail once while the service behind it finds the file (a debrid resolver answered 404 and
      * then redirected to the file a moment later): it is asked for once more. If it fails again, or another copy of the
@@ -2328,14 +2376,36 @@ class MainActivity : Activity() {
     private fun serverCopyFailed(status: Int?): Boolean {
         val item = onDemand ?: return false
         if (firstFrame && status == null) return false
-        if (Jellyfin.native(item.id) != null && serverRetried != item.url) {
-            serverRetried = item.url; Diagnostics.action("Server version failed${status?.let { " (HTTP $it)" }.orEmpty()} · asking once more")
-            saveDemandProgress(); player.stop(); showPlaybackLoading(PlaybackPhase.RECONNECTING); handler.postDelayed(retry, 1500); return true
+        if (openingServer() && android.os.SystemClock.elapsedRealtime() >= serverDeadline) {
+            showPlaybackFailure("This title took too long to open. Choose Retry or go back to Versions. (STREAM_TIMEOUT)")
+            return true
         }
-        val next = library.fallbackFor(item) ?: return false
+        if (Jellyfin.native(item.id) != null && !serverRetried) {
+            serverRetried = true
+            Destinations.forget(item.url)
+            Diagnostics.action("Server version failed${status?.let { " (HTTP $it)" }.orEmpty()} · asking once more")
+            cancelPlaybackCallbacks()
+            playbackReconnects++
+            journal(PlaybackJournal.Event.RECONNECT)
+            saveDemandProgress()
+            player.stop()
+            showPlaybackLoading(PlaybackPhase.RECONNECTING)
+            handler.postDelayed(retry, if (status == null) 250L else 1500L)
+            return true
+        }
+        val next = library.fallbackFor(item)
+        if (next == null) {
+            if (!openingServer()) return false
+            showPlaybackFailure("This version could not start. Choose Retry or go back to Versions." +
+                status?.let { " (HTTP $it)" }.orEmpty())
+            return true
+        }
+        journal(PlaybackJournal.Event.FAILOVER)
         Diagnostics.action("Copy failed${status?.let { " (HTTP $it)" }.orEmpty()} · trying the next one")
         toast("That version would not play · trying the next one")
-        saveDemandProgress(); playOnDemand(next, demandPosition); return true
+        saveDemandProgress()
+        playOnDemand(next, demandPosition, null, fallback = !hasPlayedChannel)
+        return true
     }
     /** Where an on-demand title is playing from, for the player's controls: the server and its version, or the playlist. */
     private fun demandSource(item: OnDemand, video: String): String {
@@ -4980,7 +5050,7 @@ class MainActivity : Activity() {
         panel.page("Default subtitles · all channels", "Channels with their own subtitle preference keep that preference.")
         listOf("Off", "Automatic").forEachIndexed { index, label -> panel.pick(label, chosen = { store.captions == (index == 1) }) {
             val wasEnabled = captionsEnabled(); store.captions = index == 1; captionSawCue = false; captionScanCount = 0; cancelCaptionProbe(); applyCaptionPreference(); reconcileCaptions()
-            if (!wasEnabled && captionsEnabled() && playbackUrl.substringBefore('?').endsWith(".m3u8", true)) { saveDemandProgress(); playAttempt() }
+            if (!wasEnabled && captionsEnabled() && playingHls()) { saveDemandProgress(); playAttempt() }
         } }
     }
     private fun saveFilters(next: GuideFilters) {
@@ -5078,7 +5148,7 @@ class MainActivity : Activity() {
         val wasEnabled = captionsEnabled()
         if (onDemand != null) demandSubtitleMode = mode else if (channel != null) store.setChannelCaptions(selected, channel, mode); captionSawCue = false; captionScanCount = 0
         applyCaptionPreference(); reconcileCaptions()
-        if (!wasEnabled && captionsEnabled() && playbackUrl.substringBefore('?').endsWith(".m3u8", true)) { saveDemandProgress(); playAttempt() }
+        if (!wasEnabled && captionsEnabled() && playingHls()) { saveDemandProgress(); playAttempt() }
     }
     private fun tracks(type: Int) {
         playbackMenu(); settingsPanel?.selectSetting("Playback")

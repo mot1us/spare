@@ -12,7 +12,11 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URI
+import java.net.SocketTimeoutException
 import java.util.zip.GZIPInputStream
+
+/** A resolver returned the entire file for a distant seek, such as an MKV index near its end. */
+internal class RangeIgnored : IOException("Server ignored the requested byte range")
 
 /**
  * Applies source consent to every segment, key, subtitle, and manifest request. With [rememberRedirects] (a media server's
@@ -26,13 +30,18 @@ class ProviderDataSource(private val allowHttp: () -> Boolean, private val remem
     private var opened = false
     private var remaining = C.LENGTH_UNSET.toLong()
     private var destination: Uri? = null
+    private var redirectedLink: String? = null
     override fun open(dataSpec: DataSpec): Long {
         transferInitializing(dataSpec)
         val original = dataSpec.uri.toString(); val remember = rememberRedirects()
         if (remember) Destinations.get(original)?.let { known ->
             try { return connect(dataSpec, original, known, remember) }
-            catch (error: java.io.InterruptedIOException) { throw error }
-            catch (failed: IOException) { Destinations.forget(original) }
+            catch (failed: IOException) {
+                // A socket timeout is an InterruptedIOException too. Only cancellation should stop resolution.
+                if (Thread.currentThread().isInterrupted ||
+                    failed is java.io.InterruptedIOException && failed !is SocketTimeoutException) throw failed
+                Destinations.forget(original, known)
+            }
         }
         return connect(dataSpec, original, original, remember)
     }
@@ -61,7 +70,10 @@ class ProviderDataSource(private val allowHttp: () -> Boolean, private val remem
                     client.disconnect(); connection = null; target = next
                 } else {
                     if (code !in 200..299) throw HttpDataSource.InvalidResponseCodeException(code, client.responseMessage, null, responseHeaders(client), dataSpec, byteArrayOf())
-                    destination = target.toUri(); if (remember && target != original) Destinations.put(original, target)
+                    // Small non-range files can still need a near-end probe (for example the TS duration).
+                    // Put a hard bound on discarded data for a server that answers a large seek from byte zero.
+                    if (remember && code == 200 && dataSpec.position > 32L * 1024 * 1024) throw RangeIgnored()
+                    destination = target.toUri()
                     // The whole file's size ("bytes 0-99/12345" or the full length), for the report's "title needs" rate.
                     (client.getHeaderField("Content-Range")?.substringAfterLast('/')?.trim()?.toLongOrNull()
                         ?: client.contentLengthLong.takeIf { code == 200 && dataSpec.position == 0L })?.let { if (it > 0) Traffic.titleSize(it) }
@@ -76,6 +88,10 @@ class ProviderDataSource(private val allowHttp: () -> Boolean, private val remem
                         }
                         if (dataSpec.length == C.LENGTH_UNSET.toLong() && remaining >= 0) remaining = (remaining - dataSpec.position).coerceAtLeast(0)
                     }
+                    if (remember && target != original) {
+                        Destinations.put(original, target)
+                        redirectedLink = original
+                    }
                     opened = true; transferStarted(dataSpec); return remaining
                 }
             }
@@ -86,14 +102,29 @@ class ProviderDataSource(private val allowHttp: () -> Boolean, private val remem
         if (length == 0) return 0
         if (remaining == 0L) return C.RESULT_END_OF_INPUT
         val amount = if (remaining < 0) length else minOf(length.toLong(), remaining).toInt()
-        val read = input?.read(buffer, offset, amount) ?: C.RESULT_END_OF_INPUT
-        if (read < 0 && remaining > 0) throw EOFException()
+        val read = try {
+            val count = input?.read(buffer, offset, amount) ?: C.RESULT_END_OF_INPUT
+            if (count < 0 && remaining > 0) throw EOFException()
+            count
+        } catch (failure: IOException) {
+            redirectedLink?.let { Destinations.forget(it, destination.toString()) }
+            throw failure
+        }
         if (read > 0) { if (remaining > 0) remaining -= read; bytesTransferred(read) }
         return read
     }
     override fun getUri(): Uri? = destination
     override fun getResponseHeaders(): Map<String, List<String>> = connection?.let(::responseHeaders).orEmpty()
-    override fun close() { try { input?.close() } finally { input = null; connection?.disconnect(); connection = null; destination = null; if (opened) { opened = false; transferEnded() } } }
+    override fun close() {
+        try { input?.close() } finally {
+            input = null
+            connection?.disconnect()
+            connection = null
+            destination = null
+            redirectedLink = null
+            if (opened) { opened = false; transferEnded() }
+        }
+    }
     private fun responseHeaders(client: HttpURLConnection) = client.headerFields.entries.filter { it.key != null }.associate { it.key!! to it.value.orEmpty() }
 }
 
@@ -107,7 +138,9 @@ internal object Destinations {
         known.remove(link); known[link] = target to now
         while (known.size > 8) known.remove(known.keys.first())
     }
-    @Synchronized fun forget(link: String) { known.remove(link) }
+    @Synchronized fun forget(link: String, target: String? = null) {
+        if (target == null || known[link]?.first == target) known.remove(link)
+    }
 }
 
 object Redirects {

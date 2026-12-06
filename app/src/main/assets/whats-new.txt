@@ -3,6 +3,10 @@
 # "New: …" for something added, "Fixed: …" for a bug fix. Plain words, no technical detail.
 # scripts/version.py fails if the current version has no entry here.
 
+## 0.74.2
+Fixed: If a server movie or episode sends no data, Spare tries a fresh link from your saved position.
+Fixed: More server playlists open correctly. Playback diagnostics shows what delayed a title.
+
 ## 0.74.1
 Fixed: Movies and Series load more titles as you scroll and keep the selected poster’s information visible.
 Fixed: Back from a playlist copy opened on server Home returns to Home.

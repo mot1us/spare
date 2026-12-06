@@ -1,19 +1,13 @@
 {
-  "versionName": "0.74.1",
-  "versionCode": 288,
-  "attempt": 2,
-  "tvSuite": "focused",
+  "versionName": "0.74.2",
+  "versionCode": 289,
+  "attempt": 3,
+  "tvSuite": "full",
   "tvTests": [
-    "combinedGridLoadsAnotherPageOnlyWhenBrowsingReachesIt",
-    "combinedLibraryKeepsConfirmedCopiesAndRestoresItsFilter",
-    "aJellyfinServerIsAddedWithAQuickConnectCode",
     "aJellyfinServerHasItsOwnLibraryTabAndPlaybackIsReportedToIt",
-    "searchShowsAMovieOnceAcrossVersionsWatchHistoryAndPlaylists",
-    "searchShowsASeriesOnceAndItsPageOffersEachPlaylistAsASource",
-    "libraryHomeShowsRowsFromTheImportedCatalogAndReturnsFromGridsAndSearch",
-    "backFromASearchResultReturnsToTheResults",
-    "afterAnUpdateWhatsNewShowsOnceAndBackKeepsTheChannelPlaying",
-    "guideScrollsALargeLogoPlaylistAndDrawsEveryVisibleLogo",
-    "guideBackHierarchyAndBrowsingPreferencesKeepFocusAndPlayback"
+    "providerRedirectChainPreservesByteRangeAndEncryptedAddonSettings",
+    "aMovieWhoseConnectionDropsKeepsPlayingFromItsBufferWhileSpareReconnects",
+    "missingVodSegmentsKeepTheTitleWhileMissingEndpointsHideIt",
+    "libraryMoviesSeriesArchiveAndFontUseSamePlayerAndReturnToLive"
   ]
 }

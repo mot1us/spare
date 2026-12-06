@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.74.2 — 2026-12-05
+
+- When a Jellyfin or AIOStreams version sends no data for ten seconds, Spare retries its original link at the same resume point. Server versions share a one-minute startup window. Failed redirects expire and a distant seek that returns the entire file stops promptly.
+- Use the server’s HLS or DASH format for links with no visible extension. About Spare counts errors per title, and Playback diagnostics distinguishes missing data, timeouts and ignored seeks.
+
 ## 0.74.1 — 2026-12-05
 
 - Movies and Series load additional pages as you browse. A large catalog stays idle while the first poster is focused, and its title and source stay readable as results arrive.

@@ -9,6 +9,7 @@ import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 class ProviderLoadErrors(private val liveHlsEndpoint: String? = null, private val demand: () -> Boolean = { false },
     private val demandPlaying: () -> Boolean = { false }) : DefaultLoadErrorHandlingPolicy() {
     override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+        if (loadErrorInfo.exception is RangeIgnored) return C.TIME_UNSET
         val status = PlaybackErrors.httpFailure(loadErrorInfo.exception)?.responseCode
         missingSegmentDelay(status, loadErrorInfo.loadEventInfo.dataSpec.uri.toString(), loadErrorInfo.errorCount)?.let { return it }
         demandDelay(status, loadErrorInfo.errorCount, demand(), demandPlaying())?.let { return it }
