@@ -127,7 +127,7 @@ internal class PlaylistSearchPanel(context: Context, private val field: GuideSea
     }
 
     init {
-        orientation = VERTICAL; tag = "playlist-search"; visibility = GONE; background = GuideTheme.guideBackground(100)
+        orientation = VERTICAL; tag = "playlist-search"; visibility = GONE; setBackgroundColor(GuideTheme.current.background or Color.BLACK)
         setPadding(dp(104), 0, dp(24), dp(12))
         clipToPadding = false
         field.setPadding(0, 0, 0, 0)
@@ -495,7 +495,7 @@ internal class PlaylistSearchPanel(context: Context, private val field: GuideSea
     }
     fun appearance(opacity: Int = -1) {
         // Search is a full page: an opaque background keeps the guide underneath from ghosting through results.
-        background = GuideTheme.guideBackground(100)
+        setBackgroundColor(GuideTheme.current.background or Color.BLACK)
         AppFont.apply(this); field.appearance(); art.appearance()
         kinds.values.forEach { LibraryStyle.control(it, tab = true) }
         for (list in listOf(grid)) for (i in 0 until list.childCount) (list.getChildAt(i) as? LibraryPosterTile)?.appearance()

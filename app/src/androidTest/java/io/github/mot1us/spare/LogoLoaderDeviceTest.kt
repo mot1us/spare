@@ -139,6 +139,60 @@ class LogoLoaderDeviceTest {
         } finally { gate.countDown(); instrumentation.runOnMainSync { loader.close() } }
     }
 
+    @Test fun shelfPostersDrawOneRoundedCropAndResetOnReuse() = withActivity { scenario ->
+        scenario.onActivity { activity ->
+            val tile = LibraryPosterTile(activity, artworkOnly = true)
+            val image = tile.findViewWithTag<ImageView>("poster-artwork")
+            val placeholder = tile.findViewWithTag<android.widget.TextView>("poster-placeholder")
+            fun render(view: android.view.View, width: Int = 100, height: Int = 150): Bitmap {
+                view.measure(android.view.View.MeasureSpec.makeMeasureSpec(width, android.view.View.MeasureSpec.EXACTLY),
+                    android.view.View.MeasureSpec.makeMeasureSpec(height, android.view.View.MeasureSpec.EXACTLY))
+                view.layout(0, 0, width, height)
+                return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply { view.draw(android.graphics.Canvas(this)) }
+            }
+            assertFalse("A poster has no extra clip around its entire stack", (image.parent as android.view.View).clipToOutline)
+            val waiting = render(placeholder)
+            assertEquals(0, Color.alpha(waiting.getPixel(0, 0)))
+            assertEquals(255, Color.alpha(waiting.getPixel(50, 75)))
+
+            // A landscape source in a tall cell must show the middle strip, with no stretching or letterbox.
+            val stripes = Bitmap.createBitmap(300, 100, Bitmap.Config.ARGB_8888).apply {
+                eraseColor(Color.RED)
+                android.graphics.Canvas(this).drawRect(110f, 0f, 190f, 100f, android.graphics.Paint().apply { color = Color.BLUE })
+            }
+            image.setImageBitmap(stripes)
+            val portrait = render(image)
+            assertEquals(0, Color.alpha(portrait.getPixel(0, 0)))
+            assertEquals(Color.BLUE, portrait.getPixel(50, 1))
+            assertEquals(Color.BLUE, portrait.getPixel(2, 75))
+            image.imageAlpha = 120
+            assertEquals("The placeholder shows through a partly faded poster", 120, Color.alpha(render(image).getPixel(50, 75)))
+            image.imageAlpha = 255
+            val landscape = render(image, 300, 100)
+            assertEquals(Color.RED, landscape.getPixel(10, 50))
+            assertEquals(Color.BLUE, landscape.getPixel(150, 50))
+
+            image.setImageBitmap(Bitmap.createBitmap(12, 12, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.GREEN) })
+            assertEquals(Color.GREEN, render(image).getPixel(50, 75))
+            image.setImageDrawable(null)
+            assertEquals(Color.TRANSPARENT, render(image).getPixel(50, 75))
+
+            // The same grid holder can later show captions and use its original rectangular image.
+            val grid = LibraryPosterTile(activity)
+            val cover = grid.findViewWithTag<ImageView>("poster-artwork")
+            cover.setImageBitmap(stripes)
+            for (captioned in listOf(false, true, false)) {
+                grid.configure(LibraryPosterTile.Layout.GRID, captioned)
+                grid.appearance()
+                assertEquals(if (captioned) 255 else 0, Color.alpha(render(cover).getPixel(0, 0)))
+            }
+
+            val wide = LibraryPosterTile(activity, artworkOnly = true, wide = true)
+            val still = wide.findViewWithTag<ImageView>("poster-artwork")
+            assertTrue("A watch card still clips its footer together with its artwork", (still.parent as android.view.View).clipToOutline)
+        }
+    }
+
     @Test fun shelfPlaceholderStaysVisibleDuringPosterFade() = withActivity { scenario ->
         val bytes = png()
         val loading = CountDownLatch(1)

@@ -1,13 +1,17 @@
 package io.github.mot1us.spare
 
 import android.content.Context
+import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
@@ -67,7 +71,7 @@ internal class LibraryPosterTile(
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
-    private val image = ImageView(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; tag = "poster-artwork" }
+    private val image = PosterImage(context).apply { scaleType = ImageView.ScaleType.CENTER_CROP; tag = "poster-artwork" }
     private val placeholder = label(11.5f).apply {
         gravity = Gravity.BOTTOM or Gravity.START
         maxLines = 3
@@ -182,8 +186,12 @@ internal class LibraryPosterTile(
         // A bright ring drawn over the artwork: the accent background alone is mostly hidden behind the poster.
         val poster = artworkOnly || layout == Layout.GRID && !captioned
         val radius = if (poster) dp(7).toFloat() else GuideTheme.cornerRadiusDp * resources.displayMetrics.density
-        art.clipToOutline = poster
-        if (poster) art.outlineProvider = object : android.view.ViewOutlineProvider() {
+        // A wide card has a full-bleed footer. Only that stack needs a clip around all its children.
+        val imageRadius = if (poster && !wide) dp(5).toFloat() else 0f
+        image.radius = imageRadius
+        posterFill.cornerRadius = imageRadius
+        art.clipToOutline = poster && wide
+        if (art.clipToOutline) art.outlineProvider = object : android.view.ViewOutlineProvider() {
             override fun getOutline(view: View, outline: android.graphics.Outline) {
                 outline.setRoundRect(0, 0, view.width, view.height, dp(5).toFloat())
             }
@@ -360,6 +368,55 @@ internal class LibraryPosterTile(
         detail?.setTextColor(if (hasFocus()) GuideTheme.focusText else tone?.detail ?: Color.LTGRAY)
         // The bar's track follows the text, so it still shows on a light focused row.
         progress?.track(ColorUtils.setAlphaComponent(if (hasFocus()) GuideTheme.focusText else Color.WHITE, 0x40))
+    }
+}
+
+/** Draw the centre crop and its rounded edge together, using the loader's bitmap directly.
+ * The crop only changes on a new binding or a resize. Focus zoom scales the whole tile. */
+private class PosterImage(context: Context) : ImageView(context) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val transform = Matrix()
+    var radius = 0f
+        set(value) {
+            if (field == value) return
+            field = value
+            bindCrop()
+            invalidate()
+        }
+
+    override fun setImageDrawable(drawable: Drawable?) {
+        super.setImageDrawable(drawable)
+        // ImageView can reuse a BitmapDrawable for a different bitmap, or clear a recycled cell.
+        if (radius > 0f) bindCrop()
+    }
+
+    private fun bindCrop() {
+        val bitmap = (drawable as? BitmapDrawable)?.bitmap
+        paint.shader = if (radius > 0f && bitmap != null) BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP) else null
+        fitCrop()
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        fitCrop()
+    }
+
+    private fun fitCrop() {
+        val shader = paint.shader ?: return
+        val bitmap = (drawable as? BitmapDrawable)?.bitmap ?: return
+        if (width <= 0 || height <= 0) return
+        val scale = maxOf(width.toFloat() / bitmap.width, height.toFloat() / bitmap.height)
+        transform.setScale(scale, scale)
+        transform.postTranslate((width - bitmap.width * scale) * .5f, (height - bitmap.height * scale) * .5f)
+        shader.setLocalMatrix(transform)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val picture = drawable
+        if (paint.shader == null || picture == null) return super.onDraw(canvas)
+        paint.alpha = picture.alpha
+        paint.colorFilter = picture.colorFilter
+        canvas.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), radius, radius, paint)
     }
 }
 

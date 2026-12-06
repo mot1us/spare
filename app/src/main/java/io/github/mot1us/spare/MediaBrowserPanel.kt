@@ -206,7 +206,7 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
     private var archive = false
     private var guideOpacity = -1
     init {
-        orientation = VERTICAL; clipToPadding = false; tag = "library-panel"; visibility = GONE; setPadding(dp(24), dp(18), dp(24), dp(18)); background = GuideTheme.guideBackground()
+        orientation = VERTICAL; clipToPadding = false; tag = "library-panel"; visibility = GONE; setPadding(dp(24), dp(18), dp(24), dp(18)); setBackgroundColor(GuideTheme.current.background or Color.BLACK)
         tabs.forEach { (title, key) ->
             sectionControls.add(button(title) { selectTab(key); hideKeyboard(); mode(key) }.apply { tag = "library-tab:$key" })
         }
@@ -617,9 +617,15 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
         banner.setImageBitmap(images.get(url, artworkHttp, tileDecode, ::draw))
     }
     fun refreshPosters() { rows.adapter?.notifyItemRangeChanged(0, shownRows.size) }
+    private fun updateBackground() {
+        // Only Archive can show the channel underneath. A flat fill avoids shading every Library pixel.
+        if (archive) background = GuideTheme.guideBackground(guideOpacity)
+        else setBackgroundColor(GuideTheme.current.background or Color.BLACK)
+    }
+
     fun archiveMode(value: Boolean) {
-        if (archive != value) background = GuideTheme.guideBackground(if (value) guideOpacity else 100)
-        archive = value; if (!value) loading.isVisible = false
+        if (archive != value) { archive = value; updateBackground() }
+        if (!value) loading.isVisible = false
         channels("", null)
         archiveHome.isVisible = value; spotMode()
         sectionControls.filter { it !== archiveHome }.forEach { it.isVisible = !value }
@@ -763,7 +769,7 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
         loading.useNostalgia(nostalgia, GuideTheme.current.accent)
         // The playing channel behind Archive would compete with Library's own artwork.
         guideOpacity = opacity
-        background = GuideTheme.guideBackground(if (archive) opacity else 100); AppFont.apply(this)
+        updateBackground(); AppFont.apply(this)
         search.background = GuideTheme.background(resources.displayMetrics.density, GuideTheme.current.background or 0x66000000); search.setPadding(dp(12), 0, dp(12), 0); search.setTextColor(GuideTheme.ink())
         heading.textSize = 15f * GuideTheme.textScale; message.textSize = 11f * GuideTheme.textScale; search.textSize = 13f * GuideTheme.textScale
         spotTitle.textSize = 31f * GuideTheme.textScale; spotMeta.textSize = 12.5f * GuideTheme.textScale; spotPlot.textSize = 13f * GuideTheme.textScale

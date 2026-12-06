@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.76.10 — 2026-12-06
+
+- Library and Search draw each poster and its rounded corners in one pass while keeping the focus animation and artwork fade. Continue Watching cards keep their progress bars and captions inside the rounded edges.
+- Both screens use a solid background in place of a full-screen gradient with identical colors. Archive still follows the Guide opacity setting.
+
 ## 0.76.9 — 2026-12-06
 
 - Search shows local channels and programmes while Jellyfin is responding. A failed media server search offers Retry and keeps the current results and filters.
