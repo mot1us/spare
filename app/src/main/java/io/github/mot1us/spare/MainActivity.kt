@@ -575,7 +575,7 @@ class MainActivity : Activity() {
     @Volatile private var audioRoute = ""
     private var unplayableAudio = ""
     private var unplayableNoted = -1
-    private var soundNotice: Toast? = null
+    private fun audioWarning() = if (unplayableAudio.isEmpty()) "" else "No sound · This TV can’t play $unplayableAudio audio."
     /** The report keeps the last stream's sound, so it can be read after the stream has stopped. */
     private fun noteSound() {
         val title = onDemand?.title ?: current?.name ?: return
@@ -583,16 +583,24 @@ class MainActivity : Activity() {
     }
     private fun noteUnplayableAudio(tracks: Tracks) {
         noteSound()
-        val name = AudioOutput.unplayable(tracks).orEmpty(); unplayableAudio = name
+        val name = AudioOutput.unplayable(tracks).orEmpty()
+        if (unplayableAudio != name) {
+            unplayableAudio = name
+            if (onDemand == null) {
+                if (details.isShown) details.message(audioWarning())
+                if (nowPlaying.isShown) nowPlaying.message(audioWarning())
+            } else if (demandControls.isShown) refreshDemandControls()
+        }
         if (name.isEmpty() || unplayableNoted == playbackToken || (current == null && onDemand == null)) return
         unplayableNoted = playbackToken
         Diagnostics.action("No sound · ${onDemand?.title ?: current?.name} has $name audio, which this box cannot play")
         if (onDemand?.kind in setOf("movie", "episode")) {
             playbackTrouble("This TV can’t play $name audio. Try a different version.", failed = true)
-            if (demandControls.isShown) refreshDemandControls()
-        } else {
-            val what = if (onDemand != null) "title" else "channel"
-            soundNotice = Toast.makeText(this, "This $what uses $name audio, which this TV can’t play.", Toast.LENGTH_LONG).also { it.show() }
+        } else if (started && !pageInFront() && !multiview.active && !retryPanel.isVisible) {
+            // Only reveal the warning on the picture it belongs to. Details keeps it available later.
+            if (onDemand == null) {
+                if (!nowPlaying.isShown) showNowPlaying()
+            } else if (!demandControls.isShown) showDemandControls()
         }
     }
     /** Whether the TV's video hardware is timing frames for the current stream (Media3 may decline for some tracks). */
@@ -866,8 +874,6 @@ class MainActivity : Activity() {
     private fun flushVideoReadings() {
         if (videoSavePending) { handler.removeCallbacks(saveVideoReadings); saveVideoReadings.run() }
     }
-    private var recentLookupChannels: List<Channel>? = null
-    private var recentLookup = emptyMap<String, Channel>()
     private var providerGroups = emptyList<String>()
     private var playbackUrl = ""
     @Volatile private var firstFrame = false
@@ -1727,7 +1733,7 @@ class MainActivity : Activity() {
         // From start counts from the programme's start up to the live edge, whatever length the provider's archive reports.
         startOver?.takeIf { item.kind == StartOvers.KIND }?.let { playing ->
             val now = System.currentTimeMillis(); val reached = startOverSeek ?: playing.reached(player.currentPosition)
-            demandControls.update(item, reached - playing.opens, StartOvers.edge(now) - playing.opens, player.isPlaying, true, false, false, lastVideoInfo?.label().orEmpty(), (now - reached).coerceAtLeast(0))
+            demandControls.update(item, reached - playing.opens, StartOvers.edge(now) - playing.opens, player.isPlaying, true, false, false, lastVideoInfo?.label().orEmpty(), (now - reached).coerceAtLeast(0), message = audioWarning())
             return
         }
         demandControls.update(item, player.currentPosition, player.duration, player.isPlaying, player.isCurrentMediaItemSeekable, library.next(item) != null, player.playbackState == Player.STATE_ENDED, demandSource(item, lastVideoInfo?.label().orEmpty()),
@@ -1736,7 +1742,7 @@ class MainActivity : Activity() {
                 player.playbackState == Player.STATE_BUFFERING && firstFrame && player.playWhenReady -> Traffic.explain(player.totalBufferedDuration)
                 unplayableAudio.isNotBlank() && item.kind in setOf("movie", "episode") ->
                     "This TV can’t play $unplayableAudio audio. Choose Versions to try another copy."
-                else -> ""
+                else -> audioWarning()
             })
     }
     private fun showDemandControls() {
@@ -2182,8 +2188,8 @@ class MainActivity : Activity() {
         startupResumeId = null
         val next = recentWorkingChannel(failed) ?: return false
         Diagnostics.action("Startup channel had no stream · playing ${next.name}")
-        toast("${channelLabel(failed)} has no stream now · Playing ${channelLabel(next)}")
         tune(next)
+        if (nowPlaying.isShown) nowPlaying.message("${channelLabel(failed)} has no stream right now.")
         return true
     }
     /** The most recent channel that showed a picture (saved across launches), regular channels before event slots. */
@@ -2425,7 +2431,8 @@ class MainActivity : Activity() {
     private fun playAttempt(phase: PlaybackPhase = PlaybackPhase.OPENING) {
         if (playbackUrl.isBlank() || pausedPlayback != null) return
         cancelPlaybackCallbacks(); failedBehindPage = false
-        soundNotice?.cancel(); soundNotice = null
+        if (details.isVisible) details.message("")
+        if (nowPlaying.isVisible) nowPlaying.message("")
         performanceOverlay?.attempt()
         playbackToken++; playbackDroppedFrames = 0; expectedMediaId = "${onDemand?.id ?: current?.id}:$playbackToken"
         // Movies are measured too: a 4K title that arrives more slowly than it plays stalls every few seconds.
@@ -3028,10 +3035,12 @@ class MainActivity : Activity() {
         handler.removeCallbacks(hideNowPlaying)
         val now = System.currentTimeMillis(); val show = guide.at(channel, now)
         val next = guide.programmes[guide.key(channel)]?.firstOrNull { it.start >= (show?.end ?: now) }
-        val number = adapter.channels.indexOfFirst { it.id == channel.id && it.url == channel.url } + 1
+        val number = adapter.numberOf(channel)
         nowPlaying.update(channel, show, videoInfo[channel.id], now, number, next,
             if (watchingSportsGame()) "▲▼ Next game    ${gamesBarHint()} Games    OK Streams    Back Sports"
-                else "OK Details    ${gamesBarHint()} Games    ← Last channel    Back Guide"); nowPlaying.reveal()
+                else "OK Details    ${gamesBarHint()} Games    ← Last channel    Back Guide")
+        nowPlaying.message(audioWarning())
+        nowPlaying.reveal()
         handler.postDelayed(hideNowPlaying, 2800)
     }
     private fun search() = openSearch(query, fromLibrary = ::library.isInitialized && library.opened, listen = true)
@@ -4318,7 +4327,9 @@ class MainActivity : Activity() {
         watchingSports = sportsResults?.takeIf { it.game.key == plan.game.key } ?: GameStreams(plan.game, plan.candidates)
         val exact = plan.game.broadcasts.any { it.channel.id == next.id && System.currentTimeMillis() in it.programme.start until it.programme.end } || plan.game.titleMatches.any { it.id == next.id }
         if (!exact) sportsPanel.showMatchNotice("Trying broadcaster match · game coverage unconfirmed")
-        sportsPanel.matchingProgress(plan.game, "$reason · ${next.name}"); toast("$reason · ${next.name}")
+        sportsPanel.matchingProgress(plan.game, "$reason · ${next.name}")
+        // The banner already names the channel. A system toast would cover the games bar.
+        if (nowPlaying.isShown) nowPlaying.message(reason)
         return true
     }
     private fun recoverBufferedSports(now: Long, buffering: Boolean): Boolean {
@@ -4576,8 +4587,10 @@ class MainActivity : Activity() {
     private fun previousChannel(): Channel? {
         val selected = source ?: return null
         val last = store.last(selected)
-        val id = store.recentFeeds.firstOrNull { it != current?.id && guide.channels.any { c -> c.id == it } } ?: if (current?.id != last) last else store.previous(selected)
-        return guide.channels.firstOrNull { it.id == id && it.id != current?.id && !unavailable.contains(it.id, System.currentTimeMillis()) }
+        val prior = store.recentFeeds.firstNotNullOfOrNull { id ->
+            if (id == current?.id) null else channelIndex.find(guide.channels, id)
+        } ?: channelIndex.find(guide.channels, if (current?.id != last) last else store.previous(selected))
+        return prior?.takeUnless { it.id == current?.id || unavailable.contains(it.id, System.currentTimeMillis()) }
     }
     private fun recallPrevious() {
         val prior = previousChannel()
@@ -4590,7 +4603,7 @@ class MainActivity : Activity() {
         val now = System.currentTimeMillis(); val programme = guide.at(channel, now)
         val next = guide.programmes[guide.key(channel)]?.firstOrNull { it.start >= (programme?.end ?: now) }
         val recentIds = (store.recentFeeds.ifEmpty { source?.let(store::recent).orEmpty() }).filter { it != channel.id }
-        if (recentLookupChannels !== guide.channels) { recentLookupChannels = guide.channels; recentLookup = guide.channels.associateBy { it.id } }
+        val recent = channelIndex.recent(guide.channels, recentIds)
         val target = programme?.let(VodStart::request)
         val selected = owner(channel)
         val canVod = target != null && enabledSources().any { library.repository.matches(it, target).isNotEmpty() }
@@ -4598,8 +4611,9 @@ class MainActivity : Activity() {
         val availability = if (status == null) VodAvailability.Status(false, "") else vodAvailability.update(
             listOf(channel.id, programme?.start, programme?.end, target, sources), android.os.SystemClock.elapsedRealtime(),
             canVod, status.complete, status.checking, status.failed)
-        details.update(channel, programme, next, (videoInfo[channel.id]?.label() ?: "Quality unverified") + (if (enabledSources().size > 1) " · ${selected?.name.orEmpty()}" else ""), channel.id in favorites, previousChannel() != null, Catchup.supported(channel), recentIds.mapNotNull(recentLookup::get), selected?.allowHttp == true, (if (watchingRedZone) "NFL RedZone" else playbackGame()?.game?.title), canVod, target?.let(VodStart::targetLabel).orEmpty(), availability.checking, availability.message,
+        details.update(channel, programme, next, (videoInfo[channel.id]?.label() ?: "Quality unverified") + (if (enabledSources().size > 1) " · ${selected?.name.orEmpty()}" else ""), channel.id in favorites, previousChannel() != null, Catchup.supported(channel), recent, selected?.allowHttp == true, (if (watchingRedZone) "NFL RedZone" else playbackGame()?.game?.title), canVod, target?.let(VodStart::targetLabel).orEmpty(), availability.checking, availability.message,
             !watchingRedZone && startOverOffered(channel, programme, now))
+        details.message(audioWarning())
         handler.removeCallbacks(updateVodDetails)
         if (details.isVisible && availability.checking) handler.postDelayed(updateVodDetails, 1000)
     }
@@ -4827,7 +4841,7 @@ class MainActivity : Activity() {
     private fun clearRemovedPlaylist() {
         stopSportsPrefetch(clear = true); clearSportsPlayback()
         ++generation; ++mergeEpoch; deferredRefresh = null; refreshRetryAt = 0L
-        handler.removeCallbacks(saveVideoReadings); videoSavePending = false; recentLookupChannels = null; recentLookup = emptyMap()
+        handler.removeCallbacks(saveVideoReadings); videoSavePending = false
         importTask?.cancel(true); cancelPlaybackCallbacks(); cancelEpgSave(); handler.removeCallbacks(fetchVisibleEpg)
         handler.removeCallbacks(demandTick); handler.removeCallbacks(hideDemandControls); handler.removeCallbacks(filterSearch)
         ++sportsMatchEpoch; sportsMatchTask?.cancel(true); pendingSportsTune = null
@@ -5656,7 +5670,6 @@ class MainActivity : Activity() {
         cancelPlaybackCallbacks(); stopSportsPrefetch(); clearSportsPlayback(); replayDiscovery?.pause()
         if (::multiview.isInitialized) multiview.close()
         if (::sportsPanel.isInitialized) sportsPanel.pauseImages()
-        soundNotice?.cancel(); soundNotice = null
         super.onPause()
     }
     override fun onStop() {
@@ -5783,7 +5796,7 @@ class MainActivity : Activity() {
     private fun zapBy(step: Int) {
         val channels = adapter.channels
         if (channels.isEmpty()) return
-        val index = channels.indexOfFirst { it.id == current?.id }.coerceAtLeast(0)
+        val index = adapter.positionOf(current?.id).coerceAtLeast(0)
         tune(channels[Math.floorMod(index + step, channels.size)])
     }
     /** A game picked in Sports plays full screen on one of its own streams. */

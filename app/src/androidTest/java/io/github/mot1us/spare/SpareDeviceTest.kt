@@ -19,6 +19,7 @@ import android.view.KeyEvent
 import android.view.ViewGroup
 import android.view.ViewConfiguration
 import androidx.media3.common.Player
+import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.PlayerView
 import androidx.recyclerview.widget.RecyclerView
@@ -1751,6 +1752,7 @@ class SpareDeviceTest {
     @Test fun aMovieWithDtsSoundIsDecodedBySpareOnABoxWithoutADtsDecoder() {
         // The emulator, like an onn 4K Pro whose DTS decoder plays silence, has no DTS decoder Spare will use.
         // The movie is Media3's DTS-HD Master Audio 7.1 sample, the sound on the owner's silent copies.
+        Diagnostics.reset() // Other scenarios in this process deliberately simulate unsupported audio.
         FixtureServer(libraryCategories = true, parallelClients = true).use { server ->
             val source = Source(name = "Library fixture", kind = "xtream", url = server.base, username = "test", password = "test-secret", allowHttp = true)
             store.saveSources(listOf(source)); store.active = source.id; store.bindProvider(source); store.decodeAudioOnBox = false
@@ -2741,6 +2743,112 @@ class SpareDeviceTest {
     }
 
     private fun channelList(activity: MainActivity): RecyclerView? = activity.window.decorView.findViewWithTag("channel-guide")
+    @Test fun liveAudioWarningsStayAboveControlsAndNeverFollowTheViewerIntoSearch() {
+        FixtureServer(longVideo = true, liveCycles = 4, parallelClients = true).use { server ->
+            val source = Source(name = "Warning fixture", kind = "m3u", url = "${server.base}/playlist.m3u", allowHttp = true)
+            val channel = Channel("warn", "Sports feed", "Sports", "${server.base}/range-start.ts")
+            store.saveSources(listOf(source)); store.active = source.id
+            store.cache(source, Guide(listOf(channel), emptyMap())); store.markPlaylistRefreshed(source)
+            val format = androidx.media3.common.Format.Builder().setSampleMimeType("audio/ac3").build()
+            val unsupported = Tracks(listOf(Tracks.Group(androidx.media3.common.TrackGroup(format), false,
+                intArrayOf(androidx.media3.common.C.FORMAT_UNSUPPORTED_TYPE), booleanArrayOf(false))))
+            val tracks = MainActivity::class.java.getDeclaredMethod("noteUnplayableAudio", Tracks::class.java).apply { isAccessible = true }
+            fun warning(a: MainActivity) = a.window.decorView.findViewWithTag<TextView>("playback-message")
+            fun banner(a: MainActivity) = a.window.decorView.findViewWithTag<TextView>("channel-banner-message")
+            try { ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.let { player ->
+                    player.repeatMode = Player.REPEAT_MODE_ONE
+                    player.isPlaying
+                } == true && channelList(it)?.isShown == false }
+                scenario.onActivity { tracks.invoke(it, unsupported) }
+                waitFor(scenario) { banner(it).isShown && banner(it).text.startsWith("No sound") }
+                device.pressDPadCenter()
+                waitFor(scenario) { a ->
+                    val root = a.window.decorView
+                    val actions = root.findViewWithTag<View>("playback-actions")
+                    warning(a).isShown && warning(a).height > 0 && actions.height > 0 &&
+                        !root.isLayoutRequested && root.findViewWithTag<View>("channel-scores").hasFocus()
+                }
+                scenario.onActivity { activity ->
+                    val root = activity.window.decorView
+                    val message = warning(activity)
+                    val action = root.findViewWithTag<View>("playback-actions")
+                    fun top(view: View) = IntArray(2).also(view::getLocationOnScreen)[1]
+                    assertTrue("The live warning ends at ${top(message) + message.height}, controls start at ${top(action)}",
+                        message.isShown && top(message) + message.height <= top(action))
+                    assertTrue("The action row stays on screen", top(action) + action.height <= root.height)
+                    assertFalse(message.isFocusable)
+                    assertFalse(banner(activity).isShown)
+                }
+                device.takeScreenshot(File(context.getExternalFilesDir(null), "live-warning.png"))
+                device.pressDPadRight()
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("channel-guide-action").hasFocus() }
+                scenario.onActivity { tracks.invoke(it, Tracks.EMPTY) }
+                waitFor(scenario) { !warning(it).isShown && it.window.decorView.findViewWithTag<View>("channel-guide-action").hasFocus() }
+                scenario.onActivity { tracks.invoke(it, unsupported) }
+                waitFor(scenario) { warning(it).isShown }
+                device.pressDPadCenter()
+                waitFor(scenario) { channelList(it)?.isShown == true }
+                scenario.onActivity { it.window.decorView.findViewWithTag<View>("search").performClick() }
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("guide-search-input")?.hasFocus() == true }
+                scenario.onActivity {
+                    tracks.invoke(it, Tracks.EMPTY); tracks.invoke(it, unsupported)
+                    assertFalse(banner(it).isShown); assertFalse(warning(it).isShown)
+                    assertTrue(it.window.decorView.findViewWithTag<View>("guide-search-input").hasFocus())
+                }
+                waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.isPlaying == true }
+                device.waitForIdle()
+                scenario.onActivity {
+                    assertTrue(it.window.decorView.findViewWithTag<View>("guide-search-input").hasFocus())
+                    assertFalse(banner(it).isShown); assertFalse(warning(it).isShown)
+                }
+                device.takeScreenshot(File(context.getExternalFilesDir(null), "search-after-warning.png"))
+            } } finally { store.saveSources(emptyList()); store.removeCache(source) }
+        }
+    }
+
+    @Test fun liveChannelBannerFindsALateChannelWithoutScanningTheWholeList() {
+        FixtureServer(longVideo = true).use { server ->
+            val source = Source(name = "Banner fixture", kind = "m3u", url = "${server.base}/playlist.m3u", allowHttp = true)
+            val playing = Channel("last", "Late channel", "News", "${server.base}/channel1.mp4")
+            val lineup = List(15999) { playing.copy(id = "channel:$it") } + playing
+            var reads = 0
+            val counted = object : AbstractList<Channel>() {
+                override val size get() = lineup.size
+                override fun get(index: Int): Channel { reads++; return lineup[index] }
+            }
+            store.saveSources(listOf(source)); store.active = source.id
+            store.cache(source, Guide(listOf(playing), emptyMap())); store.markPlaylistRefreshed(source)
+            try { ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.isPlaying == true }
+                scenario.onActivity { activity ->
+                    val adapter = channelList(activity)!!.adapter as GuideAdapter
+                    val saved = adapter.channels
+                    val show = MainActivity::class.java.getDeclaredMethod("showNowPlaying").apply { isAccessible = true }
+                    try {
+                        adapter.submit(counted)
+                        val banner = activity.window.decorView.findViewWithTag<View>("channel-banner")
+                        show.invoke(activity)
+                        reads = 0
+                        val before = System.nanoTime()
+                        repeat(10) { show.invoke(activity) }
+                        val elapsed = (System.nanoTime() - before) / 1000
+                        android.util.Log.i("SpareTest", "10 late-channel banners: $reads reads in $elapsed us")
+                        assertTrue(banner.contentDescription.toString(), banner.contentDescription.startsWith("16000 "))
+                        assertTrue("Ten banners should read at most ten lineup entries, read $reads", reads <= 10)
+                        val other = playing.copy(url = "${server.base}/channel2.mp4")
+                        adapter.submit(listOf(other, playing))
+                        show.invoke(activity)
+                        assertTrue("Duplicate IDs still match the right stream", banner.contentDescription.startsWith("2 "))
+                        adapter.submit(listOf(other))
+                        show.invoke(activity)
+                        assertFalse("A different stream must not inherit a number", banner.contentDescription.startsWith("1 "))
+                    } finally { adapter.submit(saved) }
+                }
+            } } finally { store.saveSources(emptyList()); store.removeCache(source) }
+        }
+    }
+
     @Test fun remoteNumberChannelAndLastKeysTuneFromFullScreen() {
         FixtureServer(longVideo = true, parallelClients = true).use { server ->
             val source = Source(name = "Remote keys fixture", kind = "m3u", url = "${server.base}/playlist.m3u", allowHttp = true)

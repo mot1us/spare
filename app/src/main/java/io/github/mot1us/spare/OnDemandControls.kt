@@ -24,7 +24,7 @@ class OnDemandControls(context: Context, button: (String, () -> Unit) -> Button,
     private val position = label(13f, true).apply { tag = "on-demand-time" }
     private val remaining = label(12f).apply { tag = "on-demand-remaining" }
     private val quality = label(12f).apply { tag = "on-demand-quality"; visibility = GONE }
-    private val issue = label(12f).apply { tag = "on-demand-issue"; setTextColor(0xFFFFD793.toInt()); visibility = GONE }
+    private val issue = PlaybackMessage(context, "on-demand-issue")
     private val timeline = SeekBar(context).apply { max = 1000; tag = "on-demand-seek"; keyProgressIncrement = 10 }
     val pause = button("Pause", toggle).apply { tag = "on-demand-pause" }
     val versions = button("Versions", switch).apply { tag = "on-demand-versions"; visibility = GONE }
@@ -64,8 +64,7 @@ class OnDemandControls(context: Context, button: (String, () -> Unit) -> Button,
     fun update(item: OnDemand, current: Long, total: Long, playing: Boolean, seekable: Boolean, hasNext: Boolean, ended: Boolean, videoInfo: String = "", behindLive: Long? = null, starting: Boolean = false, buffered: Long = 0, message: String = "") {
         if (quality.text != videoInfo) quality.text = videoInfo
         quality.isVisible = videoInfo.isNotBlank()
-        issue.isVisible = message.isNotBlank()
-        if (issue.text != message) issue.text = message
+        issue.show(message)
         versions.isVisible = item.kind == "movie" || item.kind == "episode"
         val episode = if (item.kind == "episode" && item.episode > 0) " · S${item.season.toString().padStart(2, '0')}E${item.episode.toString().padStart(2, '0')}" else ""
         val caption = item.title + episode.takeUnless { it.isNotBlank() && item.title.contains(it.removePrefix(" · "), ignoreCase = true) }.orEmpty() + when (item.kind) { "catchup" -> " · Catch-up"; StartOvers.KIND -> " · From start"; else -> "" }

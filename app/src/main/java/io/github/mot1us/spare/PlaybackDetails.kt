@@ -41,6 +41,8 @@ class PlaybackDetails(
     }
     private val recent = RecentChannels(context, onRecent, onAddView)
     private val channel = label(12f, Color.LTGRAY)
+    private val status = PlaybackMessage(context, "playback-message")
+    fun message(text: String) = status.show(text)
     private val title = label(20f).apply { typeface = AppFont.face(true); maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
     private val description = label(12f, Color.LTGRAY).apply { maxLines = 3; ellipsize = TextUtils.TruncateAt.END }
     private val next = label(11f, Color.LTGRAY).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
@@ -89,6 +91,7 @@ class PlaybackDetails(
                 }
             }
         }
+        addView(status, LayoutParams(-1, -2).apply { topMargin = dp(6) })
         addView(actionScroll, LayoutParams(-1, dp(56)).apply { topMargin = dp(12) })
         appearance()
     }

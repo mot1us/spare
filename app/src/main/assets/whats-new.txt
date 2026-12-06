@@ -3,6 +3,10 @@
 # "New: …" for something added, "Fixed: …" for a bug fix. Plain words, no technical detail.
 # scripts/version.py fails if the current version has no entry here.
 
+## 0.76.3
+Fixed: Audio warnings and game stream changes leave playback buttons visible.
+Fixed: Channel numbers and recent channels open faster on large playlists.
+
 ## 0.76.2
 Fixed: Library rows show a genre only when filtered. Choose All genres in See all to clear the filter.
 

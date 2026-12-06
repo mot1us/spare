@@ -40,6 +40,18 @@ class GuideAdapter(
     }
 
     fun positionOf(id: String?): Int = positions[id] ?: -1
+    /** Numbers follow the visible lineup. An old channel or another provider's copy has no number. */
+    fun numberOf(channel: Channel): Int {
+        val index = positionOf(channel.id)
+        if (index < 0) return 0
+        if (channels[index].url == channel.url) return index + 1
+        // Only a duplicate ID with a different URL needs a second look.
+        for (i in index + 1 until channels.size) {
+            val other = channels[i]
+            if (other.id == channel.id && other.url == channel.url) return i + 1
+        }
+        return 0
+    }
     private var recycler: RecyclerView? = null
     override fun onAttachedToRecyclerView(recyclerView: RecyclerView) { super.onAttachedToRecyclerView(recyclerView); recycler = recyclerView }
     override fun onDetachedFromRecyclerView(recyclerView: RecyclerView) { recycler = null; super.onDetachedFromRecyclerView(recyclerView) }

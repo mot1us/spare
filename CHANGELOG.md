@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.76.3 — 2026-12-06
+
+- Live audio warnings sit above the remote actions and stay with the picture. Sports stream changes use the existing channel banner and Sports status area.
+- Full-screen channel changes and the channel banner reuse Guide positions. Details reads recent channels from the prepared playlist index.
+
 ## 0.76.2 — 2026-12-05
 
 - Library Home shows only active genre filters in catalog headings. See all labels the unfiltered option “All genres” while preserving the server’s original value.

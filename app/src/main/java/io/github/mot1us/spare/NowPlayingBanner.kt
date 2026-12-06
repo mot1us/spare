@@ -18,6 +18,8 @@ class NowPlayingBanner(context: Context) : LinearLayout(context) {
     private val timing = label(11f, Color.LTGRAY)
     private val upNext = label(11f, Color.LTGRAY)
     private val hints = label(10f, 0xFFB8C0CC.toInt())
+    private val status = PlaybackMessage(context, "channel-banner-message")
+    fun message(text: String) = status.show(text)
     private val progress = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply { max = 1000; progressTintList = android.content.res.ColorStateList.valueOf(Color.WHITE) }
     init {
         orientation = VERTICAL; tag = "channel-banner"; visibility = GONE; setPadding(dp(18), dp(13), dp(18), dp(13))
@@ -25,6 +27,7 @@ class NowPlayingBanner(context: Context) : LinearLayout(context) {
         addView(channel); addView(programme, LayoutParams(-1, -2).apply { topMargin = dp(3) }); addView(timing, LayoutParams(-1, -2).apply { topMargin = dp(5) })
         addView(progress, LayoutParams(-1, dp(3)).apply { topMargin = dp(10); bottomMargin = dp(4) })
         addView(upNext, LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        addView(status, LayoutParams(-1, -2).apply { bottomMargin = dp(5) })
         addView(hints)
     }
     /**
