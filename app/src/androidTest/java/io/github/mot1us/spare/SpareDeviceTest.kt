@@ -1671,6 +1671,38 @@ class SpareDeviceTest {
         }
     }
 
+    @Test fun ignoredProviderSeekKeepsResumeAndOffersAnExplicitRestart() {
+        FixtureServer(libraryCategories = true, parallelClients = true).use { server ->
+            val source = Source(name = "Range fixture", kind = "xtream", url = server.base, username = "test", password = "test-secret", allowHttp = true)
+            store.saveSources(listOf(source)); store.active = source.id; store.bindProvider(source)
+            val movie = OnDemand("movie:5502", "Range film", "Category 1", "${server.base}/range-film.m3u8", "movie", playlistId = source.id)
+            val resume = 60_000L
+            store.saveWatchProgress(source, movie, resume, 120_000L)
+            fun panel(a: MainActivity) = a.window.decorView.findViewWithTag<ViewGroup>("playback-retry")
+            try { ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player != null }
+                scenario.onActivity { MainActivity::class.java.getDeclaredMethod("playOnDemand", OnDemand::class.java, Long::class.javaPrimitiveType)
+                    .apply { isAccessible = true }.invoke(it, movie, resume) }
+                waitFor(scenario) { panel(it).isShown && panel(it).hasFocus() }
+                scenario.onActivity { a ->
+                    assertTrue((panel(a).getChildAt(0) as TextView).text.contains("requested part"))
+                    assertEquals("Retry", (a.currentFocus as TextView).text.toString())
+                    assertTrue(panel(a).findViewWithTag<View>("playback-retry-library").isShown)
+                }
+                assertEquals("Only one fresh GET", 2, server.requests["/ignored-range.ts"])
+                assertEquals(resume, store.watchProgress(source).single { it.item.id == movie.id }.position)
+                device.pressDPadCenter()
+                waitFor(scenario) { panel(it).isShown && server.requests["/ignored-range.ts"] == 4 }
+                assertNull("Retry kept the position", server.requests["/range-start.ts"])
+                device.pressDPadRight()
+                waitFor(scenario) { it.currentFocus?.tag == "playback-retry-start" }
+                device.pressDPadCenter()
+                waitFor(scenario) { !panel(it).isShown && find<PlayerView>(it.window.decorView)?.player?.isPlaying == true }
+                assertEquals(1, server.requests["/range-start.ts"])
+            } } finally { store.saveSources(emptyList()); store.removeCache(source) }
+        }
+    }
+
     @Test fun aMovieWhoseConnectionDropsKeepsPlayingFromItsBufferWhileSpareReconnects() {
         // 0.57.4 on the owner's main onn: a 4K film buffered for a few seconds every 2 to 5 minutes while TiviMate played it
         // smoothly. A dropped connection whose reconnect was refused made Spare stop the player and start the film again.
@@ -2438,7 +2470,7 @@ class SpareDeviceTest {
                     }
                     waitFor(scenario) { it.window.decorView.findViewWithTag<View>("sports-panel")?.isShown == false }
                     scenario.onActivity { activity ->
-                        MainActivity::class.java.getDeclaredMethod("showPlaybackFailure", String::class.java).apply { isAccessible = true }.invoke(activity, "Synthetic stream failure")
+                        failLiveStream(activity, "Synthetic stream failure")
                         assertTrue("Manual Sports selections keep game alternatives after errors", activity.window.decorView.findViewWithTag<View>("sports-other-streams").isShown)
                         activity.window.decorView.findViewWithTag<View>("sports-other-streams").performClick()
                     }
@@ -6453,6 +6485,11 @@ class SpareDeviceTest {
         }
     }
 
+    private fun failLiveStream(activity: MainActivity, detail: String) {
+        MainActivity::class.java.getDeclaredMethod("showPlaybackFailure", String::class.java, Boolean::class.javaPrimitiveType)
+            .apply { isAccessible = true }.invoke(activity, detail, false)
+    }
+
     @Test fun aStreamThatFailsBehindSportsNeverCoversThePage() {
         FixtureServer().use { server ->
             val source = Source(name = "Failure behind page fixture", kind = "xtream", url = server.base, username = "test", password = "test-secret", allowHttp = true)
@@ -6461,7 +6498,6 @@ class SpareDeviceTest {
             store.cache(source, Guide(listOf(channel), emptyMap())); store.markPlaylistRefreshed(source)
             fun retryShown(activity: MainActivity) = activity.window.decorView.findViewWithTag<View>("playback-retry").isShown
             fun focusIn(activity: MainActivity, tag: String) = activity.currentFocus?.let { f -> generateSequence(f) { it.parent as? View }.any { it.tag == tag } } == true
-            val fail = MainActivity::class.java.getDeclaredMethod("showPlaybackFailure", String::class.java).apply { isAccessible = true }
             val showGuide = MainActivity::class.java.getDeclaredMethod("showGuide", Boolean::class.javaPrimitiveType).apply { isAccessible = true }
             try {
                 ActivityScenario.launch(MainActivity::class.java).use { scenario ->
@@ -6470,7 +6506,7 @@ class SpareDeviceTest {
                     scenario.onActivity { it.window.decorView.findViewWithTag<View>("sports-mode").performClick() }
                     waitFor(scenario) { focusIn(it, "sports-panel") }
                     // The channel behind Sports fails (on the onn: no VPN, so its server name was not found).
-                    scenario.onActivity { activity -> fail.invoke(activity, "The server name could not be found. (ERROR_CODE_IO_NETWORK_CONNECTION_FAILED)") }
+                    scenario.onActivity { failLiveStream(it, "The server name could not be found. (ERROR_CODE_IO_NETWORK_CONNECTION_FAILED)") }
                     scenario.onActivity { activity ->
                         assertFalse("The error does not cover Sports", retryShown(activity))
                         assertTrue("Sports keeps the remote: ${activity.currentFocus?.tag}", focusIn(activity, "sports-panel"))
@@ -6506,7 +6542,6 @@ class SpareDeviceTest {
             fun call(name: String, vararg args: Any): (MainActivity) -> Unit = { activity ->
                 MainActivity::class.java.declaredMethods.first { it.name == name && it.parameterTypes.size == args.size }.apply { isAccessible = true }.invoke(activity, *args)
             }
-            val fail = call("showPlaybackFailure", "The server name could not be found.")
             try { ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.isPlaying == true }
                 scenario.onActivity { call("showGuide", false)(it) }
@@ -6519,7 +6554,7 @@ class SpareDeviceTest {
                     // It fails with the page open: the page keeps the remote.
                     scenario.onActivity { open(it) }; waitFor(scenario) { shown(it) }
                     Thread.sleep(400)
-                    scenario.onActivity { fail(it) }; Thread.sleep(300)
+                    scenario.onActivity { failLiveStream(it, "The server name could not be found.") }; Thread.sleep(300)
                     scenario.onActivity { assertFalse("The error does not cover $name", panel(it).isShown) }
                     // Full screen shows it on Retry.
                     var presses = 0
@@ -7105,6 +7140,13 @@ class SpareDeviceTest {
     }
 
     @Test fun libraryMoviesSeriesArchiveAndFontUseSamePlayerAndReturnToLive() {
+        fun colors(view: View): List<Int> {
+            val background = view.background.constantState!!.newDrawable()
+            val bitmap = Bitmap.createBitmap(8, 2, Bitmap.Config.ARGB_8888)
+            background.setBounds(0, 0, 8, 2); background.draw(Canvas(bitmap))
+            return listOf(bitmap.getPixel(0, 0), bitmap.getPixel(7, 0)).also { bitmap.recycle() }
+        }
+        var guideColors = emptyList<Int>()
         FixtureServer(libraryCategories = true, longVideo = true).use { server ->
             val source = Source(name = "Library fixture", kind = "xtream", url = server.base, username = "test", password = "test-secret", allowHttp = true)
             store.saveSources(listOf(source)); store.active = source.id
@@ -7134,14 +7176,11 @@ class SpareDeviceTest {
                     assertNull(activity.window.decorView.findViewWithTag<View>("library-tab:favorites"))
                     store.theme = "Ocean"; store.themeStyle = "Flat"; store.guideOpacity = 85
                     MainActivity::class.java.getDeclaredMethod("applyTheme").apply { isAccessible = true }.invoke(activity)
-                    fun colors(view: View): List<Int> {
-                        val background = view.background.constantState!!.newDrawable()
-                        val bitmap = Bitmap.createBitmap(8, 2, Bitmap.Config.ARGB_8888)
-                        background.setBounds(0, 0, 8, 2); background.draw(Canvas(bitmap))
-                        return listOf(bitmap.getPixel(0, 0), bitmap.getPixel(7, 0)).also { bitmap.recycle() }
-                    }
                     val guide = MainActivity::class.java.getDeclaredField("guidePanel").apply { isAccessible = true }.get(activity) as View
-                    assertEquals("Library must use the Guide palette and opacity", colors(guide), colors(activity.window.decorView.findViewWithTag<View>("library-panel")))
+                    guideColors = colors(guide)
+                    assertEquals(85 * 255 / 100, Color.alpha(guideColors.first()))
+                    assertEquals("The Library uses the Guide palette with a solid background behind artwork",
+                        guideColors.map { it or Color.BLACK }, colors(activity.window.decorView.findViewWithTag<View>("library-panel")))
                 }
                 assertTrue("Initial browsing requests its category or the whole catalog, never other categories", server.catalogTargets.any { it.contains("category_id=1") || !it.contains("category_id=") })
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("library").requestFocus() }
@@ -7355,6 +7394,8 @@ class SpareDeviceTest {
                 scenario.onActivity {
                     assertFalse(it.window.decorView.findViewWithTag<View>("library-tab:movie").isShown)
                     assertTrue(it.window.decorView.findViewWithTag<View>("archive-channels").isShown)
+                    assertEquals("Archive restores the Guide palette and opacity", guideColors,
+                        colors(it.window.decorView.findViewWithTag<View>("library-panel")))
                 }
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("library-item:xc:1").performClick() }
                 waitFor(scenario) { device.hasObject(By.textContains("Archived fixture")) && !it.window.decorView.findViewWithTag<View>("library-loading").isShown }
@@ -9608,6 +9649,11 @@ class SpareDeviceTest {
                             "/logo.png" -> logo to "image/png"
                             "/av.ts" -> (if (embeddedCaptions != 0) captionTransport else avTransport) to "video/mp2t"
                             "/movie/test/test-secret/8801.mkv" -> dtsMovie to "video/x-matroska"
+                            // The second minute requests a distant piece of a file. The fixture ignores Range.
+                            "/range-film.m3u8" -> ("#EXTM3U\n#EXT-X-VERSION:4\n#EXT-X-TARGETDURATION:60\n" +
+                                "#EXTINF:60,\n$base/range-start.ts\n#EXTINF:60,\n#EXT-X-BYTERANGE:188@41943040\n" +
+                                "$base/ignored-range.ts\n#EXT-X-ENDLIST\n").toByteArray() to "application/vnd.apple.mpegurl"
+                            "/range-start.ts" -> longTransport to "video/mp2t"
                             "/media.m3u8" -> "#EXTM3U\n#EXT-X-TARGETDURATION:${if (embeddedCaptions != 0) 20 else 3}\n#EXTINF:${if (embeddedCaptions != 0) 20 else 2.5},\n$base/av.ts\n#EXT-X-ENDLIST\n".toByteArray() to "application/vnd.apple.mpegurl"
                             "/captions.m3u8" -> "#EXTM3U\n#EXT-X-TARGETDURATION:3\n#EXTINF:2.5,\n$base/captions.vtt\n#EXT-X-ENDLIST\n".toByteArray() to "application/vnd.apple.mpegurl"
                             "/captions.vtt" -> "WEBVTT\n\n00:00:00.000 --> 00:00:30.000\nSpare test captions\n".toByteArray() to "text/vtt"

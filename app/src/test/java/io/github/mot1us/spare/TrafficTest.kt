@@ -8,6 +8,18 @@ import org.junit.Test
 class TrafficTest {
     @After fun clear() = Traffic.reset()
 
+    @Test fun rejectedRangesAndSkippedDownloadsBelongToOnePlaybackAttempt() {
+        Traffic.streamStarted(0)
+        Traffic.rangeIgnored(); Traffic.rangeIgnored()
+        Traffic.skipped(100_000); Traffic.skipped(200_000)
+        val report = Traffic.summary(1_000)
+        assertTrue(report, "rejected range replies: 2" in report)
+        assertTrue(report, "downloaded and skipped: 300 KB" in report)
+        Traffic.streamStarted(2_000)
+        val next = Traffic.summary(3_000)
+        assertTrue(next, "rejected range" !in next && "skipped" !in next)
+    }
+
     @Test fun meterKeepsOnlyTheLastTenSeconds() {
         val meter = Traffic.Meter()
         meter.add(1_000, 100); meter.add(1_500, 50); meter.add(5_000, 200)

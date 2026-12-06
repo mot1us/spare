@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.75.2 — 2026-12-05
+
+- When a provider ignores a distant movie or episode seek, Spare asks once more from the same position while keeping the buffer. If the reply is still wrong, choose Retry, Start over or Library. Spare no longer downloads the entire watched portion to catch up.
+- Performance reports count rejected range replies and show how much data Spare downloaded and skipped for short seeks.
+
 ## 0.75.1 — 2026-12-05
 
 - Repeated remote taps keep one backdrop in view until you settle on a title. Library and Search draw fewer layers, keep faces higher in frame and leave space for the first row’s focus ring.

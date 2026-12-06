@@ -34,6 +34,8 @@ internal object Traffic {
     @Volatile private var streamFrom = -1L
     @Volatile private var streamTotal = 0L
     @Volatile private var streamLast = -1L
+    @Volatile private var ignoredRanges = 0
+    @Volatile private var skippedBytes = 0L
     val hasStreamData: Boolean get() = streamLast >= 0
     private val others = ConcurrentHashMap<String, Meter>()
 
@@ -41,10 +43,16 @@ internal object Traffic {
     @Volatile var titleBytes = 0L
     @Volatile var titleDurationMs = 0L
     /** A new playback attempt, live or on demand: its average starts again. */
-    fun streamStarted(nowMs: Long) { streamFrom = nowMs; streamTotal = 0; streamLast = -1; titleBytes = 0; titleDurationMs = 0 }
+    @Synchronized fun streamStarted(nowMs: Long) {
+        streamFrom = nowMs; streamTotal = 0; streamLast = -1; titleBytes = 0; titleDurationMs = 0
+        ignoredRanges = 0; skippedBytes = 0
+    }
+    @Synchronized fun rangeIgnored() { ignoredRanges++ }
+    /** Also included in the network total by the transfer listener. */
+    @Synchronized fun skipped(bytes: Int) { skippedBytes += bytes }
     /** The largest file a movie's source opened in this attempt: the movie itself, not its subtitle files. */
     fun titleSize(bytes: Long) { if (bytes > titleBytes) titleBytes = bytes }
-    fun streamStopped() { streamFrom = -1; streamTotal = 0; streamLast = -1; titleBytes = 0; titleDurationMs = 0 }
+    fun streamStopped() = streamStarted(-1)
     fun stream(nowMs: Long, amount: Long) {
         if (amount <= 0) return
         stream.add(nowMs, amount)
@@ -80,6 +88,8 @@ internal object Traffic {
             // A movie stalls over and over when it arrives more slowly than it plays: say how fast it has to arrive.
             val bytes = titleBytes; val length = titleDurationMs
             if (bytes > 0 && length > 0) parts += "title needs ${mbits(rate(bytes, length))}"
+            if (ignoredRanges > 0) parts += "rejected range replies: $ignoredRanges"
+            if (skippedBytes > 0) parts += "downloaded and skipped: ${size(skippedBytes)}"
         }
         val busy = others.entries.map { it.key to it.value.recent(nowMs) }.filter { it.second > 0 }.sortedByDescending { it.second }
         parts += if (busy.isEmpty()) "other downloads: none" else
@@ -89,7 +99,7 @@ internal object Traffic {
         return parts.joinToString(" · ")
     }
 
-    internal fun reset() { streamFrom = -1; streamTotal = 0; streamLast = -1; others.clear() }
+    internal fun reset() { streamStopped(); others.clear() }
 }
 
 /** Names a worker's threads "spare-<name>" so diagnostics can say what they were doing. */

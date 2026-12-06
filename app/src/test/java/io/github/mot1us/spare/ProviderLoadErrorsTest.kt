@@ -6,6 +6,12 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class ProviderLoadErrorsTest {
+    @Test fun anIgnoredRangeSurvivesPlayerAndLoaderWrappers() {
+        val wrapped = java.io.IOException("load", java.io.IOException("source", RangeIgnored()))
+        assertEquals(true, PlaybackErrors.rangeIgnored(wrapped))
+        assertEquals(false, PlaybackErrors.rangeIgnored(java.io.EOFException()))
+    }
+
     @Test fun transientNetworkFailuresKeepTheTransportRetryBudgetBeforeFullReconnect() {
         val policy = ProviderLoadErrors()
         assertEquals(3, policy.getMinimumLoadableRetryCount(C.DATA_TYPE_MEDIA))

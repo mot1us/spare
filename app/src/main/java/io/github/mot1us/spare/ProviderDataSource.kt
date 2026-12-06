@@ -15,8 +15,11 @@ import java.net.URI
 import java.net.SocketTimeoutException
 import java.util.zip.GZIPInputStream
 
-/** A resolver returned the entire file for a distant seek, such as an MKV index near its end. */
+/** The server sent the wrong part of a file on a seek or reconnect. */
 internal class RangeIgnored : IOException("Server ignored the requested byte range")
+
+// Allow short probes of non-seekable files, including a TS duration check near the end.
+private const val MAX_MANUAL_SKIP = 32L * 1024 * 1024
 
 /**
  * Applies source consent to every segment, key, subtitle, and manifest request. With [rememberRedirects] (a media server's
@@ -43,7 +46,14 @@ class ProviderDataSource(private val allowHttp: () -> Boolean, private val remem
                 Destinations.forget(original, known)
             }
         }
-        return connect(dataSpec, original, original, remember)
+        try {
+            return connect(dataSpec, original, original, remember)
+        } catch (ignored: RangeIgnored) {
+            // A playlist may redirect to a different host next time. Give the original GET one fresh
+            // resolution while Media3 still has its buffer. Server titles have their own fallback above.
+            if (remember || dataSpec.httpMethod != DataSpec.HTTP_METHOD_GET || Thread.currentThread().isInterrupted) throw ignored
+            return connect(dataSpec, original, original, remember)
+        }
     }
     private fun connect(dataSpec: DataSpec, original: String, start: String, remember: Boolean): Long {
         val consent = allowHttp(); var target = start
@@ -70,21 +80,29 @@ class ProviderDataSource(private val allowHttp: () -> Boolean, private val remem
                     client.disconnect(); connection = null; target = next
                 } else {
                     if (code !in 200..299) throw HttpDataSource.InvalidResponseCodeException(code, client.responseMessage, null, responseHeaders(client), dataSpec, byteArrayOf())
-                    // Small non-range files can still need a near-end probe (for example the TS duration).
-                    // Put a hard bound on discarded data for a server that answers a large seek from byte zero.
-                    if (remember && code == 200 && dataSpec.position > 32L * 1024 * 1024) throw RangeIgnored()
+                    // Check headers before touching the body. A full reply to a distant request can
+                    // otherwise spend minutes downloading the already watched part of a movie.
+                    val range = client.getHeaderField("Content-Range")
+                    if (code == 200 && dataSpec.position > MAX_MANUAL_SKIP ||
+                        code == 206 && range != null && range.substringBefore('-').substringAfterLast(' ').toLongOrNull() != dataSpec.position) {
+                        Traffic.rangeIgnored()
+                        throw RangeIgnored()
+                    }
                     destination = target.toUri()
                     // The whole file's size ("bytes 0-99/12345" or the full length), for the report's "title needs" rate.
-                    (client.getHeaderField("Content-Range")?.substringAfterLast('/')?.trim()?.toLongOrNull()
+                    (range?.substringAfterLast('/')?.trim()?.toLongOrNull()
                         ?: client.contentLengthLong.takeIf { code == 200 && dataSpec.position == 0L })?.let { if (it > 0) Traffic.titleSize(it) }
                     input = client.inputStream.let { if (client.contentEncoding.equals("gzip", true)) GZIPInputStream(it) else it }
                     remaining = if (dataSpec.length != C.LENGTH_UNSET.toLong()) dataSpec.length else if (client.contentEncoding.equals("gzip", true)) C.LENGTH_UNSET.toLong() else client.contentLengthLong
+                    opened = true; transferStarted(dataSpec)
                     if (code == 200 && dataSpec.position > 0) {
                         val buffer = ByteArray(8192); var skip = dataSpec.position
                         while (skip > 0) {
                             if (Thread.currentThread().isInterrupted) throw java.io.InterruptedIOException()
                             val n = input!!.read(buffer, 0, minOf(buffer.size.toLong(), skip).toInt()); if (n < 0) throw EOFException()
                             skip -= n
+                            bytesTransferred(n)
+                            Traffic.skipped(n)
                         }
                         if (dataSpec.length == C.LENGTH_UNSET.toLong() && remaining >= 0) remaining = (remaining - dataSpec.position).coerceAtLeast(0)
                     }
@@ -92,7 +110,7 @@ class ProviderDataSource(private val allowHttp: () -> Boolean, private val remem
                         Destinations.put(original, target)
                         redirectedLink = original
                     }
-                    opened = true; transferStarted(dataSpec); return remaining
+                    return remaining
                 }
             }
             throw java.net.ProtocolException("Too many redirects")

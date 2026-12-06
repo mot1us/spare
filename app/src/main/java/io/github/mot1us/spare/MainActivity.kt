@@ -1105,6 +1105,10 @@ class MainActivity : Activity() {
                 if (!hasPlayedChannel && onDemand == null && fallBackFromResume()) return
                 if (!hasPlayedChannel && onDemand == null && sportsPlaybackPlan != null) { showPlaybackFailure(PlaybackErrors.message(error)); return }
                 if (onDemand != null && serverCopyFailed(statusCode)) return
+                if (onDemand?.let { it.kind in setOf("movie", "episode") && Jellyfin.native(it.id) == null } == true && PlaybackErrors.rangeIgnored(error)) {
+                    showPlaybackFailure("The provider didn’t send the requested part of this video. Retry or choose another copy in Library.", providerRange = true)
+                    return
+                }
                 if (StartupFailures.retryMissingLive(statusCode, hasPlayedChannel, onDemand == null)) reconnectOrFail(PlaybackErrors.message(error))
                 else if (statusCode != null && statusCode in 400..499 && statusCode !in setOf(408, 429)) showPlaybackFailure(PlaybackErrors.message(error))
                 else if (statusCode == 429) showPlaybackFailure(PlaybackErrors.message(error))
@@ -1143,9 +1147,9 @@ class MainActivity : Activity() {
             }
             override fun onLoadError(eventTime: AnalyticsListener.EventTime, loadEventInfo: androidx.media3.exoplayer.source.LoadEventInfo, mediaLoadData: androidx.media3.exoplayer.source.MediaLoadData, error: java.io.IOException, wasCanceled: Boolean) {
                 if ((!wasCanceled || openingServer()) && !eventTime.timeline.isEmpty && eventTime.timeline.getWindow(eventTime.windowIndex, Timeline.Window()).mediaItem.mediaId == expectedMediaId) {
-                    val event = when (error) {
-                        is java.net.SocketTimeoutException -> PlaybackJournal.Event.SOCKET_TIMEOUT
-                        is RangeIgnored -> PlaybackJournal.Event.RANGE_IGNORED
+                    val event = when {
+                        error is java.net.SocketTimeoutException -> PlaybackJournal.Event.SOCKET_TIMEOUT
+                        PlaybackErrors.rangeIgnored(error) -> PlaybackJournal.Event.RANGE_IGNORED
                         else -> PlaybackJournal.Event.LOAD_ERROR
                     }
                     playbackLoadErrors++
@@ -1436,6 +1440,10 @@ class MainActivity : Activity() {
                 playAttempt()
             } else current?.let { tune(it) }
         })
+        retryActions.addView(button("Start over") {
+            demandPosition = 0; demandPaused = false; resetTitleStartup(); playAttempt()
+        }.apply { tag = "playback-retry-start"; visibility = View.GONE })
+        retryActions.addView(button("Library", ::stopDemandToLibrary).apply { tag = "playback-retry-library"; visibility = View.GONE })
         retryActions.addView(button("Other game streams") { showSportsAlternatives("Choose another stream for this game") }.apply { tag = "sports-other-streams"; visibility = View.GONE })
         retryActions.addView(button("Guide") { retryPanel.visibility = View.GONE; returnToLive() }.apply { tag = "playback-retry-guide" }); retryPanel.addView(retryActions)
         root.addView(retryPanel, FrameLayout.LayoutParams(dp(560), -2, Gravity.CENTER))
@@ -2259,7 +2267,7 @@ class MainActivity : Activity() {
         alternateUsed = true; playbackUrl = alternate; playAttempt(PlaybackPhase.ALTERNATE)
         return true
     }
-    private fun showPlaybackFailure(detail: String) {
+    private fun showPlaybackFailure(detail: String, providerRange: Boolean = false) {
         if (fallBackFromResume()) return
         val trace = performanceOverlay?.sports?.playing
         trace?.outcome("failed")
@@ -2275,6 +2283,8 @@ class MainActivity : Activity() {
         pendingSportsTune = null; if (::sportsPanel.isInitialized) sportsPanel.finishTuning()
         cancelPlaybackCallbacks()
         saveDemandProgress(); player.stop(); playbackLoading.visibility = View.GONE; playbackError.text = detail
+        retryPanel.findViewWithTag<View>("playback-retry-start").isVisible = providerRange && demandPosition > 0
+        retryPanel.findViewWithTag<View>("playback-retry-library").isVisible = providerRange
         retryPanel.findViewWithTag<View>("sports-other-streams")?.isVisible = playbackGame() != null || plan != null
         if (pageInFront()) {
             // Behind a page: the page keeps the remote and the preview says the channel is unavailable. Full screen shows the

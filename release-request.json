@@ -1,16 +1,16 @@
 {
-  "versionName": "0.75.1",
-  "versionCode": 291,
-  "attempt": 5,
-  "tvSuite": "focused",
+  "versionName": "0.75.2",
+  "versionCode": 292,
+  "attempt": 6,
+  "tvSuite": "full",
   "tvTests": [
-    "libraryHomeLeadsWithContinueWatchingAndWatchlistAndCountsFrames",
-    "libraryHomeShowsRowsFromTheImportedCatalogAndReturnsFromGridsAndSearch",
-    "guideAndLibraryShareSearchAcrossChannelsMoviesSeriesAndKnownEpisodes",
-    "searchKeepsTheFocusedMovieWhenAServerGroupsItsPlaylistCopy",
-    "aJellyfinServerHasItsOwnLibraryTabAndPlaybackIsReportedToIt",
-    "bannerRevealsLateArtworkAndSkipsTitlesPassedOnTheRemote",
-    "heldKeyScrollingDefersPostersUntilItStops",
-    "instantMotionShowsNewPosterAtFullOpacity"
+    "providerResumesAtTheRequestedByteIncludingAfterOneBadReply",
+    "providerAndServerRejectWrongRangesBeforeReadingTheBody",
+    "shortNonRangeProbeCountsSkippedBytesAndBalancesTransfers",
+    "ignoredProviderSeekKeepsResumeAndOffersAnExplicitRestart",
+    "aMovieWhoseConnectionDropsKeepsPlayingFromItsBufferWhileSpareReconnects",
+    "providerRedirectChainPreservesByteRangeAndEncryptedAddonSettings",
+    "missingVodSegmentsKeepTheTitleWhileMissingEndpointsHideIt",
+    "aJellyfinServerHasItsOwnLibraryTabAndPlaybackIsReportedToIt"
   ]
 }
