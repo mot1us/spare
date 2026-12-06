@@ -13,6 +13,7 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageButton
 import android.widget.ImageView
 import androidx.core.view.isEmpty
@@ -123,6 +124,7 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
     private var rowGroups = emptyMap<String, String>()
     private var group: String? = null
     private var catalogQuery: ((String?, String) -> Unit)? = null
+    private var catalogSortable = true
     private var catalogMore: (() -> Unit)? = null
     private var hasMore = false
     private var catalogContext = ""
@@ -156,6 +158,7 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
     private var detailGeneration = 0
     private val body = LinearLayout(context)
     /** A series several playlists have, opened from Search: one button per copy, between the page's name and its episodes. */
+    private val sourceScroll = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false; isFocusable = false; visibility = GONE }
     private val sourceRow = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL; tag = "library-sources"; visibility = GONE }
     private var sourceButtons = emptyList<Button>()
     private val lists = LinearLayout(context).apply { orientation = VERTICAL }
@@ -252,14 +255,15 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
             else when (code) { KeyEvent.KEYCODE_DPAD_UP -> { focusToolbar(); true }; KeyEvent.KEYCODE_DPAD_LEFT -> { navigation?.invoke(); true }; else -> false }
         }
         body.addView(lists, LayoutParams(0, -1, 1f))
-        shelves.exitUp = { if (search.isVisible) search.requestFocus() else focusToolbar() }
+        shelves.exitUp = { leaveUp() }
         shelves.exitLeft = { navigation?.invoke() }
         shelves.focused = { row -> rememberedKey = row.key; ++focusEpoch; pending = null; shelfFocus = row; showSpot(row) }
         addView(hero, LayoutParams(-1, dp(HERO_COMPACT_DP)))
         addView(loading, LayoutParams(-1, dp(3)))
         addView(titleLine, LayoutParams(-1, dp(28)).apply { leftMargin = dp(6) })
         addView(search, LayoutParams(-1, dp(36)).apply { bottomMargin = dp(4) })
-        addView(sourceRow, LayoutParams(-1, dp(40)).apply { leftMargin = dp(6); bottomMargin = dp(4) })
+        sourceScroll.addView(sourceRow)
+        addView(sourceScroll, LayoutParams(-1, dp(40)).apply { leftMargin = dp(6); bottomMargin = dp(4) })
         addView(body, LayoutParams(-1, 0, 1f))
         addView(detailPane, LayoutParams(-1, 0, 1f))
         categories.adapter = object : RecyclerView.Adapter<Holder>() {
@@ -448,7 +452,8 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
         rememberAnchor(); group = null; rememberedKey = null
         contexts[catalogContext] = null to search.text.toString()
     }
-    fun bindCatalog(key: String, groups: Map<String, String>, query: (String?, String) -> Unit, more: () -> Unit, allTitle: String = "All", initialGroup: String? = null, picked: ((String?) -> Unit)? = null) {
+    fun bindCatalog(key: String, groups: Map<String, String>, query: (String?, String) -> Unit, more: () -> Unit, allTitle: String = "All", initialGroup: String? = null, picked: ((String?) -> Unit)? = null, sortable: Boolean = true) {
+        catalogSortable = sortable
         allCategoryTitle = allTitle; showGrid(); shelfPicked = picked
         grid = true; seriesSpot = null; browse(); columns = PosterGridLayout.COLUMNS; sizeColumns()
         if (catalogContext != key || catalogQuery == null) {
@@ -533,8 +538,17 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
             if (!detailPane.isVisible && seriesSpot == null) { spotKey = null; spotMode() }
         }
         empty.visibility = if (values.isEmpty()) VISIBLE else GONE; empty.text = "No matching titles."
-        if (!append && ((focus && !samePrefix) || catalogFocusRequested) && values.isNotEmpty()) { catalogFocusRequested = false; rememberedKey = restore; focusRows() }
+        if ((catalogFocusRequested || !append && focus && !samePrefix) && values.isNotEmpty()) { catalogFocusRequested = false; rememberedKey = restore; focusRows() }
+        // A short page of duplicates can leave every tile visible without generating another scroll event.
+        if (append && more && values.isNotEmpty()) rows.post {
+            if (shownRows === values && hasMore && !rows.canScrollVertically(1)) { hasMore = false; catalogMore?.invoke() }
+        }
     }
+    val gridGroup get() = group
+    val gridFocused get() = rows.hasFocus()
+    val gridCursor get() = rememberedKey
+    fun restoreGridFocus(key: String) { rememberedKey = key; focusRows() }
+
     fun catalogBusy(block: Boolean = false) { hasMore = false; if (block) { contentsAvailable = false; rows.alpha = .35f } }
     fun stopCatalog() { if (catalogQuery != null) { rememberAnchor(); contexts[catalogContext] = group to search.text.toString() }; catalogQuery = null; catalogMore = null; hasMore = false; searchHandler.removeCallbacks(searchLater) }
     /** Lists opened from Home (Up next, Watchlist, Continue watching, the server's rows) keep Home selected. */
@@ -594,15 +608,16 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
     }
     private fun updateBrowseControls() {
         categories.isVisible = body.isVisible && categoryNames.isNotEmpty()
-        sortButton.isVisible = body.isVisible && catalogQuery != null
+        sortButton.isVisible = body.isVisible && catalogQuery != null && catalogSortable
         sourceRow.isVisible = body.isVisible && sourceButtons.isNotEmpty()
+        sourceScroll.isVisible = sourceRow.isVisible
     }
     private fun leaveUp() { if (sourceRow.isVisible) focusSources() else if (search.isVisible) search.requestFocus() else focusToolbar() }
-    fun sources(choices: List<Pair<String, () -> Unit>>, current: Int = -1) {
+    fun sources(choices: List<Pair<String, () -> Unit>>, current: Int = -1, limit: Int = MAX_SOURCES) {
         if (choices.isEmpty() && sourceButtons.isEmpty()) return
         sourceRow.removeAllViews()
         if (choices.isNotEmpty()) sourceRow.addView(label(12f).apply { text = "Source"; setTextColor(Color.LTGRAY); setPadding(0, 0, dp(12), 0) }, LayoutParams(-2, -2))
-        sourceButtons = choices.take(MAX_SOURCES).mapIndexed { index, (name, choose) ->
+        sourceButtons = choices.take(limit).mapIndexed { index, (name, choose) ->
             button(name) { wantContent(); choose() }.apply {
                 tag = "library-source:$index"; isSelected = index == current; maxLines = 1; maxWidth = dp(260); ellipsize = android.text.TextUtils.TruncateAt.END
                 contentDescription = "Source · $name" + if (index == current) ", showing" else ""
@@ -808,13 +823,14 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
      */
     /** The details page on screen, kept so the versions list can be opened over it and closed back to it. */
     private var shownDetail: (() -> Unit)? = null
+    private var versionGroup: String? = null
     private var versionsShown: (() -> Unit)? = null
     /** [resume]: where Play continues; with it the page offers [startOver] beside Play. */
     fun detail(item: OnDemand, makeButton: (String, () -> Unit) -> Button, play: () -> Unit, busy: Boolean, versions: List<Pair<String, () -> Unit>> = emptyList(), playing: String = "",
-        watchlist: Boolean = true, note: String = "", resume: Long = 0L, startOver: (() -> Unit)? = null) {
-        shownDetail = { detail(item, makeButton, play, busy, versions, playing, watchlist, note, resume, startOver) }
+        watchlist: Boolean = true, note: String = "", resume: Long = 0L, startOver: (() -> Unit)? = null, versionSources: List<Pair<String, String>> = emptyList()) {
+        shownDetail = { detail(item, makeButton, play, busy, versions, playing, watchlist, note, resume, startOver, versionSources) }
         // New versions arriving while the list is open refresh the list rather than closing it.
-        if (versionsShown != null && spotKey == item.id && detailPane.isVisible && versions.size > 1) { showVersions(item, makeButton, versions, playing); return }
+        if (versionsShown != null && spotKey == item.id && detailPane.isVisible && versions.size > 1) { showVersions(makeButton, versions, playing, versionSources); return }
         versionsShown = null
         val restore = detailPane.visibility != VISIBLE || detailPane.hasFocus()
         if (detailPane.visibility != VISIBLE) spotKey = null
@@ -855,36 +871,67 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
         copy.addView(actions, 0, LayoutParams(-1, dp(42)).apply { bottomMargin = dp(14) })
         if (versions.size > 1) {
             // Every version is one press away in its own list, so Dolby Vision (or a smaller copy for a slow connection) can be chosen by hand.
-            val pick = makeButton("Versions · ${versions.size}") { showVersions(item, makeButton, versions, playing) }.apply { tag = "library-versions" }
+            val pick = makeButton("Versions · ${versions.size}") { versionGroup = null; showVersions(makeButton, versions, playing, versionSources) }.apply { tag = "library-versions" }
             actions.addView(pick, actions.indexOfChild(start) + if (resume > 0 && startOver != null) 2 else 1, LayoutParams(-2, dp(38)).apply { marginEnd = dp(10) })
         }
         hero.addView(copy, LayoutParams(0, -2, 1f)); detailPane.addView(hero, LayoutParams(-1, 0, 1f))
         if (restore) (detailPane.findViewWithTag<View>(focusedAction) ?: start).requestFocus()
     }
     /** Every version of the title, one full line each, in the order given; OK plays one, Back returns to the details. */
-    private fun showVersions(item: OnDemand, makeButton: (String, () -> Unit) -> Button, versions: List<Pair<String, () -> Unit>>, playing: String) {
-        val focused = (detailPane.findFocus()?.tag as? String)?.takeIf { it.startsWith("library-version:") }
-        versionsShown = { showVersions(item, makeButton, versions, playing) }
+    private fun showVersions(makeButton: (String, () -> Unit) -> Button, versions: List<Pair<String, () -> Unit>>, playing: String,
+        sources: List<Pair<String, String>>) {
+        val focused = detailPane.findFocus()?.tag as? String
+        val preferred = versions.indexOfFirst { it.first == playing }.coerceAtLeast(0)
+        val groups = sources.distinctBy { it.first }.takeIf { sources.size == versions.size }.orEmpty()
+        val selected = versionGroup?.takeIf { id -> groups.any { it.first == id } } ?: sources.getOrNull(preferred)?.first
+        versionGroup = selected
+        versionsShown = { showVersions(makeButton, versions, playing, sources) }
         if (detailPane.hasFocus()) focusToolbar()
         detailPane.removeAllViews()
         val list = LinearLayout(context).apply { orientation = VERTICAL; tag = "library-version-list" }
-        list.addView(label(13f).apply { text = "${versions.size} versions · OK plays one · Back returns"; setTextColor(Color.LTGRAY); setPadding(0, 0, 0, dp(10)) }, LayoutParams(-1, -2))
-        versions.forEachIndexed { index, (name, choose) ->
-            list.addView(makeButton(if (name == playing) "▶  $name" else name, choose).apply {
+        val indices = versions.indices.filter { groups.size < 2 || sources[it].first == selected }
+        val labels = MovieVersions.distinguish(indices.map { versions[it].first })
+        var activeSource: Button? = null
+        if (groups.size > 1) {
+            val choices = LinearLayout(context)
+            val scroll = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false; isFocusable = false; addView(choices) }
+            groups.forEachIndexed { index, (id, name) ->
+                val count = sources.count { it.first == id }
+                val chip = makeButton("$name ($count)") { versionGroup = id; showVersions(makeButton, versions, playing, sources) }.apply {
+                    tag = "library-version-source:$index"; isSelected = id == selected; maxLines = 1; maxWidth = dp(270)
+                    ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+                    setOnKeyListener { _, key, event -> if (key != KeyEvent.KEYCODE_DPAD_DOWN) false else {
+                        if (event.action == KeyEvent.ACTION_DOWN) list.findViewWithTag<View>("library-version:${indices.firstOrNull()}")?.requestFocus()
+                        true
+                    } }
+                }
+                if (id == selected) activeSource = chip
+                choices.addView(chip, LayoutParams(-2, dp(36)).apply { marginEnd = dp(8) })
+            }
+            detailPane.addView(scroll, LayoutParams(-1, dp(42)))
+        }
+        list.addView(label(13f).apply { text = "${counted(indices.size, "version")} · OK plays one · Back returns"; setTextColor(Color.LTGRAY); setPadding(0, 0, 0, dp(10)) }, LayoutParams(-1, -2))
+        indices.forEachIndexed { position, index ->
+            val name = labels[position]
+            list.addView(makeButton(if (index == preferred) "▶  $name" else name, versions[index].second).apply {
                 tag = "library-version:$index"; gravity = Gravity.START or Gravity.CENTER_VERTICAL; isAllCaps = false; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
                 setPadding(dp(16), 0, dp(16), 0)
+                if (position == 0 && activeSource != null) setOnKeyListener { _, key, event -> if (key != KeyEvent.KEYCODE_DPAD_UP) false else {
+                    if (event.action == KeyEvent.ACTION_DOWN) activeSource?.requestFocus()
+                    true
+                } }
             }, LayoutParams(-1, dp(40)).apply { bottomMargin = dp(6) })
         }
-        detailPane.addView(ScrollView(context).apply { isFillViewport = false; addView(list, LayoutParams(-1, -2)) }, LayoutParams(-1, 0, 1f))
-        val target = focused ?: "library-version:${versions.indexOfFirst { it.first == playing }.coerceAtLeast(0)}"
-        list.findViewWithTag<View>(target)?.requestFocus()
+        detailPane.addView(ScrollView(context).apply { addView(list, LayoutParams(-1, -2)) }, LayoutParams(-1, 0, 1f))
+        val target = focused?.takeIf { it.startsWith("library-version:") }?.let { list.findViewWithTag<View>(it) }
+        (target ?: list.findViewWithTag<View>("library-version:${if (preferred in indices) preferred else indices.firstOrNull()}"))?.requestFocus()
     }
     /** Back on the versions list returns to the details page with the cursor on Versions. */
     fun closeVersions(): Boolean {
         if (versionsShown == null || !detailPane.isVisible) { versionsShown = null; return false }
         versionsShown = null; shownDetail?.invoke(); detailPane.findViewWithTag<View>("library-versions")?.requestFocus(); return true
     }
-    fun pauseImages() { rememberAnchor(); searchHandler.removeCallbacks(searchLater); searchHandler.removeCallbacks(spotApply); ++focusEpoch; pending = null; spotKey = null; images.pause(); backdrops.pause() }
+    fun pauseImages() { if (shelvesShown) shelves.rememberFocus(); rememberAnchor(); searchHandler.removeCallbacks(searchLater); searchHandler.removeCallbacks(spotApply); ++focusEpoch; pending = null; spotKey = null; images.pause(); backdrops.pause() }
     /** Frame times are counted only while Library is actually on screen (see [LibraryFrames]). */
     override fun onVisibilityAggregated(isVisible: Boolean) {
         super.onVisibilityAggregated(isVisible)

@@ -39,6 +39,34 @@ class SearchTitlesTest {
         assertFalse("An id says nothing across kinds", SearchTitles.covered(server, OnDemand("movie:8", "Other", "", externalId = "tmdb:301", playlistId = "p")))
         assertFalse("tmdb:0 is no id", SearchTitles.sameId(OnDemand("a", "A", "", externalId = "tmdb:0"), OnDemand("b", "B", "", externalId = "tmdb:0")))
     }
+    @Test fun combinedCardsKeepUncertainCopiesAndIncludePlaylistOnlyEpisodes() {
+        val dated = dune.copy(externalId = "tt002021")
+        val yearless = OnDemand("movie:1", dune.title, "", playlistId = "p")
+        val incompatible = yearless.copy(id = "movie:2", year = "2021", externalId = "tt1234567")
+        assertEquals(listOf(yearless), LibraryDirectory.group(listOf(yearless, dated, incompatible)).single { it.item == dated }.copies)
+        assertEquals(3, LibraryDirectory.group(listOf(yearless, dated, oldDune)).size)
+        assertEquals(2, LibraryDirectory.group(listOf(yearless, dated), completeServer = false).size)
+        assertEquals(1, LibraryDirectory.group(listOf(yearless.copy(externalId = dated.externalId), dated), completeServer = false).size)
+        val episode = OnDemand("jf:1", "First", "Season 1", kind = "episode", season = 1, episode = 1)
+        val backup = episode.copy(id = "episode:1", playlistId = "p", url = "https://example.test/first")
+        val extra = backup.copy(id = "episode:2", episode = 2)
+        assertEquals(listOf(episode, extra), SeriesCopies.withPlaylistEpisodes(listOf(episode), listOf(backup, extra)))
+        assertEquals(listOf("HD · Copy 1", "HD · Copy 2"), MovieVersions.distinguish(listOf("HD", "HD")))
+    }
+
+    @Test fun aServerThatRepeatsOnePageStillAdvancesToItsNextLibrary() {
+        val server = Source(name = "Fixture", kind = Jellyfin.KIND, url = "https://example.test")
+        val dir = LibraryDirectory("movie", listOf(server))
+        val feed = dir.feeds.single()
+        val views = listOf(Jellyfin.Library("a", "First", "movies"), Jellyfin.Library("b", "Second", "movies"))
+        dir.accept(feed, LibraryDirectory.Page(listOf(dune), LibraryDirectory.Cursor(0, 60, views)))
+        dir.accept(feed, LibraryDirectory.Page(listOf(dune), LibraryDirectory.Cursor(0, 120, views)))
+        assertEquals(LibraryDirectory.Cursor(1, 0, views), feed.next)
+        dir.accept(feed, LibraryDirectory.Page(listOf(heist), null))
+        assertFalse(dir.more)
+        assertEquals(listOf(dune, heist), dir.snapshot())
+    }
+
     @Test fun titlesNamedLikeTheSearchComeFirst() {
         fun rank(title: String, kind: String = "series") = SearchTitles.match("harbor crew", OnDemand("x", title, "", kind = kind))
         assertEquals(0, rank("Harbor Crew"))

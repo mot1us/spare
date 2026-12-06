@@ -21,6 +21,7 @@ class MovieVersionsTest {
         assertEquals("4K HDR", MovieVersions.label("A Film UHD HDR10+").text)
         assertEquals("1080p", MovieVersions.label("A Film FHD").text)
         assertEquals("Standard", MovieVersions.label("A Film (2011)").text)
+        assertEquals(listOf("HD · Movies · Copy 1", "HD · Movies · Copy 2"), MovieVersions.names(listOf(movie("1", "A Film HD"), movie("2", "A Film HD"))))
         assertEquals(listOf("Standard · Action", "Standard · Drama"), MovieVersions.names(listOf(movie("1", "A Film", category = "Action"), movie("2", "A Film", category = "Drama"))))
     }
 

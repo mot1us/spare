@@ -207,7 +207,11 @@ both movie and series. Responses and results remain bounded; ambiguous matches
 leave provider metadata intact. Configuration, cached metadata,
 and provider ownership remain separate from playback authority.
 
-## Jellyfin servers (0.69.0, stage 1)
+## Browsing across sources (0.74.0)
+
+Movies and Series open on All sources when more than one source offers that type. Each source can be selected using the remote. A playlist keeps its category shelves. Server libraries and the combined grid fetch additional pages on demand. The combined grid prefers the server’s entry for a confirmed match and keeps ambiguous remakes accessible. A copy grouped under a Search result travels to that title’s Versions page. Versions groups choices by source and gives otherwise identical labels a copy number. Server episodes keep their progress, while episodes exclusive to a matching playlist use that playlist’s progress on the TV.
+
+## Jellyfin servers
 
 A Jellyfin server, or a service that answers as one (such as a self-hosted AIOStreams
 with its Jellyfin endpoint), is a Library source of its own. It never joins the live
@@ -228,7 +232,7 @@ lineup or the playlist list's channels.
   only when there are some, "Continue watching · <playlist>" and "Watchlist · <playlist>"
   for titles played or saved from the playlist itself, then one row per movie or show
   library (music, photos, books and Live TV are left out). A row's See all opens the
-  library's first 300 titles.
+  library as a paged grid. It requests more titles as the viewer scrolls.
 - Home without a server shows the TV's own lists for the playlist: Continue watching (movies
   and episodes, one tile per series), Up next (read on its own thread and filled in when the
   series' episodes have been checked), Watchlist, then Recently added movies and series when

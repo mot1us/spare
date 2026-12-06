@@ -44,6 +44,18 @@ internal class CatalogShelves(context: Context, private val images: LogoLoader) 
     private val data = mutableMapOf<String, Data>()
     private val positions = mutableMapOf<String, Int>()
     private var current: String? = null
+    private data class Anchor(val shelf: String, val tile: String?, val index: Int)
+    private val anchors = linkedMapOf<String, Anchor>()
+    private var resumeAnchor: Anchor? = null
+
+    fun rememberFocus() {
+        val shelf = current ?: return
+        val at = positions[shelf] ?: return
+        val anchor = Anchor(shelf, data[shelf]?.rows?.getOrNull(at)?.key, at)
+        anchors[key] = anchor
+        if (anchors.size > 12) anchors.remove(anchors.keys.first())
+        resumeAnchor = anchor
+    }
     private var focusEpoch = 0
     /** Every row draws from one stock of poster tiles, so a row scrolling in reuses the tiles of the row that left instead of building new ones. */
     private val tilePool = RecycledViewPool().apply { setMaxRecycledViews(0, COLUMNS * 10); setMaxRecycledViews(1, 8) }
@@ -94,7 +106,7 @@ internal class CatalogShelves(context: Context, private val images: LogoLoader) 
             initial.forEach { (id, value) -> val before = data[id]; if (before == null || before.total != value.total || before.more != value.more || before.rows.size != value.rows.size || before.rows.indices.any { before.rows[it].key != value.rows[it].key || before.rows[it].detail != value.rows[it].detail }) update(id, value) }
             return
         }
-        if (catalog != key) { data.clear(); positions.clear(); current = null; selectedPosition = 0 }
+        if (catalog != key) { rememberFocus(); data.clear(); positions.clear(); current = null; resumeAnchor = anchors[catalog]; selectedPosition = 0 }
         key = catalog; shelves = values; data.putAll(initial)
         adapter?.notifyDataSetChanged()
     }
@@ -113,15 +125,22 @@ internal class CatalogShelves(context: Context, private val images: LogoLoader) 
     /** Focus the remembered row and tile; Back lands where the viewer left off. */
     fun focusCurrent(): Boolean {
         if (shelves.isEmpty()) return false
-        val index = shelves.indexOfFirst { it.id == current }.coerceAtLeast(0)
+        val anchor = resumeAnchor
+        resumeAnchor = null
+        val index = shelves.indexOfFirst { it.id == (anchor?.shelf ?: current) }.coerceAtLeast(0)
         val epoch = ++focusEpoch
         current = shelves[index].id
+        if (anchor != null && anchor.shelf == current) {
+            val target = data[anchor.shelf]?.rows?.indexOfFirst { it.key == anchor.tile } ?: -1
+            positions[anchor.shelf] = if (target >= 0) target else anchor.index
+        }
         // The grid brings the row on screen; the row then hands the cursor to the tile it remembers.
         fun attempt(left: Int) {
             if (epoch != focusEpoch || !isShown) return
             if (selectedPosition != index) selectedPosition = index
+            val shelf = shelves.getOrNull(index) ?: return
             val holder = if (isComputingLayout) null else findViewHolderForAdapterPosition(index) as? ShelfHolder
-            if (holder != null && holder.id == shelves[index].id && holder.focus()) return
+            if (holder != null && holder.id == shelf.id && holder.focus()) return
             if (left > 0) postOnAnimation { attempt(left - 1) }
         }
         attempt(25); return true
@@ -207,7 +226,8 @@ internal class CatalogShelves(context: Context, private val images: LogoLoader) 
             if (list.isComputingLayout || list.isEmpty()) return false
             val target = (positions[id] ?: 0).coerceIn(0, count() - 1)
             if (list.selectedPosition != target) list.selectedPosition = target
-            return list.requestFocus() && list.hasFocus()
+            val tile = list.findViewHolderForAdapterPosition(target)?.itemView ?: return false
+            return tile.requestFocus()
         }
 
         private inner class Tiles : Adapter<ViewHolder>() {

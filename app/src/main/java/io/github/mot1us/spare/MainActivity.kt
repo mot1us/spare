@@ -2898,8 +2898,11 @@ class MainActivity : Activity() {
         val serverFound = SearchTitles.server(searchedServer)
         // A playlist's episode of a show the server stands for is left out with its series (see [SeriesCopies.listed]).
         val playlistFound = searchedDemand + searchedMedia
-        val coveredShows = SeriesCopies.keys(playlistFound.filter { it.kind == "series" && SearchTitles.covered(serverFound, it) })
-        val movies = playlistFound.filterNot { item -> SearchTitles.covered(serverFound, item) || SeriesCopies.listed(item, coveredShows)
+        val matcher = SearchTitles.Matches(serverFound)
+        val byServer = playlistFound.mapNotNull { copy -> matcher.owner(copy, complete = searchedServer.size < 40)?.let { it.id to copy } }.groupBy({ it.first }, { it.second })
+        val covered = byServer.values.flatten().toHashSet()
+        val coveredShows = SeriesCopies.keys(covered.filter { it.kind == "series" })
+        val movies = playlistFound.filterNot { item -> item in covered || SeriesCopies.listed(item, coveredShows)
         }.groupBy { item -> MovieVersions.work(item) ?: "${item.playlistId}:${item.id}" }.values.map { copies ->
             val pick = copies.minByOrNull { copy -> order.indexOf(copy.playlistId).let { if (it < 0) order.size else it } } ?: copies.first()
             if (copies.size > 1) pick.copy(title = MovieVersions.title(pick.title)) else pick
@@ -2911,7 +2914,7 @@ class MainActivity : Activity() {
             PlaylistSearchPoster("${item.playlistId}:${item.id}", item.kind, LibraryPosterTile.Content(item.title, listOf(item.year, item.genre, server?.name.orEmpty().takeIf { sourcesMix }.orEmpty()).filter(String::isNotBlank).joinToString(" · "), item.poster),
                 server?.allowHttp == true) {
                 val back = SearchReturn(query, "vod", searchPanel.kindShown, "${item.playlistId}:${item.id}")
-                clearGuideSearch(); showGuide(false); nowPlaying.hide(immediate = true); library.openSearchResult(item, fromSearch = true); showNavigation("library")
+                clearGuideSearch(); showGuide(false); nowPlaying.hide(immediate = true); library.openSearchResult(item, fromSearch = true, copies = byServer[item.id].orEmpty()); showNavigation("library")
                 searchReturn = back
             }
         }
@@ -4866,7 +4869,7 @@ class MainActivity : Activity() {
         panel.onDetailBack { renderSettingsPage("Servers"); panel.focusOption(server.name) }
         val saved = if (::library.isInitialized) runCatching { library.tvWatchlist().size }.getOrDefault(0) else 0
         panel.note(if (signedIn) "Signed in. Library now opens on ${server.name}." + (if (saved > 0) " Copy your TV Watchlist to keep your ${counted(saved, "saved title")} there too." else "")
-            else "Signed in with Quick Connect. Its movies and shows have their own tab in Library; what you watch is reported back to it, so Continue watching and Next up stay in step.")
+            else "Library Home shows this server’s Continue watching and Favorites. In Movies or Series, choose All sources or filter by this server or a playlist.")
         if (saved > 0) panel.action("Copy TV Watchlist", "Adds the ${counted(saved, "movie or series", "movies and series")} saved on this TV to Favorites on ${server.name}. The TV's Watchlist stays as it is.") {
             if (copyingWatchlist) { toast("Still copying your Watchlist…"); return@action }
             copyingWatchlist = true; toast("Copying your Watchlist to ${server.name}…")
@@ -5429,25 +5432,10 @@ class MainActivity : Activity() {
         val current = BuildConfig.VERSION_NAME
         val due = WhatsNew.due(whatsNewReleases(), store.whatsNewSeen, current, existingUser)
         if (due.isEmpty() || !show) { store.whatsNewSeen = current; return }
-        handler.postDelayed({ if (!closed && !isFinishing && onboarding == null) { store.whatsNewSeen = current; showWhatsNew(due) } }, 1500)
-    }
-    private fun showWhatsNew(releases: List<WhatsNew.Release>) {
-        val text = android.text.SpannableStringBuilder()
-        fun line(value: String, span: Any) {
-            if (text.isNotEmpty()) text.append('\n')
-            val start = text.length; text.append(value)
-            text.setSpan(span, start, text.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        }
-        fun heading(value: String) = line(value, android.text.style.StyleSpan(android.graphics.Typeface.BOLD))
-        // A bullet with every wrapped line indented under it.
-        fun item(value: String) = line(value, android.text.style.BulletSpan(dp(10)))
-        releases.forEachIndexed { index, release ->
-            if (releases.size > 1) { if (index > 0) text.append('\n'); heading("Spare ${release.version}") }
-            if (release.added.isNotEmpty()) { heading("New"); release.added.forEach(::item) }
-            if (release.fixed.isNotEmpty()) { heading("Fixed"); release.fixed.forEach(::item) }
-        }
-        val title = if (releases.size == 1) "What's new in Spare ${releases.first().version}" else "What's new since your last update"
-        AlertDialog.Builder(this).setTitle(title).setMessage(text).setPositiveButton("OK", null).create().also(::themed).show()
+        handler.postDelayed({ if (!closed && !isFinishing && onboarding == null) {
+            store.whatsNewSeen = current
+            if (availableUpdate == null) briefNotice("Spare $current updated · What’s new in Settings › Updates")
+        } }, 1500)
     }
     private fun notice(title: String, message: String) { if (!isFinishing) AlertDialog.Builder(this).setTitle(title).setMessage(message).setPositiveButton("OK", null).create().also(::themed).show() }
     private fun themed(dialog: AlertDialog) { dialog.window?.setBackgroundDrawable(android.graphics.drawable.InsetDrawable(GuideTheme.glass(resources.displayMetrics.density), dp(24))) }

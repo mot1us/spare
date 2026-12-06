@@ -377,7 +377,7 @@ class LibraryCatalog(private val store: SecureStore) {
      * The same movie in another playlist's saved Movies catalog: every title there with the same cleaned-up title and year.
      * Only a catalog already in memory is read (Search loads every enabled playlist's).
      */
-    fun sameMovie(source: Source, item: OnDemand): List<OnDemand> {
+    fun sameMovie(source: Source, item: OnDemand, includeUndated: Boolean = false): List<OnDemand> {
         val work = MovieVersions.work(item); val key = work?.substringBefore('|')
         if (work == null && item.externalId.isBlank()) return emptyList()
         val snapshot = memory(source, "movie")?.takeIf { it.whole && it.dbScope != null && it.dbGen != null } ?: return emptyList()
@@ -392,7 +392,11 @@ class LibraryCatalog(private val store: SecureStore) {
         val viaId = titles.take(byId.size).filter { SearchTitles.sameId(item, it.item(source)) }.let { if (it.isEmpty()) emptySet() else titles.take(byId.size).mapTo(HashSet()) { title -> title.id } }
         return titles.filter { available(source, it.id) }
             .map { title -> title.item(source).let { it.copy(category = snapshot.label(it.category)) } }
-            .filter { copy -> copy.id in viaId || work != null && MovieVersions.work(copy) == work }
+            .filter { copy ->
+                val candidate = MovieVersions.work(copy)
+                !SearchTitles.conflictingIds(item, copy) && (copy.id in viaId || work != null &&
+                    (candidate == work || includeUndated && candidate == "$key|"))
+            }
     }
     /** The playlist's listings of the show [series] names (any country tag; years within one), for a server episode's backup. */
     fun sameSeries(source: Source, series: OnDemand): List<OnDemand> {
@@ -405,7 +409,7 @@ class LibraryCatalog(private val store: SecureStore) {
         if (key != null) for (pos in 0 until index.size) { if (index.keys[pos].contains(key)) { candidates.add(pos); if (candidates.size >= 64 + byId) break } }
         if (candidates.isEmpty()) return emptyList()
         return store.catalogDb.titlesAt(snapshot.dbScope!!, snapshot.dbGen!!, candidates.toList()).filter { available(source, it.id) }
-            .map { title -> title.item(source).let { it.copy(category = snapshot.label(it.category)) } }.filter { SearchTitles.sameId(series, it) || SeriesCopies.same(series, it) }
+            .map { title -> title.item(source).let { it.copy(category = snapshot.label(it.category)) } }.filter { SearchTitles.sameId(series, it) || !SearchTitles.conflictingIds(series, it) && SeriesCopies.same(series, it) }
     }
     /** How many titles to say a catalog has: each movie once, however many versions the provider lists. */
     /** Never reads the database (it is called on the UI thread): a catalog without its index in memory gives its entry count. */

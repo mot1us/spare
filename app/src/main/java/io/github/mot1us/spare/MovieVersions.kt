@@ -50,7 +50,21 @@ internal object MovieVersions {
      */
     fun names(items: List<OnDemand>, playlist: (OnDemand) -> String? = { null }): List<String> {
         val texts = items.map { item -> label(item.title).text + playlist(item)?.let { " · $it" }.orEmpty() }
-        return items.mapIndexed { i, item -> if (texts.count { it == texts[i] } > 1 && item.category.isNotBlank()) "${texts[i]} · ${item.category}" else texts[i] }
+        val counts = texts.groupingBy { it }.eachCount()
+        val names = items.mapIndexed { i, item -> if (counts.getValue(texts[i]) > 1 && item.category.isNotBlank()) "${texts[i]} · ${item.category}" else texts[i] }
+        return distinguish(names)
+    }
+
+    fun distinguish(names: List<String>): List<String> {
+        val totals = names.groupingBy { it }.eachCount()
+        val seen = mutableMapOf<String, Int>()
+        return names.map { name ->
+            if (totals[name] == 1) name else {
+                val copy = (seen[name] ?: 0) + 1
+                seen[name] = copy
+                "$name · Copy $copy"
+            }
+        }
     }
 
     /** What makes provider movies one film for Search: the cleaned-up title and year. Null for anything else. */

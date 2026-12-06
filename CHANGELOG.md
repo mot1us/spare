@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.74.0 — 2026-12-05
+
+- Movies and Series open on All sources when several are available. Filter by server or playlist, browse server libraries a page at a time, and return to the selected title.
+- Matched IPTV copies stay available from Search and Versions. Versions groups choices by source and distinguishes identical labels. A server show also includes numbered episodes found only on a matching playlist.
+- Library remembers the selected poster when returning from Guide. Similar guide channel names keep their endings, and release notes are available in Settings without an extra startup dialog.
+
 ## 0.73.1 — 2026-12-05
 
 - Library opens on a media server's Home without a blank wait (owner report: "loading" with no animation for several seconds). Home's six lists (libraries, Continue watching, Next up, Coming up, Favorites, Recently watched) are read side by side instead of one after another; each took about half a second from the owner's server, so about three seconds became about one. Spare also reads them in the background about eight seconds after it starts, and right after a server is added, so Library opens filled and refreshes behind.

@@ -25,6 +25,13 @@ class LibraryController(private val activity: Activity, private val store: Secur
     private var task: java.util.concurrent.Future<*>? = null
     private var epoch = 0
     private var kind = "home"
+    private var browseFilter: String? = null
+    private var directory: LibraryDirectory? = null
+    private var directoryShowing = false
+    private var directoryOrigin: LibraryDirectory? = null
+    private var directoryToken = 0
+    private var directoryFocus = false
+    private val directoryReaders = Executors.newFixedThreadPool(4, namedThreads("library-sources"))
     private var parentSeries: OnDemand? = null
         set(value) { field = value; if (value == null) panel.sources(emptyList()) }
     private var archive: Channel? = null
@@ -282,9 +289,11 @@ class LibraryController(private val activity: Activity, private val store: Secur
     /** Back from a title started on the page Search opened returns to that page. */
     fun reopenSearchEntry() { searchEntry?.let { openSearchResult(it, fromSearch = true, copies = searchCopies) } }
     fun openSearchResult(item: OnDemand, restart: Boolean = false, season: Int? = null, episode: Int? = null, fromSearch: Boolean = false, copies: List<OnDemand> = emptyList()) {
+        stopDirectory(); directoryOrigin = null
         searchEntry = if (fromSearch) item else null; searchCopies = copies
         if (Jellyfin.native(item.id) != null) {
             val server = jellyfin() ?: return
+            rememberCopies(item, copies)
             dismiss(); kind = Jellyfin.KIND; fromBeginning = restart; startEpisode = null; directCatchup = false; archive = null; detailItem = null; parentSeries = null; jellyfinLibrary = null
             panel.archiveMode(false); panel.selectTab(Jellyfin.KIND); panel.allowArtworkHttp(server.allowHttp); panel.browse(); panel.resumeImages(); panel.visibility = View.VISIBLE
             jellyfinSelect(item); return
@@ -307,7 +316,8 @@ class LibraryController(private val activity: Activity, private val store: Secur
         episodeList = entries; playSelected(item); return true
     }
     fun open(mode: String = if (kind == "catchup") "movie" else kind, focusContent: Boolean = false, keepCategory: Boolean = false) {
-        leaveSearchEntry(); homeFellBack = false
+        stopDirectory(); directoryOrigin = null; jellyfinLibrary = null
+        leaveSearchEntry()
         if (!keepCategory || mode != kind) { shelfCategory = null; gridFromHome = false; homeSearch = false }
         // A hidden tab cannot keep a category download ahead of the selected tab.
         if (mode != kind) {
@@ -318,10 +328,22 @@ class LibraryController(private val activity: Activity, private val store: Secur
         pageTask?.cancel(true); ++pageEpoch; activeCatalog = ""; panel.stopCatalog()
         panel.selectTab(mode); panel.seriesArtwork(null); panel.calendarShown(false)
         directCatchup = false; parentSeries = null; archive = null; detailItem = null; kind = mode; returnTo = null; panel.resumeImages(); panel.visibility = View.VISIBLE
+        panel.sources(emptyList())
+        val browseSources = if (mode in setOf("movie", "series")) listOfNotNull(jellyfin()) + playlists().filter { it.enabled && (mode == "movie" || it.kind == "xtream") } else emptyList()
+        val filter = browseSources.firstOrNull { it.id == browseFilter }
+        if (browseSources.isNotEmpty() && filter == null) browseFilter = null
+        if (filter != null && filter.kind != Jellyfin.KIND) selectPlaylist(filter)
         val selected = selectedSource()
         panel.favoriteTitle(null, false)
         task?.cancel(true); ++epoch; panel.browse(); panel.allowArtworkHttp(selected?.allowHttp == true)
         if (mode == Jellyfin.KIND || mode == "home" && jellyfin() != null) { jellyfinHome(focusContent); return }
+        if (browseSources.isNotEmpty()) {
+            if (browseSources.size > 1) showFilters(browseSources, mode)
+            if (filter?.kind == Jellyfin.KIND || filter == null && (browseSources.size > 1 || browseSources.first().kind == Jellyfin.KIND)) {
+                showDirectory(mode, filter?.let(::listOf) ?: browseSources, focus = focusContent)
+                return
+            }
+        }
         if (selected == null) { panel.submit(emptyList()); panel.page("Library", "Add a playlist in Settings first.", false); panel.focusRows(); return }
         prepareFavorites(selected)
         if (mode == "home") { tvHome(selected, focusContent); return }
@@ -331,7 +353,7 @@ class LibraryController(private val activity: Activity, private val store: Secur
         if (mode == "upnext") { upNext(selected); return }
         if (selected.kind != "xtream") {
             panel.submit(emptyList())
-            val items = if (mode == "movie") guide().channels.filter { it.media }.map { OnDemand("m3u:${it.id}", it.name, it.group, it.url) } else emptyList()
+            val items = if (mode == "movie") guide().channels.filter { it.media && (it.playlistId == selected.id || it.playlistId.isBlank() && selected.id == source()?.id) }.map { OnDemand("m3u:${it.id}", it.name, it.group, it.url, playlistId = selected.id) } else emptyList()
             showItems(items, if (mode == "movie") "Movies" else "Series", "M3U movies require media=\"true\" entries. Series browsing requires an Xtream playlist.", false)
             if (focusContent) panel.focusRows()
             return
@@ -339,6 +361,122 @@ class LibraryController(private val activity: Activity, private val store: Secur
         catalog(selected, mode, false, focusContent)
         if (focusContent) panel.requestContentFocus()
     }
+    private fun showFilters(sources: List<Source>, mode: String) {
+        val choices = listOf<Pair<String?, String>>(null to "All sources") + sources.map { it.id to it.name }
+        panel.sources(choices.map { (id, label) -> label to {
+            browseFilter = id
+            open(mode)
+            panel.focusSources()
+        } }, choices.indexOfFirst { it.first == browseFilter }, choices.size)
+    }
+
+    private fun stopDirectory() {
+        directoryShowing = false
+        ++directoryToken
+        directory?.pause()
+    }
+
+    private fun showDirectory(mode: String, sources: List<Source>, library: Jellyfin.Library? = null, focus: Boolean = true, force: Boolean = false) {
+        val dir = directory?.takeIf { !force && it.mode == mode && it.sources == sources && it.library == library }
+            ?: LibraryDirectory(mode, sources, library)
+        directory = dir; directoryShowing = true; directoryOrigin = null; directoryFocus = focus
+        activeCatalog = ""; activeSnapshot = null
+        panel.seriesArtwork(null); panel.allowArtworkHttp(sources.any { it.allowHttp })
+        val key = "sources:$mode:${library?.id.orEmpty()}:${sources.joinToString(",") { it.id }}"
+        panel.bindCatalog(key, emptyMap(), { _, _ -> }, { loadDirectory(dir) }, sortable = false)
+        drawDirectory(dir)
+        if (dir.cards.isEmpty() || dir.feeds.any { it.next != null && it.lastPage == null && !it.failed }) loadDirectory(dir, force)
+    }
+
+    private fun loadDirectory(dir: LibraryDirectory, force: Boolean = false) {
+        if (!directoryShowing || directory !== dir) return
+        val generation = directoryToken
+        val legacy = source()?.id
+        for (feed in dir.feeds) {
+            val at = feed.next ?: continue
+            if (feed.task != null || feed.failed) continue
+            feed.task = directoryReaders.submit {
+                val result = runCatching { dir.read(feed.source, at, repository, {
+                    guide().channels.filter { it.media && (it.playlistId == feed.source.id || it.playlistId.isBlank() && legacy == feed.source.id) }
+                        .map { OnDemand("m3u:${it.id}", it.name, it.group, it.url, playlistId = feed.source.id) }
+                }, force) }
+                handler.post {
+                    if (destroyed || generation != directoryToken || directory !== dir || !directoryShowing || !opened) return@post
+                    feed.task = null
+                    result.onSuccess { dir.accept(feed, it) }.onFailure { feed.failed = true; dir.revision++ }
+                    val revision = dir.revision
+                    val items = dir.snapshot()
+                    val completeServer = dir.feeds.filter { it.source.kind == Jellyfin.KIND }.all { it.next == null && !it.failed }
+                    directoryReaders.submit {
+                        val cards = LibraryDirectory.group(items, completeServer)
+                        handler.post ready@{
+                            if (destroyed || generation != directoryToken || dir.revision != revision || !directoryShowing || directory !== dir || !opened) return@ready
+                            dir.cards = cards
+                            drawDirectory(dir)
+                            if (cards.isEmpty() && !dir.busy && dir.more) loadDirectory(dir)
+                        }
+                    }
+                }
+            }
+        }
+        if (dir.cards.isEmpty()) directoryHeading(dir)
+    }
+
+    private fun directoryHeading(dir: LibraryDirectory) {
+        val title = dir.library?.name ?: if (dir.mode == "movie") "Movies" else "Series"
+        val scope = dir.sources.singleOrNull()?.name ?: "All sources"
+        val loaded = dir.cards.size
+        val total = dir.feeds.singleOrNull()?.total
+        val count = if (total != null && total > loaded && dir.more) "$loaded of $total titles" else counted(loaded, "title")
+        val failed = dir.feeds.filter { it.failed }.joinToString(", ") { it.source.name }
+        val note = listOfNotNull(scope, when {
+            dir.busy && dir.cards.isEmpty() -> "Loading titles…"
+            dir.busy -> "$count · Loading…"
+            else -> count
+        }, failed.takeIf { it.isNotEmpty() }?.let { "$it unavailable · Refresh to retry" }).joinToString(" · ")
+        panel.page(title, note, dir.busy && dir.cards.isEmpty())
+    }
+
+    private fun drawDirectory(dir: LibraryDirectory) {
+        val owners = dir.sources.associateBy { it.id }
+        val rows = dir.cards.mapNotNull { card ->
+            val item = card.item
+            val owner = owners[item.playlistId] ?: return@mapNotNull null
+            val row = if (owner.kind == Jellyfin.KIND) jellyfinRow(item) else browserRow(item)
+            val names = (listOf(item) + card.copies).mapNotNull { owners[it.playlistId]?.name }.distinct().joinToString(" · ")
+            row.copy(key = "${owner.id}:${item.id}", detail = listOf(row.detail, names).filter(String::isNotBlank).distinct().joinToString(" · "),
+                poster = row.poster.takeIf { Network.allowed(it, owner.allowHttp) }.orEmpty(),
+                backdrop = row.backdrop.takeIf { Network.allowed(it, owner.allowHttp) }.orEmpty(),
+                longPress = if (owner.kind == Jellyfin.KIND) row.longPress else null,
+                select = { openDirectoryCard(dir, card, owner) })
+        }
+        panel.catalogPage(rows, true, dir.more)
+        directoryHeading(dir)
+        if (directoryFocus && rows.isNotEmpty()) {
+            directoryFocus = false
+            dir.anchor?.let(panel::restoreGridFocus) ?: panel.focusRows()
+        }
+    }
+
+    private fun openDirectoryCard(dir: LibraryDirectory, card: LibraryDirectory.Card, owner: Source) {
+        val item = card.item
+        dir.anchor = "${owner.id}:${item.id}"
+        stopDirectory(); directoryOrigin = dir
+        panel.stopCatalog(); panel.sources(emptyList()); panel.allowArtworkHttp(owner.allowHttp)
+        searchCopies = card.copies
+        if (owner.kind == Jellyfin.KIND) {
+            kind = Jellyfin.KIND; rememberCopies(item, card.copies); jellyfinSelect(item)
+        } else {
+            selectPlaylist(owner); prepareFavorites(owner); kind = dir.mode; select(item)
+        }
+    }
+
+    private fun restoreDirectory(dir: LibraryDirectory) {
+        detailItem = null; parentSeries = null; episodeList = emptyList()
+        if (dir.library != null) jellyfinGrid(dir.sources.first(), dir.library)
+        else open(dir.mode, focusContent = true)
+    }
+
     private fun request(job: (Int) -> Unit) { task?.cancel(true); val token = ++epoch; task = worker.submit { if (!destroyed) job(token) } }
     private fun ui(token: Int, work: () -> Unit) { handler.post { if (!destroyed && token == epoch && opened) work() } }
     private val categoryNames = mutableMapOf<String, Map<String, String>>()
@@ -763,6 +901,7 @@ class LibraryController(private val activity: Activity, private val store: Secur
      * playlist's own titles (only when there is some), then one row per server library.
      */
     private fun jellyfinHome(focus: Boolean) {
+        stopDirectory(); directoryOrigin = null
         val server = jellyfin() ?: run { panel.submit(emptyList()); panel.page("Home", "Add a media server in Settings › Servers.", false); return }
         kind = Jellyfin.KIND; jellyfinLibrary = null; parentSeries = null; detailItem = null; fromCalendar = false
         panel.calendarShown(true)
@@ -898,21 +1037,12 @@ class LibraryController(private val activity: Activity, private val store: Secur
             }
         }
     }
-    /** One library as a grid: its first [JF_GRID] titles in the server's order. */
+    /** Server libraries use the same paged grid as the source filter, including Back to the chosen poster. */
     private fun jellyfinGrid(server: Source, library: Jellyfin.Library) {
-        panel.calendarShown(false) // Calendar belongs to Home.
-        jellyfinLibrary = library; parentSeries = null; detailItem = null
-        panel.browse(); panel.submit(emptyList()); panel.page(library.name, "Loading…", true)
-        request { token ->
-            val result = runCatching { Jellyfin.items(server, library.id, 0, JF_GRID) }
-            ui(token) {
-                if (jellyfinLibrary != library) return@ui
-                result.onSuccess { (items, total) ->
-                    panel.page(library.name, if (total > items.size) "First ${items.size} of $total titles · Back returns to ${server.name}" else "${counted(items.size, "title")} · Back returns to ${server.name}", false)
-                    panel.submit(items.map(::jellyfinRow), nothing = "No titles in this library."); panel.focusRows()
-                }.onFailure { panel.page(library.name, "Could not load · ${SourceErrors.message(it)} · Refresh to retry.", false) }
-            }
-        }
+        stopDirectory()
+        jellyfinLibrary = library; kind = Jellyfin.KIND; parentSeries = null; detailItem = null
+        panel.calendarShown(false); panel.browse(); panel.favoriteTitle(null, false)
+        showDirectory("", listOf(server), library)
     }
     private fun jellyfinSelect(item: OnDemand) {
         val server = jellyfin() ?: return
@@ -925,30 +1055,81 @@ class LibraryController(private val activity: Activity, private val store: Secur
     }
     /** A series opens on the season of its first unwatched episode, with the server's resume points. */
     private fun jellyfinEpisodes(server: Source, series: OnDemand, focus: Boolean = true) {
-        panel.calendarShown(false) // Calendar belongs to Home.
+        panel.calendarShown(false)
         if (parentSeries?.id != series.id) episodeList = emptyList()
         detailItem = null; parentSeries = series; panel.browse(); presentFavorites()
         if (episodeList.isEmpty()) { panel.submit(emptyList()); panel.page(series.title, "Loading seasons and episodes…", true) }
         panel.seriesArtwork(series, spotlight(series))
+        fun render(items: List<OnDemand>, keepPlace: Boolean) {
+            val cursor = panel.gridCursor.takeIf { keepPlace }
+            val season = panel.gridGroup.takeIf { keepPlace } ?: (items.firstOrNull { !Jellyfin.played(it.id) } ?: items.firstOrNull())?.category
+            val hadFocus = panel.gridFocused
+            episodeList = items
+            val rows = items.map { episode ->
+                if (Jellyfin.native(episode.id) != null) jellyfinRow(episode) else {
+                    val owner = resolveSource(episode.playlistId)
+                    browserRow(episode).copy(key = "${episode.playlistId}:${episode.id}", detail = "Episode ${episode.episode} · From ${owner?.name ?: "playlist"}",
+                        poster = episode.poster.takeIf { owner != null && Network.allowed(it, owner.allowHttp) }.orEmpty(),
+                        backdrop = episode.backdrop.takeIf { owner != null && Network.allowed(it, owner.allowHttp) }.orEmpty(),
+                        select = { playPlaylistEpisode(episode) })
+                }
+            }
+            panel.page(series.title, "${counted(items.size, "episode")} · Hold OK on a server episode for versions", false)
+            panel.submit(rows, rows.mapIndexed { i, row -> row.key to items[i].category }.toMap(), reset = false, posters = false, initialGroup = season,
+                allTitle = "All seasons", focusKey = cursor ?: items.firstOrNull { Jellyfin.resumeAt(it.id) > 0 && it.category == season }?.id,
+                nothing = "No episodes found.")
+            if (if (keepPlace) hadFocus else focus) panel.focusRows()
+        }
         request { token ->
             val result = runCatching { Jellyfin.episodes(server, series) }
-            // Reading the series itself learns whether it is a Favorite (a series opened from an episode row does not know).
-            runCatching { Jellyfin.item(server, series.id) }
+            val entries = result.getOrDefault(emptyList())
+            ui(token) { if (parentSeries?.id == series.id && result.isSuccess) render(entries, false) }
+            val info = runCatching { Jellyfin.item(server, series.id) }.getOrNull() ?: series
+            val extras = playlistEpisodes(info)
             ui(token) {
                 if (parentSeries?.id != series.id) return@ui
                 presentFavorites()
-                result.onSuccess { items ->
-                    episodeList = items
-                    val season = (items.firstOrNull { !Jellyfin.played(it.id) } ?: items.firstOrNull())?.category
-                    panel.page(series.title, "${counted(items.size, "episode")} · Hold OK for an episode's versions · Back returns to ${server.name}", false)
-                    panel.submit(items.map(::jellyfinRow), items.associate { it.id to it.category }, reset = false, posters = false, initialGroup = season, allTitle = "All seasons",
-                        focusKey = items.firstOrNull { Jellyfin.resumeAt(it.id) > 0 && it.category == season }?.id ?: items.firstOrNull { !Jellyfin.played(it.id) }?.id, nothing = "No episodes on the server.")
-                    if (focus) panel.focusRows()
-                }.onFailure { panel.page(series.title, "Could not load episodes · ${SourceErrors.message(it)} · Refresh to retry.", false) }
+                val numbered = extras.filter { it.episode > 0 }.groupBy { it.season to it.episode }
+                entries.filter { it.episode > 0 }.forEach { episode ->
+                    numbered[episode.season to episode.episode]?.let { keepBackups(episode.id, it.distinctBy { copy -> copy.url }.take(6)) }
+                }
+                val merged = SeriesCopies.withPlaylistEpisodes(entries, extras)
+                if (merged.size > entries.size) render(merged, entries.isNotEmpty())
+                else if (result.isFailure) panel.page(series.title, "Could not load episodes · Refresh to retry.", false)
             }
         }
     }
-    /** A movie's page: Play starts the first version this TV can decode, in the server's own order. */
+
+    /** Resolve the parent show before asking a playlist for episodes, so remakes and translated titles keep their identity. */
+    private fun playlistEpisodes(series: OnDemand): List<OnDemand> {
+        val confirmed = confirmedCopies[series.id].orEmpty()
+        return playlists().filter { it.enabled && it.kind == "xtream" }.flatMap { source ->
+            if (Thread.currentThread().isInterrupted) return emptyList()
+            val matches = runCatching { repository.cached(source, "series"); repository.sameSeries(source, series) }.getOrDefault(emptyList())
+            (confirmed.filter { it.playlistId == source.id } + matches).distinctBy { it.id }.take(3).flatMap { show ->
+                runCatching { VodCatalog.episodes(source, show).map { it.copy(playlistId = source.id) } }.getOrDefault(emptyList())
+            }
+        }
+    }
+
+    private fun playPlaylistEpisode(episode: OnDemand) {
+        val owner = resolveSource(episode.playlistId)?.takeIf { it.enabled } ?: return
+        val items = episodeList
+        request { token ->
+            val at = runCatching { store.watchProgress(owner).firstOrNull { it.item.id == episode.id }?.position }.getOrNull() ?: 0L
+            ui(token) {
+                playingEpisodes = items
+                panel.hideKeyboard(); panel.pauseImages(); panel.visibility = View.GONE
+                Jellyfin.forgetReport(episode.url)
+                play(episode, at)
+            }
+        }
+    }
+
+    private fun nextEpisodes(entries: List<OnDemand>, item: OnDemand): List<OnDemand> =
+        if (item.kind != "episode") emptyList()
+        else if (entries.any { it.seriesId == item.seriesId && Jellyfin.native(it.id) != null }) entries
+        else entries.filter { it.seriesId == item.seriesId }
     /**
      * A movie's page: the server's versions this TV can decode, in the server's own order, then the same movie on the
      * playlists (matched by name and year) as a backup. Play starts the server's first version, or the backup when the
@@ -963,6 +1144,7 @@ class LibraryController(private val activity: Activity, private val store: Secur
             val playable = versions?.let { Jellyfin.playable(it.list, ::decodes, DolbyVision.supported(panel.context)) }.orEmpty()
             val resume = Jellyfin.resumeAt(item.id)
             val backupNames = MovieVersions.names(backups) { copy -> resolveSource(copy.playlistId)?.name ?: "Playlist" }
+            val groups = playable.map { server.id to server.name } + backups.map { it.playlistId to (resolveSource(it.playlistId)?.name ?: "Playlist") }
             val choices = playable.map { version -> version.label to { jellyfinPlay(server, item, version) } } +
                 backups.mapIndexed { index, copy -> backupNames[index] to { playBackup(item, copy) } }
             val note = when {
@@ -974,7 +1156,7 @@ class LibraryController(private val activity: Activity, private val store: Secur
             val first = playable.firstOrNull()?.label ?: backupNames.firstOrNull()
             panel.detail(item, button, { if (playable.isEmpty() && backups.isNotEmpty()) playBackup(item, backups.first()) else jellyfinPlay(server, item, null) }, loading,
                 choices, first.orEmpty(), watchlist = !episode, note = note.removePrefix(" · "), resume = resume,
-                startOver = { if (playable.isEmpty() && backups.isNotEmpty()) playBackup(item, backups.first(), fromStart = true) else jellyfinPlay(server, item, null, fromStart = true) })
+                startOver = { if (playable.isEmpty() && backups.isNotEmpty()) playBackup(item, backups.first(), fromStart = true) else jellyfinPlay(server, item, null, fromStart = true) }, versionSources = groups)
             presentFavorites()
         }
         render(null, null, emptyList(), true)
@@ -988,6 +1170,13 @@ class LibraryController(private val activity: Activity, private val store: Secur
         }
     }
     /** Playlist copies found for server titles this visit, so a failed version can fall back without searching again. */
+    private val confirmedCopies = java.util.concurrent.ConcurrentHashMap<String, List<OnDemand>>()
+    private fun rememberCopies(item: OnDemand, copies: List<OnDemand>) {
+        if (copies.isEmpty()) return
+        confirmedCopies[item.id] = copies.distinctBy { it.playlistId to it.id }
+        if (confirmedCopies.size > 100) confirmedCopies.keys.firstOrNull { it != item.id }?.let(confirmedCopies::remove)
+        backupsFor.remove(item.id)
+    }
     private val backupsFor = java.util.concurrent.ConcurrentHashMap<String, List<OnDemand>>()
     /** The server title playing and what to try, in order, when its version will not play (see [fallbackFor]). */
     @Volatile private var fallbacks: Pair<String, List<OnDemand>> = "" to emptyList()
@@ -1012,10 +1201,22 @@ class LibraryController(private val activity: Activity, private val store: Secur
         backupsFor[item.id]?.let { return it }
         // The playlists match a movie by its IMDb/TMDB id, or by its cleaned-up name and year (see [MovieVersions.work]).
         val probe = item.copy(id = "movie:0")
-        val found = playlists().filter { it.enabled && it.kind == "xtream" }.flatMap { playlist ->
-            runCatching { repository.cached(playlist, "movie"); repository.sameMovie(playlist, probe).map { it.copy(playlistId = playlist.id) } }.getOrDefault(emptyList())
+        val enabled = playlists().filter { it.enabled }.associateBy { it.id }
+        val confirmed = confirmedCopies[item.id].orEmpty().filter { it.playlistId in enabled }
+        val serverMatches by lazy {
+            jellyfin()?.let { server -> runCatching { Jellyfin.search(server, item.title) }.getOrNull() }
+                ?.takeIf { results -> results.size < 40 && results.any { it.id == item.id } }?.let(SearchTitles::Matches)
         }
-        return MovieVersions.order(found, DolbyVision.supported(panel.context)).take(20).also { backupsFor[item.id] = it; if (backupsFor.size > 100) backupsFor.keys.firstOrNull()?.let(backupsFor::remove) }
+        val found = enabled.values.filter { it.kind == "xtream" }.flatMap { playlist ->
+            runCatching {
+                repository.cached(playlist, "movie")
+                repository.sameMovie(playlist, probe, includeUndated = true).filter { copy ->
+                    SearchTitles.sameId(item, copy) || MovieVersions.work(probe) == MovieVersions.work(copy) ||
+                        confirmed.any { it.playlistId == playlist.id && it.id == copy.id } || serverMatches?.owner(copy)?.id == item.id
+                }.map { it.copy(playlistId = playlist.id) }
+            }.getOrDefault(emptyList())
+        }
+        return MovieVersions.order((found + confirmed).distinctBy { it.playlistId to it.id }, DolbyVision.supported(panel.context)).also { backupsFor[item.id] = it; if (backupsFor.size > 100) backupsFor.keys.firstOrNull()?.let(backupsFor::remove) }
     }
     /**
      * A server episode's copies on the playlists: the same show (by name, years within one) and the same season and episode.
@@ -1026,10 +1227,10 @@ class LibraryController(private val activity: Activity, private val store: Secur
         backupsFor[item.id]?.let { return it }
         val name = Jellyfin.knownSeriesName(item) ?: return emptyList()
         if (item.season <= 0 || item.episode <= 0) return emptyList()
-        val show = OnDemand("series:0", name, "", kind = "series")
+        val show = jellyfin()?.let { server -> runCatching { Jellyfin.item(server, item.seriesId) }.getOrNull() } ?: OnDemand(item.seriesId, name, "", kind = "series")
         var unanswered = false
         val found = playlists().filter { it.enabled && it.kind == "xtream" }.flatMap { playlist ->
-            val shows = runCatching { repository.cached(playlist, "series"); repository.sameSeries(playlist, show) }.getOrDefault(emptyList())
+            val shows = (confirmedCopies[show.id].orEmpty().filter { it.playlistId == playlist.id } + runCatching { repository.cached(playlist, "series"); repository.sameSeries(playlist, show) }.getOrDefault(emptyList())).distinctBy { it.id }
             shows.take(3).mapNotNull { series ->
                 runCatching { SeriesCopies.episodeAt(VodCatalog.episodes(playlist, series), item.season, item.episode) }
                     .onFailure { unanswered = true }.getOrNull()?.copy(playlistId = playlist.id)
@@ -1040,6 +1241,11 @@ class LibraryController(private val activity: Activity, private val store: Secur
         return found
     }
     /** Looks for a server episode's playlist copies while it plays and adds them to what to try if it will not play. */
+    private fun keepBackups(id: String, copies: List<OnDemand>) {
+        backupsFor[id] = copies
+        if (backupsFor.size > 100) backupsFor.keys.firstOrNull { it != id }?.let(backupsFor::remove)
+    }
+
     private fun findEpisodeBackups(server: Source, item: OnDemand, versions: Jellyfin.Versions) {
         if (item.kind != "episode" || backupsFor.containsKey(item.id)) return
         worker.submit {
@@ -1060,7 +1266,7 @@ class LibraryController(private val activity: Activity, private val store: Secur
         jellyfin()?.let { server -> reportBackups(server, item, synchronized(jellyfinVersions) { jellyfinVersions["${server.id}:${item.id}"] }, listOf(copy) + copies) }
         Diagnostics.library("Playing playlist copy of a server title")
         // An episode keeps its series' server episodes, so Next continues from the copy (see [next]).
-        playingEpisodes = if (item.kind == "episode") (episodes.ifEmpty { episodeList }).filter { it.seriesId == item.seriesId } else emptyList()
+        playingEpisodes = nextEpisodes(episodes.ifEmpty { episodeList }, item)
         panel.hideKeyboard(); panel.pauseImages(); panel.visibility = View.GONE
         play(copy, if (fromBeginning || fromStart) 0L else Jellyfin.resumeAt(item.id))
     }
@@ -1124,7 +1330,7 @@ class LibraryController(private val activity: Activity, private val store: Secur
                     playBackup(item, copies.first(), fromStart, copies, list); return@post
                 }
                 result.onSuccess { (chosen, list, position) ->
-                    playingEpisodes = if (item.kind == "episode") list.filter { it.seriesId == item.seriesId } else emptyList()
+                    playingEpisodes = nextEpisodes(list, item)
                     if (item.kind == "episode" && episodeList.isEmpty()) episodeList = list
                     Diagnostics.library("Playing ${server.name} version · ${chosen.label}")
                     panel.hideKeyboard(); panel.pauseImages(); panel.visibility = View.GONE
@@ -1147,11 +1353,12 @@ class LibraryController(private val activity: Activity, private val store: Secur
     }
     /** A server was added or removed: nothing from the previous one may show. */
     fun jellyfinChanged() {
+        stopDirectory(); directory = null; directoryOrigin = null; browseFilter = null; backupsFor.clear(); confirmedCopies.clear()
         serverShown = false; ++jellyfinHomeToken; jellyfinShelves.clear(); jellyfinLibraries = emptyList(); jellyfinLibrary = null; synchronized(jellyfinVersions) { jellyfinVersions.clear(); jellyfinVersionsAt.clear() }
         jellyfinTvRows = emptyMap(); ++calendarToken; calendarFor = ""; calendarEntries = emptyList(); calendarSeries.clear(); calendar.close()
         if (kind == Jellyfin.KIND) { kind = "home"; parentSeries = null; detailItem = null; episodeList = emptyList() }
     }
-    private fun jellyfinBackToList(server: Source) { val library = jellyfinLibrary; if (library != null) jellyfinGrid(server, library) else jellyfinHome(focus = true) }
+    private fun jellyfinBackToList(server: Source) { directoryOrigin?.let { restoreDirectory(it); return }; val library = jellyfinLibrary; if (library != null) jellyfinGrid(server, library) else jellyfinHome(focus = true) }
     private fun jellyfinRefresh() {
         val server = jellyfin() ?: return open("movie")
         val series = parentSeries; val library = jellyfinLibrary
@@ -1222,7 +1429,8 @@ class LibraryController(private val activity: Activity, private val store: Secur
             val names = MovieVersions.names(versions) { copy -> copy.playlistId.takeIf { it.isNotBlank() && it != selected.id }?.let { id -> resolveSource(id)?.name ?: "another playlist" } }
             panel.detail(value, button, { playSelected(preferred ?: detailItem ?: value) }, busy,
                 versions.mapIndexed { index, version -> names[index] to { playSelected(version) } }, preferred?.let { names.getOrNull(versions.indexOf(it)) }.orEmpty(),
-                resume = detailResume[key] ?: 0L, startOver = { playSelected(preferred ?: detailItem ?: value, fromStart = true) })
+                resume = detailResume[key] ?: 0L, startOver = { playSelected(preferred ?: detailItem ?: value, fromStart = true) },
+                versionSources = versions.map { copy -> val owner = resolveSource(copy.playlistId) ?: selected; owner.id to owner.name })
             presentFavorites()
         }
         render(detailItem!!, details[key] == null)
@@ -1232,7 +1440,7 @@ class LibraryController(private val activity: Activity, private val store: Secur
                 // The same movie on the other enabled playlists, after this playlist's own versions.
                 val elsewhere = if (item.kind != "movie") emptyList() else playlists().filter { it.enabled && it.kind == "xtream" && it.id != selected.id }
                     .flatMap { other -> runCatching { repository.sameMovie(other, item) }.getOrDefault(emptyList()) }
-                val found = own + elsewhere
+                val found = (own + elsewhere + searchCopies.filter { it.kind == "movie" }).distinctBy { it.playlistId.ifBlank { selected.id } to it.id }
                 val choice = if (found.size < 2) emptyList<OnDemand>() to null else {
                     val ordered = MovieVersions.order(found, DolbyVision.supported(panel.context))
                     // A version already part-watched is the one Play resumes; otherwise the best one for this TV.
@@ -1256,6 +1464,7 @@ class LibraryController(private val activity: Activity, private val store: Secur
         task?.cancel(true); ++epoch
         // A server title's page returns to its library, its series' episodes or Home (jellyfinBack clears the page).
         if (kind == Jellyfin.KIND) { jellyfinBack(); return }
+        directoryOrigin?.let { restoreDirectory(it); return }
         detailItem = null; panel.browse()
         val selected = selectedSource() ?: return
         when {
@@ -1362,7 +1571,6 @@ class LibraryController(private val activity: Activity, private val store: Secur
     /** Set while Library reopens where it was ([resume]) rather than because Home was chosen. */
     private var homeFallback = false
     /** Library went to Movies because Home was empty: the next visit tries Home again (something may have been watched since). */
-    private var homeFellBack = false
     /**
      * Home without a media server: the lists this TV keeps for the playlist (Continue watching, Up next, Watchlist), then the
      * newest titles when the catalogs are already in memory. Up next fills in when its episodes have been checked.
@@ -1383,7 +1591,7 @@ class LibraryController(private val activity: Activity, private val store: Secur
             personal[HOME_WATCHLIST]?.let { rows[HOME_WATCHLIST] = it }
             rows.putAll(recent)
             // Opening Library with nothing watched or saved yet goes straight to Movies; choosing Home explains what will fill it.
-            if (rows.isEmpty() && fallback) { open("movie", focusContent = focus); homeFellBack = true; return }
+            if (rows.isEmpty() && fallback) { open("movie", focusContent = focus); return }
             if (rows.isEmpty()) { panel.page("Home", "", false); panel.submit(emptyList(), nothing = HOME_EMPTY); return }
             panel.page("Home", "${selected.name} · saved on this TV", false)
             panel.showShelves(key, rows.mapValues { it.value.first }, {}, {}, { id -> openHomeRow(id) }, {}, focus, initial = rows.mapValues { it.value.second }, rail = emptyMap())
@@ -1614,7 +1822,7 @@ class LibraryController(private val activity: Activity, private val store: Secur
     private var serverShown = false
     fun resume() {
         if (!serverShown && jellyfin() != null) { serverShown = true; kind = "home" }
-        if (homeFellBack && kind == "movie" && parentSeries == null && detailItem == null && !gridFromHome) kind = "home"
+        (directoryOrigin ?: directory?.takeIf { directoryShowing })?.let { restoreDirectory(it); return }
         val series = parentSeries; val before = kind
         homeFallback = kind == "home"
         open(focusContent = true, keepCategory = true); homeFallback = false
@@ -1622,7 +1830,13 @@ class LibraryController(private val activity: Activity, private val store: Secur
         if (series != null && selected.kind == "xtream" && kind == before && kind in setOf("series", "favorites")) episodes(selected, series)
     }
     fun reopen(item: OnDemand? = null) {
-        if (item != null && Jellyfin.native(item.id) != null && jellyfin() != null) { jellyfinReopen(item); return }
+        val server = jellyfin()
+        val serverShow = parentSeries?.takeIf { Jellyfin.native(it.id) != null }
+        if (server != null && item?.kind == "episode" && serverShow != null && episodeList.any { it.id == item.id && it.playlistId == item.playlistId }) {
+            panel.visibility = View.VISIBLE; panel.resumeImages(); panel.browse(); kind = Jellyfin.KIND; jellyfinEpisodes(server, serverShow); return
+        }
+        if (item?.kind == "movie") directoryOrigin?.let { restoreDirectory(it); return }
+        if (item != null && Jellyfin.native(item.id) != null && server != null) { jellyfinReopen(item); return }
         if (item?.playlistId?.isNotBlank() == true) selectPlaylist(resolveSource(item.playlistId))
         val selected = selectedSource()
         if (item?.kind == "movie") { open("movie", focusContent = true, keepCategory = true); return }
@@ -1642,10 +1856,18 @@ class LibraryController(private val activity: Activity, private val store: Secur
         val list = playingEpisodes
         return SeriesCopies.placeOf(list, item) { Jellyfin.native(it.id) != null }.takeIf { it >= 0 }?.let { list.getOrNull(it + 1) }
     }
-    fun refresh() { if (kind == Jellyfin.KIND) { jellyfinRefresh(); return }; val selected = selectedSource() ?: return; when { archive != null -> { val shown = archive!!; if (directCatchup && historySection != null) { historyLoaded.remove(shown.id); historyReading.remove(shown.id)?.cancel(true); historyPage(shown, focus = true) } else openCatchup(shown, directCatchup) } parentSeries != null -> episodes(selected, parentSeries!!, force = true); kind == "favorites" -> { displayFavorites(); checkFavoriteEpisodes(selected, true) }; kind == "upnext" && parentSeries == null -> upNext(selected, force = true); kind in setOf("movie", "series") && selected.kind == "xtream" -> catalog(selected, kind, true); else -> open(kind) } }
+    fun refresh() {
+        directory?.takeIf { directoryShowing }?.let { dir ->
+            dir.anchor = panel.gridCursor
+            stopDirectory(); backupsFor.clear()
+            showDirectory(dir.mode, dir.sources, dir.library, force = true)
+            return
+        }
+        if (kind == Jellyfin.KIND) { jellyfinRefresh(); return }; val selected = selectedSource() ?: return; when { archive != null -> { val shown = archive!!; if (directCatchup && historySection != null) { historyLoaded.remove(shown.id); historyReading.remove(shown.id)?.cancel(true); historyPage(shown, focus = true) } else openCatchup(shown, directCatchup) } parentSeries != null -> episodes(selected, parentSeries!!, force = true); kind == "favorites" -> { displayFavorites(); checkFavoriteEpisodes(selected, true) }; kind == "upnext" && parentSeries == null -> upNext(selected, force = true); kind in setOf("movie", "series") && selected.kind == "xtream" -> catalog(selected, kind, true); else -> open(kind) } }
     fun back() {
         if (calendar.opened) { closeCalendar(); return }
         if (panel.closeVersions()) return
+        if (directoryShowing && jellyfinLibrary != null) { stopDirectory(); jellyfinHome(focus = true); return }
         when {
             // Home goes back under the calendar, so closing the calendar lands there.
             fromCalendar && kind == Jellyfin.KIND && parentSeries != null && detailItem == null -> { parentSeries = null; episodeList = emptyList(); jellyfinHome(focus = false); openCalendar() }
@@ -1653,6 +1875,7 @@ class LibraryController(private val activity: Activity, private val store: Secur
             detailItem != null -> closeDetails()
             kind == Jellyfin.KIND && (parentSeries != null || jellyfinLibrary != null) -> jellyfinBack()
             archive != null -> catchupChannels()
+            parentSeries != null && directoryOrigin != null -> restoreDirectory(directoryOrigin!!)
             parentSeries != null -> open(if (kind == "favorites") "favorites" else "series", focusContent = true, keepCategory = true)
             kind in setOf("continue", "favorites", "upnext") -> open("home", focusContent = true)
             gridFromHome && kind in setOf("movie", "series") && selectedSource()?.let { wholeCatalog(it, kind) } != null -> returnHome()
@@ -1661,6 +1884,7 @@ class LibraryController(private val activity: Activity, private val store: Secur
         }
     }
     fun dismiss() {
+        if (directoryShowing) { directory?.anchor = panel.gridCursor; ++directoryToken; directory?.pause() }
         calendar.close(); fromCalendar = false
         keptWhole?.cancel(true); keptWhole = null
         leaveHistory()
@@ -1672,6 +1896,7 @@ class LibraryController(private val activity: Activity, private val store: Secur
         disk.execute { repository.release(ended) }
     }
     fun invalidateProvider(id: String) {
+        stopDirectory(); directory = null; directoryOrigin = null; backupsFor.clear(); confirmedCopies.clear()
         leaveHistory(); historyLoaded.clear()
         cancelStart(); ++epoch; task?.cancel(true); favoriteTask?.cancel(true); ++favoriteEpoch
         catalogImports.values.forEach { it.cancel(true) }; catalogImports.clear(); catalogGenerations.clear()
@@ -1680,7 +1905,7 @@ class LibraryController(private val activity: Activity, private val store: Secur
         parentSeries = null; detailItem = null; episodeList = emptyList(); playingEpisodes = emptyList()
         favoriteSource = ""; favoriteState = LibraryFavorites(); refreshTried.keys.removeAll { it.startsWith("$id:") }; repository.invalidate(id)
     }
-    fun destroy() { calendar.closeImages(); calendarLister.shutdownNow(); calendarReaders.shutdownNow(); serverReaders.shutdownNow(); leaveHistory(); historyWorker.shutdownNow(); refresher.shutdownNow(); wholeKeeper.shutdownNow(); repository.close(); cancelStart(); favoriteTask?.cancel(true); favoriteWorker.shutdownNow(); catalogImports.values.forEach { it.cancel(true) }; pageTask?.cancel(true); catalogReader.shutdownNow(); panel.closeImages(); disk.shutdown(); positions.shutdownNow(); destroyed = true; task?.cancel(true); worker.shutdownNow(); handler.removeCallbacksAndMessages(null) }
+    fun destroy() { stopDirectory(); directoryReaders.shutdownNow(); calendar.closeImages(); calendarLister.shutdownNow(); calendarReaders.shutdownNow(); serverReaders.shutdownNow(); leaveHistory(); historyWorker.shutdownNow(); refresher.shutdownNow(); wholeKeeper.shutdownNow(); repository.close(); cancelStart(); favoriteTask?.cancel(true); favoriteWorker.shutdownNow(); catalogImports.values.forEach { it.cancel(true) }; pageTask?.cancel(true); catalogReader.shutdownNow(); panel.closeImages(); disk.shutdown(); positions.shutdownNow(); destroyed = true; task?.cancel(true); worker.shutdownNow(); handler.removeCallbacksAndMessages(null) }
     companion object {
         /** A failed background refresh is tried again after this long, at the next visit to the rows. */
         const val REFRESH_RETRY = 30 * 60000L
@@ -1718,7 +1943,7 @@ class LibraryController(private val activity: Activity, private val store: Secur
         private const val CALENDAR_SHOWS = 40; private const val CALENDAR_KEPT_MS = 30 * 60000L
         /** Play reuses a server title's versions asked for this recently (its details page), saving a second request. */
         private const val VERSIONS_REUSE_MS = 3 * 60000L
-        private const val JF_TV = "jf-tv-"; private const val JF_ROW = 30; private const val JF_GRID = 300
+        private const val JF_TV = "jf-tv-"; private const val JF_ROW = 30
         const val HOME_RECENT = "recent"; const val HOME_TOP = "top"; const val HOME_CONTINUE = "continue"; const val HOME_WATCHLIST = "watchlist"; const val HOME_UPNEXT = "upnext"
         const val HOME_EMPTY = "Nothing here yet. Browse Movies or Series: what you watch and add to your Watchlist shows up on Home."; const val HOME_PERSONAL = 20; fun duration(ms: Long): String { val seconds = (ms / 1000).coerceAtLeast(0); return if (seconds >= 3600) "%d:%02d:%02d".format(seconds / 3600, seconds / 60 % 60, seconds % 60) else "%d:%02d".format(seconds / 60, seconds % 60) } }
 }

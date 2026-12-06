@@ -3,6 +3,11 @@
 # "New: …" for something added, "Fixed: …" for a bug fix. Plain words, no technical detail.
 # scripts/version.py fails if the current version has no entry here.
 
+## 0.74.0
+New: Browse all your sources in Movies and Series. Choose a server or playlist in Versions.
+New: A server show includes episodes only your playlist has. Scroll to see more titles in a server library.
+Fixed: Playlist copies found in Search stay available to play. Returning from Guide remembers your poster.
+
 ## 0.73.1
 Fixed: Library opens on your server's Home faster, and shows a loading bar instead of a blank screen.
 

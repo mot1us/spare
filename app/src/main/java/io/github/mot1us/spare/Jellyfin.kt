@@ -102,8 +102,21 @@ object Jellyfin {
         if (type in setOf("livetv", "music", "musicvideos", "books", "photos", "playlists")) null else Library(id, j.optString("Name").take(120), type)
     }
     fun items(server: Source, library: String, start: Int = 0, limit: Int = 40): Pair<List<OnDemand>, Int> {
-        val j = get(server, "${user(server)}/Items?ParentId=${encode(library)}&Recursive=true&IncludeItemTypes=Movie,Series&StartIndex=$start&Limit=$limit&Fields=$FIELDS&EnableTotalRecordCount=true")
-        return parse(server, j.optJSONArray("Items")) to j.optInt("TotalRecordCount")
+        val page = browse(server, library, "", start, limit)
+        return page.items to (page.total ?: page.items.size)
+    }
+
+    data class Page(val items: List<OnDemand>, val next: Int, val more: Boolean, val total: Int?)
+
+    fun browse(server: Source, library: String, kind: String, start: Int, limit: Int): Page {
+        val types = when (kind) { "movie" -> "Movie"; "series" -> "Series"; else -> "Movie,Series" }
+        val json = get(server, "${user(server)}/Items?ParentId=${encode(library)}&Recursive=true&IncludeItemTypes=$types&StartIndex=$start&Limit=$limit&Fields=$FIELDS&EnableTotalRecordCount=true")
+        val entries = json.optJSONArray("Items")
+        val count = entries?.length() ?: 0
+        val next = start + count
+        val total = json.optInt("TotalRecordCount", -1).takeIf { it >= 0 }
+        val items = parse(server, entries).filter { kind.isEmpty() || it.kind == kind }
+        return Page(items, next, count > 0 && (total?.let { next < it } ?: (count >= limit)), total)
     }
     fun resume(server: Source, limit: Int = 30) = parse(server, get(server, "${user(server)}/Items/Resume?Limit=$limit&MediaTypes=Video&Fields=$FIELDS").optJSONArray("Items"))
     fun nextUp(server: Source, limit: Int = 30) = parse(server, get(server, "/Shows/NextUp?UserId=${encode(server.username)}&Limit=$limit&Fields=$FIELDS").optJSONArray("Items"))
@@ -175,6 +188,7 @@ object Jellyfin {
     /** Remembers which server playback of a version link reports to; [report] finds it again when that link plays. */
     private val labels = java.util.Collections.synchronizedMap(object : LinkedHashMap<String, String>() { override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?) = size > 200 })
     fun remember(url: String, report: Report, label: String = "") { reports[url] = report; if (label.isNotBlank()) labels[url] = label }
+    fun forgetReport(url: String) { reports.remove(url); labels.remove(url) }
     fun report(url: String): Report? = reports[url]
     /** The version's label ("4K · HDR10 · …") for a link played from a server. */
     fun label(url: String): String = labels[url].orEmpty()

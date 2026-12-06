@@ -72,6 +72,22 @@ class JellyfinTest {
         Jellyfin.watched("jf:mov1", 6_410_000L, 6_420_000L, false); assertEquals(0L, Jellyfin.resumeAt("jf:mov1")); assertTrue(Jellyfin.played("jf:mov1"))
     }
 
+    @Test fun catalogPagesContinueBeyondThreeHundredAndRespectTheRawOffset() {
+        answers = { _, url ->
+            val start = Regex("StartIndex=([0-9]+)").find(url)!!.groupValues[1].toInt()
+            val items = (start until minOf(start + 60, 321)).joinToString(",") { """{"Id":"m$it","Type":"Movie","Name":"Movie $it"}""" }
+            """{"TotalRecordCount":321,"Items":[$items]}"""
+        }
+        val ids = mutableSetOf<String>()
+        var offset = 0
+        do {
+            val page = Jellyfin.browse(server, "movies", "movie", offset, 60)
+            ids.addAll(page.items.map { it.id }); offset = page.next
+        } while (page.more)
+        assertEquals(321, ids.size)
+        assertTrue("jf:m320" in ids)
+    }
+
     @Test fun episodesComeInSeasonsWithSpecialsLast() {
         answers = { _, _ -> """{"Items":[
             {"Id":"e0","Type":"Episode","Name":"Special","ParentIndexNumber":0,"IndexNumber":1,"SeriesId":"ser1","SeriesName":"A Show"},

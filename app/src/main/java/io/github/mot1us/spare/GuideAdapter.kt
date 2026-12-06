@@ -165,7 +165,7 @@ class GuideAdapter(
             if (labelName != channel.name || labelBadges != badges) {
                 labelName = channel.name
                 labelBadges = badges
-                channelLabel = ellipsize(channel.name, leftWidth - (49 + badges) * rowDensity)
+                channelLabel = TextUtils.ellipsize(channel.name, text, leftWidth - (49 + badges) * rowDensity, TextUtils.TruncateAt.MIDDLE).toString()
             }
             canvas.drawText(channelLabel, 42 * rowDensity, if (ahead) height / 2f - 3 * rowDensity else base, text)
             labels?.startLabel?.let {

@@ -35,10 +35,22 @@ internal object SeriesCopies {
     fun name(item: OnDemand) = VodStart.titleKey(item.copy(title = untagged(item)))
     /** Whether [copy] is the show [server] lists: the same name, and years that agree within one (or say nothing). */
     fun same(server: OnDemand, copy: OnDemand): Boolean {
+        val aCountry = country(server); val bCountry = country(copy)
+        if (aCountry.isNotEmpty() && bCountry.isNotEmpty() && aCountry != bCountry) return false
         val name = name(server)
         if (name.length < 2 || name != name(copy)) return false
         val a = VodStart.release(server).toIntOrNull(); val b = VodStart.release(copy).toIntOrNull()
         return a == null || b == null || kotlin.math.abs(a - b) <= 1
+    }
+
+    /** A server episode keeps its progress and identity. Playlisted episodes fill gaps in its seasons. */
+    fun withPlaylistEpisodes(server: List<OnDemand>, playlist: List<OnDemand>): List<OnDemand> {
+        val numbers = server.filter { it.episode > 0 }.mapTo(mutableSetOf()) { it.season to it.episode }
+        val extras = playlist.distinctBy { it.playlistId to it.id }.filter { item ->
+            item.url.isNotBlank() && (item.episode <= 0 || numbers.add(item.season to item.episode))
+        }
+        if (extras.isEmpty()) return server
+        return (server + extras).sortedWith(compareBy({ if (it.season > 0) it.season else Int.MAX_VALUE }, { it.episode }))
     }
 
     /** The episode at [season] and [episode] in a playlist's list of a show's episodes; null when it has none or numbers are missing. */
@@ -50,7 +62,7 @@ internal object SeriesCopies {
      * the server's), by season and episode number. -1 when it is not there.
      */
     fun placeOf(episodes: List<OnDemand>, item: OnDemand, server: (OnDemand) -> Boolean): Int {
-        val at = episodes.indexOfFirst { it.id == item.id }
+        val at = episodes.indexOfFirst { it.id == item.id && (item.playlistId.isBlank() || it.playlistId.isBlank() || it.playlistId == item.playlistId) }
         if (at >= 0 || item.kind != "episode" || item.season <= 0 || item.episode <= 0) return at
         return episodes.indexOfFirst { server(it) && it.season == item.season && it.episode == item.episode }
     }
