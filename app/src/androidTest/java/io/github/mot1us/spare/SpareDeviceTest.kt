@@ -8058,6 +8058,112 @@ class SpareDeviceTest {
         }
     }
 
+    @Test fun settingsStayReadableOverBrightVideoWithoutChangingGuideOpacity() {
+        FixtureServer().use { server ->
+            val source = Source(name = "Contrast fixture", kind = "m3u", url = "${server.base}/playlist.m3u", allowHttp = true)
+            store.saveSources(listOf(source)); store.active = source.id
+            store.guideOpacity = SecureStore.DEFAULT_GUIDE_OPACITY; store.guideTextScale = 120; store.theme = "Electric"
+            try { ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.let { p -> p.repeatMode = Player.REPEAT_MODE_ONE; p.isPlaying } == true }
+                var player: Player? = null
+                scenario.onActivity { player = find<PlayerView>(it.window.decorView)!!.player }
+                device.pressMenu()
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("settings-nav:Playlists")?.hasFocus() == true }
+                scenario.onActivity { activity ->
+                    val panel = activity.window.decorView.findViewWithTag<SettingsPanel>("settings-panel")
+                    val help = panel.findViewWithTag<TextView>("settings-help")
+                    fun checkHelp() {
+                        // A white frame is the brightest possible video. Sample both ends of the actual panel gradient.
+                        val white = Bitmap.createBitmap(96, 2, Bitmap.Config.ARGB_8888)
+                        try {
+                            white.eraseColor(Color.WHITE)
+                            panel.background.constantState!!.newDrawable().mutate().apply {
+                                setBounds(0, 0, white.width, white.height); draw(Canvas(white))
+                            }
+                            val minimum = listOf(0, white.width - 1).minOf {
+                                androidx.core.graphics.ColorUtils.calculateContrast(help.currentTextColor, white.getPixel(it, 0))
+                            }
+                            android.util.Log.i("SpareTest", "Settings help on white, opacity=${store.guideOpacity}, contrast=$minimum")
+                            assertTrue("Help contrast $minimum at Guide opacity ${store.guideOpacity}", minimum >= 4.5)
+                        } finally { white.recycle() }
+                    }
+                    checkHelp()
+                    // Skip four intermediate sections, then enter the last one before its deferred render.
+                    val now = android.os.SystemClock.uptimeMillis()
+                    repeat(5) { panel.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN, it)) }
+                    panel.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_DOWN))
+                    assertTrue(panel.findViewWithTag<View>("settings-nav:Guide").hasFocus())
+                    assertEquals("Playlists", panel.findViewWithTag<TextView>("settings-page-title").text.toString())
+                    panel.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT))
+                    panel.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_RIGHT))
+                    panel.focusOption("Fast scrolling")
+                    val row = panel.findViewWithTag<SettingsRow>("settings-option:Fast scrolling")
+                    assertTrue(row.isFocused)
+                    assertTrue(help.text.contains("speeds up"))
+                    assertTrue(androidx.core.graphics.ColorUtils.calculateContrast(row.title.currentTextColor, GuideTheme.current.accent) >= 4.5)
+
+                    val applyTheme = MainActivity::class.java.getDeclaredMethod("applyTheme").apply { isAccessible = true }
+                    store.themeStyle = "Cinema"; store.customBackground = 0xFFFFFF
+                    for (opacity in listOf(0, -1, 90, 100)) {
+                        store.guideOpacity = opacity; applyTheme.invoke(activity)
+                        checkHelp()
+                        assertEquals(opacity, store.guideOpacity)
+                        if (opacity >= 0) assertEquals(opacity * 255 / 100, Color.alpha(GuideTheme.guideBackground(opacity).colors!!.first()))
+                        assertTrue("Repainting keeps the active option", row.isFocused)
+                    }
+                    panel.selectSetting("Theme")
+                    val advanced = panel.findViewWithTag<TextView>("theme-mode:Advanced")
+                    assertTrue(advanced.requestFocus())
+                    assertEquals("Editor and app use the same ink", GuideTheme.focusText, advanced.currentTextColor)
+                    assertTrue(panel.findViewWithTag<View>("theme-tab:Look").requestFocus())
+                    assertTrue("The active mode stays marked after focus leaves", advanced.isSelected)
+                    assertEquals("A dim accent would disappear against the tab", Color.WHITE, advanced.currentTextColor)
+                }
+                device.pressBack()
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("settings-nav:Theme")?.hasFocus() == true }
+                leaveSettings(scenario)
+                scenario.onActivity { assertSame(player, find<PlayerView>(it.window.decorView)!!.player); assertTrue(player!!.isPlaying) }
+            } } finally { store.saveSources(emptyList()); store.removeCache(source) }
+        }
+    }
+
+    @Test fun themeStudioHintsFitWhenSystemTextIsLarge() {
+        instrumentation.runOnMainSync {
+            for (scale in listOf(1f, 1.3f, 1.5f)) {
+                val config = android.content.res.Configuration(context.resources.configuration).apply { fontScale = scale }
+                val large = context.createConfigurationContext(config)
+                val density = large.resources.displayMetrics.density
+                fun spec(dp: Int) = View.MeasureSpec.makeMeasureSpec((dp * density).toInt(), View.MeasureSpec.EXACTLY)
+                val editor = ThemeEditor(large, store, {}, {})
+                fun checkHint() {
+                    editor.measure(spec(600), spec(390))
+                    editor.layout(0, 0, editor.measuredWidth, editor.measuredHeight)
+                    val hint = editor.findViewWithTag<TextView>("theme-hint")
+                    val required = hint.layout.height + hint.compoundPaddingTop + hint.compoundPaddingBottom
+                    assertTrue("At $scale, '${hint.text}' needs ${required}px and has ${hint.height}px", required <= hint.height)
+                    assertTrue("The hint fits below the scrollable controls", hint.bottom <= editor.height)
+                }
+                checkHint()
+                for (preset in ThemePresets.all) {
+                    val row = editor.findViewWithTag<TextView>("theme-preset:${preset.name}")
+                    assertTrue("Show the complete ${preset.name} description at $scale", row.layout.lineCount <= row.maxLines && row.layout.height <= row.height)
+                }
+                editor.findViewWithTag<View>("theme-mode:Advanced").performClick()
+                checkHint()
+            }
+        }
+    }
+
+    @Test fun focusedLabelsRemainReadableOnEveryPaletteAndCustomAccents() {
+        fun checkInk(palette: GuideTheme.Palette) {
+            val ratio = androidx.core.graphics.ColorUtils.calculateContrast(palette.focusText, palette.accent)
+            assertTrue("Low contrast on ${palette.name} ($ratio)", ratio >= 4.5)
+        }
+        GuideTheme.palettes.forEach(::checkInk)
+        val base = GuideTheme.palettes.first()
+        for (grey in 0..255) checkInk(base.copy(name = "Grey $grey", accent = Color.rgb(grey, grey, grey)))
+    }
+
     @Test fun twoPaneSettingsKeepsFullscreenVideoAndLauncherUsesWordmarkBanner() {
         FixtureServer().use { server ->
             val source = Source(name = "Settings fixture", kind = "m3u", url = "${server.base}/playlist.m3u", allowHttp = true)
@@ -8090,7 +8196,20 @@ class SpareDeviceTest {
                 waitFor(scenario) { GuideTheme.style == "Glass" && GuideTheme.current.name == "Monochrome" }
                 device.waitForIdle(); device.takeScreenshot(File(context.getExternalFilesDir(null), "theme-presets.png"))
                 // Moving onto a preset previews it before OK applies it.
-                scenario.onActivity { it.window.decorView.findViewWithTag<View>("theme-preset:Lagoon").requestFocus() }
+                scenario.onActivity { activity ->
+                    fun preset(name: String) = activity.window.decorView.findViewWithTag<TextView>("theme-preset:$name")
+                    val stops = listOf("Classic", "Midnight", "Arena", "Lagoon")
+                    val untouched = ThemePresets.all.filter { it.name !in stops }.map { preset(it.name) }
+                    val marks = untouched.map { it.compoundDrawables[2] }
+                    var replacements = 0
+                    stops.forEach { name ->
+                        assertTrue(preset(name).requestFocus())
+                        replacements += untouched.indices.count { untouched[it].compoundDrawables[2] !== marks[it] }
+                    }
+                    assertEquals("Browsing must not rebuild unrelated radio marks", 0, replacements)
+                    assertTrue("Previewing preserves the applied preset", preset("Glass").contentDescription.contains(", applied"))
+                    assertEquals("Monochrome", store.theme)
+                }
                 device.waitForIdle(); device.takeScreenshot(File(context.getExternalFilesDir(null), "theme-preset-preview.png"))
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("theme-mode:Advanced").requestFocus() }
                 device.pressDPadDown(); waitFor(scenario) { it.window.decorView.findViewWithTag<View>("theme-tab:Look")?.hasFocus() == true }

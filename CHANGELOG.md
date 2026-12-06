@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.76.5 — 2026-12-06
+
+- Settings keeps help text readable over bright video while preserving the Guide’s opacity setting.
+- Focused labels and icons use the higher-contrast text color for each accent. Theme studio uses the same rule for previews and keeps the selected tab visible.
+- Theme preset descriptions and remote hints fit larger text. Moving between presets leaves the other rows intact.
+
 ## 0.76.4 — 2026-12-06
 
 - Library restores interrupted artwork when returning to unchanged rows, leaving loaded cards and the remote selection in place.

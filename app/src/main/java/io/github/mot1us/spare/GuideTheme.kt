@@ -56,7 +56,10 @@ object Motion {
 
 object GuideTheme {
     /** [on]: what marks a setting as on, told apart from the [accent] the cursor and the rest of the theme use (owner, 2026-12-02). */
-    data class Palette(val name: String, val accent: Int, val background: Int, val on: Int)
+    data class Palette(val name: String, val accent: Int, val background: Int, val on: Int) {
+        // A palette is immutable. Reuse its ink across Guide draws and repeated remote moves.
+        val focusText: Int by lazy(LazyThreadSafetyMode.NONE) { contrastingInk(accent) }
+    }
     val palettes = listOf(
         Palette("Monochrome", Color.WHITE, 0x000B1018, 0xFF6EDC9A.toInt()),
         Palette("Ocean", 0xFF90CAFF.toInt(), 0x00091325, 0xFF6FE3B4.toInt()),
@@ -118,9 +121,12 @@ object GuideTheme {
         rowHeightDp = rowHeight.coerceIn(28, 44); rowGapDp = rowGap.coerceIn(2, 8); textScale = textPercent.coerceIn(85, 120) / 100f
     }
     /** Background is a tint on a dark TV surface so arbitrary colors retain readable white type. */
-    fun panelTint(rgb: Int): Int {
-        var color = rgb or 0xFF000000.toInt()
-        repeat(12) { if (Color.luminance(color) > .10f) color = Color.rgb((Color.red(color) * .82f).toInt(), (Color.green(color) * .82f).toInt(), (Color.blue(color) * .82f).toInt()) }
+    fun panelTint(rgb: Int, maxLuminance: Float = .10f): Int {
+        var color = rgb or Color.BLACK
+        repeat(12) {
+            if (Color.luminance(color) <= maxLuminance) return color and 0xFFFFFF
+            color = Color.rgb((Color.red(color) * .82f).toInt(), (Color.green(color) * .82f).toInt(), (Color.blue(color) * .82f).toInt())
+        }
         return color and 0xFFFFFF
     }
     private fun stroke(density: Float, default: Int = 1) = (density * (if (customBorder >= 0) customBorder else default)).toInt().coerceAtLeast(0)
@@ -153,7 +159,18 @@ object GuideTheme {
         "Flat", "Soft" -> intArrayOf(current.background or 0xF6000000.toInt(), current.background or 0xE8000000.toInt())
         else -> intArrayOf(current.background or 0xF2000000.toInt(), current.background or 0xC9000000.toInt())
     })
-    val focusText get() = if (Color.luminance(current.accent) > .42f) Color.BLACK else Color.WHITE
+    /** Retain the theme's gradient and darker opacity choices. Even a white frame behind Settings
+     * must leave its light grey notes legible. The Guide itself still honours the full opacity range. */
+    fun settingsBackground(opacity: Int = -1) = guideBackground(opacity).apply {
+        val tint = panelTint(GuideTheme.current.background, maxLuminance = .02f)
+        colors = colors?.map { tint or (maxOf(210, Color.alpha(it)) shl 24) }?.toIntArray()
+    }
+    /** Compare black and white against the actual accent, including unapplied editor previews. */
+    fun contrastingInk(accent: Int): Int {
+        val light = Color.luminance(accent) + .05f
+        return if (light / .05f >= 1.05f / light) Color.BLACK else Color.WHITE
+    }
+    val focusText get() = current.focusText
     fun ink() = ColorStateList(arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()), intArrayOf(focusText, Color.WHITE))
     /**
      * A card's banner: across the card's top edge, its top corners rounded like the card's (less the card's border) so

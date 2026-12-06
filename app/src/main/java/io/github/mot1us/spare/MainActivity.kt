@@ -4872,7 +4872,7 @@ class MainActivity : Activity() {
         val panel = existing ?: SettingsPanel(this, ::renderSettingsPage, ::closeSettings).also { settingsPanel = it; it.setPadding(dp(if (store.hiddenDock) 28 else DOCK_INSET_DP), dp(24), dp(24), dp(24)); it.leaveNavigation = { settingsButton.requestFocus() }; root.addView(it, FrameLayout.LayoutParams(-1, -1)) }
         root.bringChildToFront(panel)
         showNavigation("settings")
-        panel.background = GuideTheme.guideBackground(store.guideOpacity)
+        panel.background = GuideTheme.settingsBackground(store.guideOpacity)
         panel.open(listOf("Playlists", "Servers", "Local channels", "Playback", "Theme", "Guide", "Categories", "Sports", "Updates", "About Spare", "Open-source licenses", "Exit Spare"))
         syncScoreStrip()
     }
@@ -5345,7 +5345,7 @@ class MainActivity : Activity() {
         playbackLoading.useNostalgia(nostalgia, accent)
         loadingBar.useNostalgia(nostalgia, accent)
         sportsPanel.nostalgiaLoading(nostalgia)
-        settingsPanel?.background = GuideTheme.guideBackground(store.guideOpacity)
+        settingsPanel?.background = GuideTheme.settingsBackground(store.guideOpacity)
         if (::scoreStrip.isInitialized) scoreStrip.appearance()
         if (::searchPanel.isInitialized) searchPanel.appearance(store.guideOpacity)
         if (::vodStartPanel.isInitialized) vodStartPanel.appearance()

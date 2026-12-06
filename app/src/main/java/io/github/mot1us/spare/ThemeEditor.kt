@@ -20,6 +20,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import io.github.mot1us.spare.GuideTheme.contrastingInk
 import java.util.Locale
 
 /** A bounded, remote-first editor. Preview changes do not touch playback. */
@@ -50,7 +51,7 @@ class ThemeEditor(context: Context, private val store: SecureStore, private val 
         listOf("Presets", "Advanced").forEachIndexed { index, title ->
             val mode = text(title, 14f).apply {
                 tag = "theme-mode:$title"; gravity = Gravity.CENTER; isFocusableInTouchMode = true; isClickable = true
-                setOnFocusChangeListener { _, active -> if (active) selectMode(title == "Advanced"); refreshPreview() }
+                setOnFocusChangeListener { _, active -> if (active) selectMode(title == "Advanced"); paintTabs() }
                 setOnClickListener { selectMode(title == "Advanced"); if (advanced) tabs[page]?.requestFocus() else controls.firstOrNull()?.requestFocus() }
                 setOnKeyListener { _, key, event -> when (key) {
                     KeyEvent.KEYCODE_DPAD_LEFT -> { if (event.action == KeyEvent.ACTION_DOWN) { if (index == 0) leave() else modes["Presets"]?.requestFocus() }; true }
@@ -67,7 +68,7 @@ class ThemeEditor(context: Context, private val store: SecureStore, private val 
         pages.forEachIndexed { index, title ->
             val tab = text(title, 12f).apply {
                 tag = "theme-tab:$title"; gravity = Gravity.CENTER; isFocusableInTouchMode = true; isClickable = true
-                setOnFocusChangeListener { _, active -> if (active) selectPage(title); refreshPreview() }
+                setOnFocusChangeListener { _, active -> if (active) selectPage(title); paintTabs() }
                 setOnClickListener { selectPage(title); controls.firstOrNull()?.requestFocus() }
                 setOnKeyListener { _, key, event -> when (key) {
                     KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
@@ -87,7 +88,10 @@ class ThemeEditor(context: Context, private val store: SecureStore, private val 
         editor.addView(tabRow, LayoutParams(-1, dp(38)))
         // Scrolls with the remote: the preset list and Advanced pages can be longer than the screen.
         editor.addView(ScrollView(context).apply { isVerticalScrollBarEnabled = false; isFillViewport = true; addView(rows, LayoutParams(-1, -2)) }, LayoutParams(-1, 0, 1f).apply { topMargin = dp(10) })
-        editor.addView(help.apply { textSize = 10f; setTextColor(0xFFBAC8DC.toInt()); setPadding(dp(6), dp(4), 0, 0) }, LayoutParams(-1, dp(32)))
+        editor.addView(help.apply {
+            tag = "theme-hint"; textSize = 10f; setTextColor(0xFFBAC8DC.toInt())
+            minimumHeight = dp(32); setPadding(dp(6), dp(4), 0, dp(4))
+        }, LayoutParams(-1, -2))
         addView(editor, LayoutParams(0, -1, 1.1f))
         addView(preview, LayoutParams(0, -1, 1f).apply { leftMargin = dp(16) })
         selectMode(false)
@@ -105,13 +109,16 @@ class ThemeEditor(context: Context, private val store: SecureStore, private val 
         if (advanced == next && controls.isNotEmpty()) return
         previewPreset = null
         advanced = next; tabRow.visibility = if (advanced) VISIBLE else GONE
-        help.text = if (advanced) "← → adjust · OK next · Saved automatically" else "OK applies a preset · Advanced keeps every individual control"
+        help.text = if (advanced) "← → adjust · OK next · Saved automatically" else "OK applies a preset · Advanced shows more options"
         if (advanced) selectPage(page, true) else {
             controls.clear(); updates.clear(); rows.removeAllViews()
             presets.forEach { preset ->
                 val row = action("${preset.name}\n${preset.description}") {
                     ThemePresets.apply(store, preset)
-                }.apply { tag = "theme-preset:${preset.name}"; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), 0, dp(8), 0); maxLines = 2 }
+                }.apply {
+                    tag = "theme-preset:${preset.name}"; gravity = Gravity.CENTER_VERTICAL
+                    minimumHeight = dp(43); setPadding(dp(12), dp(3), dp(8), dp(3))
+                }
                 // Two-tone chip: the palette's background with its accent, so each preset's mood shows before applying it.
                 val colors = GuideTheme.palettes.first { it.name == preset.palette }
                 val swatch = android.graphics.drawable.LayerDrawable(arrayOf(
@@ -121,24 +128,28 @@ class ThemeEditor(context: Context, private val store: SecureStore, private val 
                 }
                 row.compoundDrawablePadding = dp(12)
                 // The applied preset carries the filled radio mark, as in the other settings; focus repaints it in its own ink.
-                fun mark() {
+                fun mark(applied: Boolean) {
                     val ink = contrastingInk(accent())
-                    val applied = ThemePresets.applied(store, preset)
                     val radio = android.graphics.drawable.LayerDrawable(arrayOf(
                         GradientDrawable().apply { shape = GradientDrawable.OVAL; if (applied) setColor(GuideTheme.on); if (row.hasFocus()) setStroke(dp(2), ink) else if (!applied) setStroke(dp(2), SettingsMark.OFF) },
                         GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(if (applied) SettingsMark.KNOB else Color.TRANSPARENT) })).apply { setLayerInset(1, dp(6), dp(6), dp(6), dp(6)); setBounds(0, 0, dp(20), dp(20)) }
                     row.setCompoundDrawables(swatch, null, radio, null)
                 }
-                mark()
                 val focus = row.onFocusChangeListener
-                row.setOnFocusChangeListener { view, active -> focus?.onFocusChange(view, active); mark(); previewPreset = if (active) preset else previewPreset?.takeUnless { it == preset }; refreshPreview() }
+                row.setOnFocusChangeListener { view, active ->
+                    // Browsing changes just the two focused rows and the preview. Repainting every
+                    // preset here used to rebuild all of their marks and remeasure all descriptions.
+                    previewPreset = if (active) preset else previewPreset?.takeUnless { it == preset }
+                    focus?.onFocusChange(view, active)
+                    mark(ThemePresets.applied(store, preset))
+                    paintTabs(); preview.invalidate()
+                }
                 updates.add {
                     val selected = ThemePresets.applied(store, preset)
-                    row.text = "${preset.name}\n${preset.description}"
-                    row.background = controlBackground(row.hasFocus()); mark()
+                    mark(selected)
                     row.contentDescription = "${preset.name}, ${preset.description}${if (selected) ", applied" else ""}. OK to apply."
                 }
-                rows.addView(row, LayoutParams(-1, dp(43)).apply { bottomMargin = dp(4) })
+                rows.addView(row, LayoutParams(-1, -2).apply { bottomMargin = dp(4) })
             }
             refreshPreview()
         }
@@ -280,18 +291,29 @@ class ThemeEditor(context: Context, private val store: SecureStore, private val 
         store.nostalgiaLoading = false; store.navigationAnimation = Motion.styles.first(); store.navigationSpeed = "Normal"; Motion.use(store.navigationAnimation, store.navigationSpeed)
     }
     fun refreshPreview() {
-        modes.forEach { (name, view) ->
-            val selected = advanced == (name == "Advanced")
-            view.isSelected = selected; view.background = controlBackground(view.hasFocus()).apply { if (selected && !view.hasFocus()) setStroke(dp(1).coerceAtLeast(1), accent()) }
-            view.setTextColor(if (view.hasFocus()) contrastingInk(accent()) else if (selected) accent() else Color.WHITE)
+        paintTabs()
+        updates.forEach { it() }
+        preview.invalidate()
+    }
+    private fun paintTabs() {
+        val accent = accent()
+        // A dark custom accent can disappear as lettering on an unfocused tab. Keep the outline
+        // and bold label distinct from the solid fill that follows the remote.
+        val selectedInk = if (Color.luminance(accent) < .5f) Color.WHITE else accent
+        fun paintTab(view: TextView, selected: Boolean) {
+            val focused = view.hasFocus()
+            view.isSelected = selected
+            view.background = controlBackground(focused).apply {
+                if (selected && !focused) setStroke(dp(1).coerceAtLeast(1), selectedInk)
+            }
+            view.setTextColor(if (focused) contrastingInk(accent) else if (selected) selectedInk else Color.WHITE)
             view.typeface = AppFont.faceFor(store.font, selected)
         }
-        tabs.forEach { (title, tab) ->
-            tab.isSelected = title == page; tab.background = controlBackground(tab.hasFocus()).apply { if (title == page && !tab.hasFocus()) setStroke(dp(1).coerceAtLeast(1), accent()) }
-            tab.setTextColor(if (tab.hasFocus()) contrastingInk(accent()) else if (title == page) accent() else Color.WHITE); tab.typeface = AppFont.faceFor(store.font, title == page)
+        modes.forEach { (name, view) -> paintTab(view, advanced == (name == "Advanced")) }
+        if (advanced) tabs.forEach { (title, tab) ->
+            paintTab(tab, title == page)
             tab.contentDescription = "$title tab${if (title == page) ", selected" else ""}"
         }
-        updates.forEach { it() }; preview.invalidate()
     }
     private fun hexValue(value: Int) = String.format(Locale.US, "%06X", value and 0xFFFFFF)
     private fun colorValue(value: Int, automatic: Int) = if (value == automatic) "Palette" else "#${hexValue(value)}"
@@ -312,7 +334,6 @@ class ThemeEditor(context: Context, private val store: SecureStore, private val 
     private fun backgroundColor() = (if (store.customBackground >= 0) GuideTheme.panelTint(store.customBackground) else palette().background) or 0xFF000000.toInt()
     private fun radius() = if (cornerValue() >= 0) cornerValue().toFloat() else when (styleName()) { "Soft" -> 14f; "Rounded" -> 20f; "Broadcast" -> 2f; "Glass" -> 6f; "Outline" -> 3f; "Cinema" -> 8f; else -> 0f }
     private fun border() = if (borderValue() >= 0) borderValue().toFloat() else when (styleName()) { "Nostalgia" -> 2f; "Flat", "Soft", "Cinema" -> 0f; else -> 1f }
-    private fun contrastingInk(color: Int): Int = if ((Color.red(color) * 299 + Color.green(color) * 587 + Color.blue(color) * 114) / 1000 >= 145) Color.BLACK else Color.WHITE
     private fun controlBackground(active: Boolean) = GradientDrawable().apply {
         setColor(if (active) accent() else 0x66313C4B); cornerRadius = dp(6).toFloat()
         setStroke(dp(1).coerceAtLeast(1), if (active) accent() else 0x334F657C)
