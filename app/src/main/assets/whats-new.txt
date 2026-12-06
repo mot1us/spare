@@ -3,6 +3,11 @@
 # "New: …" for something added, "Fixed: …" for a bug fix. Plain words, no technical detail.
 # scripts/version.py fails if the current version has no entry here.
 
+## 0.76.6
+New: A speaker shows which multiview pane has audio, even while you use the buttons.
+Fixed: Pressing Up at the top and errors in another pane keep your selection in place.
+Fixed: Multiview shows when the main channel is buffering and clears the message when it resumes.
+
 ## 0.76.5
 Fixed: Settings help stays readable when a bright scene plays behind it.
 Fixed: Highlighted text and icons are easier to read with colorful themes and custom colors.

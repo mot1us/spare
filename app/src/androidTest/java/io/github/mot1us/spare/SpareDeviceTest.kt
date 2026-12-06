@@ -6046,6 +6046,134 @@ class SpareDeviceTest {
             }
         }
     }
+    private fun withMultiviewPair(failing: Boolean = false, test: (ActivityScenario<MainActivity>, Player, Player) -> Unit) {
+        FixtureServer(channelCount = 2, missingStatus = if (failing) 403 else 0, parallelClients = true).use { server ->
+            val source = Source(name = "Multiview fixture", kind = "m3u", url = "${server.base}/playlist.m3u", allowHttp = true)
+            val name = "Regional Sports · " + "Live match coverage ".repeat(10)
+            val path = if (failing) "/live/test/test-secret/2.ts" else "/channel2.mp4"
+            val channels = listOf(Channel("mv:1", name, "Sports", "${server.base}/channel1.mp4"),
+                Channel("mv:2", name, "Sports", server.base + path))
+            store.saveSources(listOf(source)); store.active = source.id
+            store.cache(source, Guide(channels, emptyMap())); store.markPlaylistRefreshed(source)
+            try { ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.let { p -> p.repeatMode = Player.REPEAT_MODE_ONE; p.isPlaying } == true }
+                lateinit var main: Player
+                lateinit var extra: Player
+                scenario.onActivity { activity ->
+                    val root = activity.window.decorView
+                    main = find<PlayerView>(root)!!.player!!
+                    MainActivity::class.java.getDeclaredMethod("startMultiview", Channel::class.java).apply { isAccessible = true }
+                        .invoke(activity, channels.last().copy(playlistId = source.id))
+                    extra = root.findViewWithTag<PlayerView>("multiview-second").player!!
+                    if (failing) {
+                        root.findViewWithTag<View>("multiview-tile:0").requestFocus()
+                        root.findViewWithTag<View>("multiview-add-channel").requestFocus()
+                    } else {
+                        extra.repeatMode = Player.REPEAT_MODE_ONE
+                        root.findViewWithTag<View>("multiview-tile:1").requestFocus()
+                    }
+                }
+                waitFor(scenario) { if (failing) extra.playerError != null else extra.isPlaying }
+                test(scenario, main, extra)
+            } } finally { store.saveSources(emptyList()); store.removeCache(source) }
+        }
+    }
+
+    @Test fun multiviewHoldingUpAtTheTopRightKeepsThatPaneAndItsAudio() = withMultiviewPair { scenario, main, extra ->
+        scenario.onActivity { activity ->
+            val right = activity.window.decorView.findViewWithTag<View>("multiview-tile:1")
+            assertTrue(right.requestFocus())
+            val now = android.os.SystemClock.uptimeMillis()
+            repeat(16) { activity.dispatchKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_UP, it)) }
+            activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_UP))
+            assertTrue("Up at the top must stay in its column. Focus=${activity.currentFocus?.tag}, volumes=${main.volume},${extra.volume}", right.isFocused)
+            assertEquals(0f, main.volume, 0f); assertEquals(1f, extra.volume, 0f)
+        }
+    }
+
+    @Test fun multiviewIdentifiesAudioForDuplicateChannelsAndEmptyTiles() = withMultiviewPair { scenario, main, extra ->
+        fun assertRoute(activity: MainActivity, index: Int) {
+            val root = activity.window.decorView
+            listOf(main, extra).forEachIndexed { i, player ->
+                assertEquals("Only the chosen stream has volume", i == index, player.volume > 0f)
+                assertEquals("The audio marker must follow volume on pane $i", i == index,
+                    root.findViewWithTag<View>("multiview-audio:$i")?.isShown == true)
+                assertEquals("A screen reader can identify the audio pane", i == index,
+                    root.findViewWithTag<View>("multiview-tile:$i").contentDescription.contains("Audio selected"))
+            }
+        }
+        scenario.onActivity { it.window.decorView.findViewWithTag<View>("multiview-tile:1").requestFocus() }
+        device.pressDPadDown()
+        waitFor(scenario) { it.window.decorView.findViewWithTag<View>("multiview-add-game").isFocused }
+        device.waitForIdle(); device.takeScreenshot(File(context.getExternalFilesDir(null), "multiview-actions.png"))
+        scenario.onActivity { activity ->
+            assertRoute(activity, 1)
+            val root = activity.window.decorView
+            val status = root.findViewWithTag<TextView>("multiview-status")
+            assertTrue(status.text.contains("View 2"))
+            assertTrue("A long channel name stays on one line", status.lineCount == 1 && status.layout.getEllipsisCount(0) > 0)
+            assertTrue(root.findViewWithTag<TextView>("multiview-hint").text.contains("Back"))
+            root.findViewWithTag<View>("multiview-four-up").performClick()
+        }
+        waitFor(scenario) { it.window.decorView.findViewWithTag<View>("multiview-tile:1")?.isFocused == true }
+        device.pressDPadDown()
+        waitFor(scenario) { it.window.decorView.findViewWithTag<View>("multiview-tile:3")?.isFocused == true }
+        scenario.onActivity { activity ->
+            val empty = activity.currentFocus!!
+            assertTrue(empty.contentDescription.contains("add a channel"))
+            assertFalse(empty.contentDescription.contains("full screen"))
+            assertFalse(activity.window.decorView.findViewWithTag<View>("multiview-audio:3")?.isShown == true)
+            assertRoute(activity, 1)
+        }
+        device.pressDPadUp(); device.pressDPadLeft()
+        scenario.onActivity { activity ->
+            assertRoute(activity, 0)
+            assertSame(extra, activity.window.decorView.findViewWithTag<PlayerView>("multiview-second").player)
+        }
+        device.pressBack()
+        waitFor(scenario) { it.window.decorView.findViewWithTag<View>("multiview-controls") == null && channelList(it)?.isShown == true }
+        scenario.onActivity { assertSame(main, find<PlayerView>(it.window.decorView)!!.player); assertEquals(1f, main.volume, 0f) }
+    }
+
+    @Test fun multiviewFollowsThePrimaryStreamThroughBufferingAndRecovery() {
+        FixtureServer(stalled = true, stallSeconds = 35).use { server ->
+            val source = Source(name = "Slow multiview fixture", kind = "m3u", url = "${server.base}/playlist.m3u", allowHttp = true)
+            store.saveSources(listOf(source)); store.active = source.id
+            try { ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.isPlaying == true }
+                lateinit var main: Player
+                lateinit var status: TextView
+                scenario.onActivity { activity ->
+                    main = find<PlayerView>(activity.window.decorView)!!.player!!
+                    val channel = MainActivity::class.java.getDeclaredField("current").apply { isAccessible = true }.get(activity) as Channel
+                    MainActivity::class.java.getDeclaredMethod("startMultiview", Channel::class.java).apply { isAccessible = true }.invoke(activity, channel)
+                    status = activity.window.decorView.findViewWithTag("multiview-status")
+                    activity.window.decorView.findViewWithTag<View>("multiview-add-game").requestFocus()
+                }
+                waitFor(scenario) { main.playbackState == Player.STATE_BUFFERING }
+                scenario.onActivity { assertTrue("The main pane stalled but the footer says '${status.text}'", status.text.contains("Buffering")) }
+                server.resumeStream.countDown()
+                waitFor(scenario) { main.isPlaying }
+                scenario.onActivity { activity ->
+                    assertFalse("The buffering label clears as playback resumes", status.text.contains("Buffering"))
+                    assertTrue(activity.window.decorView.findViewWithTag<View>("multiview-add-game").isFocused)
+                    assertTrue(activity.window.decorView.findViewWithTag<View>("multiview-audio:0").isShown)
+                    assertEquals(1, server.requests["/channel1.ts"])
+                }
+            } } finally { server.resumeStream.countDown(); store.saveSources(emptyList()); store.removeCache(source) }
+        }
+    }
+
+    @Test fun multiviewFailureInAnotherPaneKeepsTheFocusedControlAndPlayingView() = withMultiviewPair(failing = true) { scenario, main, extra ->
+        scenario.onActivity { activity ->
+            val root = activity.window.decorView
+            assertTrue("A failed stream stole focus from the toolbar: ${activity.currentFocus?.tag}", root.findViewWithTag<View>("multiview-add-channel").isFocused)
+            assertTrue(main.isPlaying); assertEquals(1f, main.volume, 0f); assertEquals(0f, extra.volume, 0f)
+            assertTrue(root.findViewWithTag<View>("multiview-error:1")?.isShown == true)
+            assertTrue(root.findViewWithTag<View>("multiview-audio:0")?.isShown == true)
+        }
+    }
+
     @Test fun sportsFindsFollowedGamesSelectsPreviewAndPreservesRemoteFocus() {
         FixtureServer(channelCount = 4).use { server ->
             val source = Source(name = "Sports fixture", kind = "m3u", url = "${server.base}/playlist.m3u", allowHttp = true)
@@ -6143,14 +6271,25 @@ class SpareDeviceTest {
                 scenario.onActivity { activity ->
                     val players = listOf(samePlayer!!) + listOf("multiview-second", "multiview-third", "multiview-fourth").map { activity.window.decorView.findViewWithTag<PlayerView>(it).player!! }
                     assertEquals(1, players.count { it.volume > 0f }); assertFalse(activity.window.decorView.findViewWithTag<View>("multiview-two-up").isEnabled)
-                    activity.window.decorView.findViewWithTag<View>("multiview-tile:0").requestFocus(); assertEquals(1f, samePlayer!!.volume, 0f)
-                    activity.window.decorView.findViewWithTag<View>("multiview-tile:3").requestFocus(); assertEquals(0f, samePlayer!!.volume, 0f)
+                    for (selected in listOf(0, 1, 2, 3)) {
+                        activity.window.decorView.findViewWithTag<View>("multiview-tile:$selected").requestFocus()
+                        players.forEachIndexed { i, player ->
+                            assertEquals("Only view $selected is routed for audio", if (i == selected) 1f else 0f, player.volume, 0f)
+                            assertEquals(i == selected, activity.window.decorView.findViewWithTag<View>("multiview-audio:$i").isShown)
+                        }
+                    }
                 }
+                device.waitForIdle()
                 device.takeScreenshot(File(context.getExternalFilesDir(null), "multiview.png"))
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("multiview-remove").performClick() }
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("multiview-fourth") == null }
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("multiview-tile:2").requestFocus(); it.window.decorView.findViewWithTag<View>("multiview-remove").performClick(); it.window.decorView.findViewWithTag<View>("multiview-two-up").performClick() }
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("multiview-third") == null && it.window.decorView.findViewWithTag<View>("multiview-two-up").isEnabled }
+                scenario.onActivity { activity ->
+                    assertEquals(1f, samePlayer!!.volume, 0f)
+                    assertTrue(activity.window.decorView.findViewWithTag<View>("multiview-audio:0").isShown)
+                    assertFalse(activity.window.decorView.findViewWithTag<View>("multiview-audio:1").isShown)
+                }
                 device.pressBack(); waitFor(scenario) { it.window.decorView.findViewWithTag<View>("multiview-second") == null && channelList(it)?.isShown == true }
                 scenario.onActivity { activity -> assertSame(samePlayer, find<PlayerView>(activity.window.decorView)!!.player); activity.window.decorView.findViewWithTag<View>("sports-mode").performClick() }
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("sports-panel").isShown }

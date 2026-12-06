@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.76.6 — 2026-12-06
+
+- Multiview marks the audio source on its pane. Long or identical channel names leave room for the remote hints.
+- Pressing Up on the top row keeps the same pane and audio. A failed stream shows its error in place without taking focus from another view or button.
+- The multiview footer follows buffering and recovery on the main stream.
+
 ## 0.76.5 — 2026-12-06
 
 - Settings keeps help text readable over bright video while preserving the Guide’s opacity setting.
