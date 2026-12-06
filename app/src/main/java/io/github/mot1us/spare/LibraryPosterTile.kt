@@ -70,10 +70,7 @@ internal class LibraryPosterTile(context: Context, private val artworkOnly: Bool
         setTextColor(0xFFE1E6EE.toInt())
         tag = "poster-placeholder"
     }
-    private val badge = if (artworkOnly) null else label(8f).apply {
-        setPadding(dp(5), dp(3), dp(5), dp(3)); setTextColor(Color.WHITE); typeface = AppFont.face(true)
-        setBackgroundColor(0xDB151C25.toInt())
-    }
+    private var badge: TextView? = null
     private val watchTitle = if (wide) label(13f).apply { setTextColor(Color.WHITE); tag = "watch-title" } else null
     private val watchDetail = if (wide) label(10.5f).apply { setTextColor(0xFFE2E8F0.toInt()); tag = "watch-caption" } else null
     private val watchProgress = if (wide) ProgressLine(context).apply { tag = "watch-progress" } else null
@@ -96,7 +93,6 @@ internal class LibraryPosterTile(context: Context, private val artworkOnly: Bool
             }
             addView(footer, FrameLayout.LayoutParams(-1, -1))
         }
-        badge?.let { addView(it, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply { topMargin = dp(4); marginStart = dp(4) }) }
     }
     private val title = if (artworkOnly) null else label(12f).apply { maxLines = 2 }
     private val detail = if (artworkOnly) null else label(9f)
@@ -223,9 +219,21 @@ internal class LibraryPosterTile(context: Context, private val artworkOnly: Bool
             text = content.subtitle
             visibility = if (content.subtitle.isBlank()) GONE else VISIBLE
         }
-        if (content.badge != previous?.badge) badge?.apply {
-            text = content.badge
-            visibility = if (content.badge.isBlank()) GONE else VISIBLE
+        if (content.badge != previous?.badge) {
+            // Most posters have no badge. Allocate its view only when a card actually needs one.
+            if (content.badge.isNotBlank() && badge == null) {
+                val chip = label(9f).apply {
+                    tag = "poster-badge"; typeface = AppFont.face(true)
+                    setPadding(dp(6), dp(3), dp(6), dp(3)); setTextColor(Color.WHITE)
+                    background = GradientDrawable().apply { cornerRadius = dp(4).toFloat(); setColor(0xED112237.toInt()) }
+                }
+                art.addView(chip, FrameLayout.LayoutParams(-2, -2, Gravity.TOP or Gravity.START).apply {
+                    topMargin = dp(5); marginStart = dp(5); marginEnd = dp(4)
+                })
+                badge = chip
+            }
+            badge?.text = content.badge
+            badge?.isVisible = content.badge.isNotBlank()
         }
         val sameArt = key == identity && previous?.poster == content.poster && http == boundHttp && decode == boundDecode
         identity = key; bound = content; boundHttp = http; boundDecode = decode

@@ -50,6 +50,13 @@ class SpareDeviceTest {
     private val device = UiDevice.getInstance(instrumentation)
     private val store = SecureStore(context)
 
+    // Non-voice scenarios type into Search without launching a system permission dialog or recording.
+    @Before fun useTypedSearch() { store.autoVoiceSearch = false }
+    private fun restoreVoiceDefault() {
+        context.getSharedPreferences("view-state", android.content.Context.MODE_PRIVATE)
+            .edit().remove("auto-voice-search").apply()
+    }
+
     @Before fun resetGuideStyle() { store.gamesBarHideSeconds = 8; store.onboarded = true; store.guideFastScroll = true; store.whatsNewSeen = BuildConfig.VERSION_NAME; store.navigationAnimation = "Instant"; store.navigationSpeed = "Normal"; Motion.use("Instant", "Normal"); store.resetScoreDelays(); store.guideAutoCategories = true; store.guideOpenFullscreen = true; store.guideLoopChannels = true; store.scoreOverlayPinned = false; store.scoreOverlayPosition = "Bottom"; store.sportsAutoFailover = false; store.sportsFailoverSeconds = 15; store.localLocation = ""; store.guideOpacity = -1; store.hideCompletedScores = false; store.hideLiveScores = false; store.sportsFollowedOnly = false; store.sportsAutoPlay = false; store.sportsLeagues = SportsLeagues.standard; store.sportsLastLeague = "NFL"; store.frameRateMatching = true; store.smallPreview = false; store.hiddenDock = false; store.theme = "Monochrome"; store.themeStyle = "Glass"; store.customAccent = 0; store.customBackground = -1; store.cornerRadius = -1; store.borderWidth = -1; store.guideTextScale = 100; store.guideRowHeight = 32; store.guideRowGap = 3; store.subtitleSize = "Small"; store.subtitleStyle = "Outline"; store.captions = false; store.followedTeams = emptySet(); store.sportsTeam = ""; store.clock24 = false; store.font = "Default"; store.librarySort = LibraryCatalog.SORT_PROVIDER; SportsDestinations.redZoneDay = { true } }
     // RedZone is offered only on Sundays; these tests treat every day as one unless they say otherwise.
     @org.junit.After fun restoreRedZoneDay() { SportsDestinations.redZoneDay = SportsDestinations::sunday }
@@ -1167,6 +1174,49 @@ class SpareDeviceTest {
         }
     }
 
+    @Test fun serverHomeLoadsGenreCatalogsAndRetriesEmptyRowsInPlace() {
+        FixtureServer(jellyfin = true, genreCatalogs = true, parallelClients = true, longVideo = true).use { server ->
+            val source = Source(name = "Local playlist", kind = "m3u", url = "${server.base}/playlist.m3u", allowHttp = true)
+            val media = Source(name = "Fixture", kind = Jellyfin.KIND, url = "${server.base}/jf", username = "u1", password = "fixture-token", allowHttp = true)
+            store.saveSources(listOf(source)); store.active = source.id; store.saveJellyfinServers(listOf(media))
+            fun shelf(a: MainActivity, id: String) = a.window.decorView.findViewWithTag<View>("library-shelf:jf-library:$id")
+            try { ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.isPlaying == true }
+                device.pressBack(); waitFor(scenario) { channelList(it)?.hasFocus() == true }
+                scenario.onActivity { it.window.decorView.findViewWithTag<View>("library").performClick() }
+                waitFor(scenario) { it.window.decorView.findViewWithTag<RecyclerView>("library-shelves")?.adapter?.itemCount == 7 }
+                fun scroll(row: Int) = scenario.onActivity { it.window.decorView.findViewWithTag<RecyclerView>("library-shelves").scrollToPosition(row) }
+                scroll(5)
+                waitFor(scenario) { a -> shelf(a, "movies")?.findViewWithTag<View>("library-item:jf:mv1")?.isShown == true }
+                scroll(6)
+                waitFor(scenario) { a ->
+                    shelf(a, "series")?.findViewWithTag<TextView>("library-shelf-more:jf-library:series")?.text?.contains("OK to retry") == true
+                }
+                scenario.onActivity { a -> shelf(a, "series")!!.findViewWithTag<View>("library-shelf-more:jf-library:series").requestFocus() }
+                device.pressDPadCenter()
+                waitFor(scenario) { a -> shelf(a, "series")?.findViewWithTag<View>("library-item:jf:s1")?.hasFocus() == true }
+                assertEquals("Retry reads just one failed catalog", 2, server.emptyReads.get())
+                assertEquals("The working row is left in place", 1, server.genreReads.get())
+                scenario.onActivity { a ->
+                    val show = shelf(a, "series")!!.findViewWithTag<View>("library-item:jf:s1")
+                    assertTrue("Next up also marks its series", show.contentDescription.contains("New episode"))
+                }
+                scroll(5)
+                waitFor(scenario) { a -> shelf(a, "movies")?.findViewWithTag<View>("library-shelf-more:jf-library:movies")?.isShown == true }
+                device.waitForIdle(); Thread.sleep(300)
+                device.takeScreenshot(File(context.getExternalFilesDir(null), "jellyfin-categories.png"))
+                scenario.onActivity { a -> shelf(a, "movies")!!.findViewWithTag<View>("library-shelf-more:jf-library:movies").performClick() }
+                waitFor(scenario) { a -> a.window.decorView.findViewWithTag<View>("library-source:1")?.isShown == true }
+                scenario.onActivity { a -> a.window.decorView.findViewWithTag<View>("library-source:1").apply {
+                    assertTrue(contentDescription.contains("Genre · Drama")); performClick()
+                } }
+                waitFor(scenario) { a -> a.window.decorView.findViewWithTag<View>("library-item:${media.id}:jf:drama")?.isShown == true }
+                device.pressBack()
+                waitFor(scenario) { a -> shelf(a, "movies")?.findViewWithTag<View>("library-item:jf:drama")?.isShown == true }
+            } } finally { store.saveSources(emptyList()); store.saveJellyfinServers(emptyList()); store.removeCache(source) }
+        }
+    }
+
     @Test fun aJellyfinServerHasItsOwnLibraryTabAndPlaybackIsReportedToIt() {
         FixtureServer(jellyfin = true, parallelClients = true, longVideo = true).use { server ->
             val source = Source(name = "Library fixture", kind = "xtream", url = server.base, username = "test", password = "test-secret", allowHttp = true)
@@ -1188,6 +1238,12 @@ class SpareDeviceTest {
                 // Continue watching, Next up, Coming up, Favorites and Recently watched from the server, then its movie library (Live TV is left out).
                 waitFor(scenario) { a -> listOf("jf-continue", "jf-next").all { a.window.decorView.findViewWithTag<View>("library-shelf:$it") != null } &&
                     a.window.decorView.findViewWithTag<RecyclerView>("library-shelves").adapter?.itemCount == 6 }
+                waitFor(scenario) { a ->
+                    val next = a.window.decorView.findViewWithTag<View>("library-shelf:jf-next")
+                    next?.findViewWithTag<TextView>("poster-badge")?.text == "New episode" &&
+                        next.findViewWithTag<View>("library-item:jf:e2")?.contentDescription?.contains("New episode") == true
+                }
+                device.waitForIdle()
                 device.takeScreenshot(File(context.getExternalFilesDir(null), "jellyfin-rows.png"))
                 // An episode that has not aired shows its day; OK opens its series.
                 scenario.onActivity { a -> a.window.decorView.findViewWithTag<RecyclerView>("library-shelves").scrollToPosition(2) }
@@ -1492,6 +1548,42 @@ class SpareDeviceTest {
                 // A series opened in Library has no source row.
                 scenario.onActivity { a -> assertFalse(a.window.decorView.findViewWithTag<View>("library-sources").isShown) }
             } } finally { store.saveSources(emptyList()); store.removeCache(main); store.removeCache(second) }
+        }
+    }
+
+    @Test fun focusedSearchPostersFitInsideBothEdgesOfTheGrid() {
+        FixtureServer(longVideo = true).use { server ->
+            val source = Source(name = "Poster grid", kind = "m3u", url = "${server.base}/playlist.m3u", allowHttp = true)
+            store.saveSources(listOf(source)); store.active = source.id
+            try { ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.isPlaying == true }
+                device.pressBack()
+                waitFor(scenario) { channelList(it)?.hasFocus() == true }
+                val cards = (0 until 14).map { i ->
+                    PlaylistSearchPoster("edge-$i", "movie", LibraryPosterTile.Content("Sample ${i + 1}", "2026", ""), false) {}
+                }
+                scenario.onActivity { a ->
+                    val panel = a.window.decorView.findViewWithTag<PlaylistSearchPanel>("playlist-search")
+                    panel.show("Sample"); panel.bringToFront()
+                    panel.submit("Sample", emptyList(), cards, false)
+                    panel.focusResults()
+                }
+                fun checkRing(index: Int) {
+                    waitFor(scenario) { a -> a.currentFocus?.let { it.tag == "search-result:edge-$index" && it.scaleX > 1.06f } == true }
+                    scenario.onActivity { a ->
+                        val tile = a.currentFocus!!
+                        val grid = tile.parent as RecyclerView
+                        val extra = tile.width * (tile.scaleX - 1f) / 2
+                        assertTrue("Left edge $index", tile.left - extra >= 0f)
+                        assertTrue("Right edge $index", tile.right + extra <= grid.width)
+                    }
+                    device.waitForIdle(); Thread.sleep(350)
+                    device.takeScreenshot(File(context.getExternalFilesDir(null), "search-edge-$index.png"))
+                }
+                checkRing(0)
+                repeat(PosterGridLayout.COLUMNS - 1) { device.pressDPadRight() }
+                checkRing(PosterGridLayout.COLUMNS - 1)
+            } } finally { store.saveSources(emptyList()); store.removeCache(source) }
         }
     }
 
@@ -3169,6 +3261,7 @@ class SpareDeviceTest {
     }
 
     @Test fun inlineSearchUsesNativeRecognitionAndKeepsFailedVoiceEditable() {
+        restoreVoiceDefault()
         assertTrue("Reset isolated voice fixture", device.executeShellCommand("run-as ${instrumentation.context.packageName} rm -f files/voice-first-result").isBlank())
         val previous = device.executeShellCommand("settings get secure voice_recognition_service").trim()
         device.executeShellCommand("settings put secure voice_recognition_service io.github.mot1us.spare.debug.test/io.github.mot1us.spare.FakeRecognitionService")
@@ -3186,11 +3279,21 @@ class SpareDeviceTest {
                     scenario.onActivity { attempt = find<PlayerView>(it.window.decorView)!!.player!!.currentMediaItem!!.mediaId; assertTrue(it.window.decorView.findViewWithTag<View>("search").requestFocus()) }
                     instrumentation.waitForIdleSync()
                     scenario.onActivity { assertTrue("Search icon must retain remote focus", it.window.decorView.findViewWithTag<View>("search").hasFocus()) }
-                    // Opening Search leaves the microphone off. Voice is a separate remote action.
+                    assertTrue("Voice is on by default", store.autoVoiceSearch)
+                    store.autoVoiceSearch = false
                     device.pressDPadCenter()
                     waitFor(scenario) { it.window.decorView.findViewWithTag<EditText>("guide-search-input")?.hasFocus() == true }
-                    scenario.onActivity { assertFalse(it.window.decorView.findViewWithTag<View>("guide-search-hint").isShown) }
-                    device.pressDPadRight(); device.pressDPadCenter()
+                    device.waitForIdle()
+                    scenario.onActivity {
+                        assertTrue(it.window.decorView.findViewWithTag<EditText>("guide-search-input").text.isEmpty())
+                        assertFalse(it.window.decorView.findViewWithTag<View>("guide-search-hint").isShown)
+                        assertTrue(it.window.decorView.findViewWithTag<View>("guide-search-voice").isShown)
+                    }
+                    device.pressBack()
+                    waitFor(scenario) { it.window.decorView.findViewWithTag<View>("search")?.requestFocus() == true }
+                    store.autoVoiceSearch = true
+                    // With microphone permission, one press of OK opens Search and listens.
+                    device.pressDPadCenter()
                     waitFor(scenario) { activity -> activity.window.decorView.findViewWithTag<EditText>("guide-search-input")?.text.toString() == "Channel 2" && channelList(activity)?.adapter?.itemCount == 1 && activity.window.decorView.findViewWithTag<RecyclerView>("playlist-search-results")?.hasFocus() == true }
                     assertEquals("Native speech must not launch a chooser/activity", 0, monitor.hits)
                     scenario.onActivity { assertEquals(attempt, find<PlayerView>(it.window.decorView)!!.player!!.currentMediaItem!!.mediaId); assertEquals(1f, find<PlayerView>(it.window.decorView)!!.player!!.volume, 0f) }
@@ -3439,6 +3542,7 @@ class SpareDeviceTest {
     }
 
     @Test fun guideBackHierarchyAndBrowsingPreferencesKeepFocusAndPlayback() {
+        restoreVoiceDefault()
         FixtureServer(channelCount = 8).use { server ->
             val source = Source(name = "Guide browsing", kind = "m3u", url = "${server.base}/playlist.m3u", allowHttp = true)
             store.saveSources(listOf(source)); store.active = source.id; store.hiddenDock = true
@@ -3465,7 +3569,11 @@ class SpareDeviceTest {
                 waitFor(scenario) { channelList(it)?.hasFocus() == true && (channelList(it)?.adapter as? GuideAdapter)?.channels?.all { c -> c.group == "Culture" } == true }
                 device.pressBack(); device.pressBack(); waitFor(scenario) { it.window.decorView.findViewWithTag<View>("guide-mode").hasFocus() }
                 device.pressBack(); waitFor(scenario) { channelList(it)?.isShown == false }
-                device.pressMenu(); activateSetting(scenario, "Switch categories on highlight"); activateSetting(scenario, "Open channels full screen"); activateSetting(scenario, "Loop guide channels")
+                device.pressMenu(); activateSetting(scenario, "Start voice search automatically")
+                assertFalse(store.autoVoiceSearch)
+                activateSetting(scenario, "Start voice search automatically")
+                assertTrue(store.autoVoiceSearch)
+                activateSetting(scenario, "Switch categories on highlight"); activateSetting(scenario, "Open channels full screen"); activateSetting(scenario, "Loop guide channels")
                 scenario.onActivity { assertFalse(store.guideAutoCategories); assertFalse(store.guideOpenFullscreen); assertFalse(store.guideLoopChannels) }
                 leaveSettings(scenario); device.pressBack(); waitFor(scenario) { channelList(it)?.hasFocus() == true }
                 device.pressBack(); waitFor(scenario) { it.window.decorView.findViewWithTag<RecyclerView>("guide-categories").hasFocus() }
@@ -7985,7 +8093,7 @@ class SpareDeviceTest {
     private fun activateSetting(scenario: ActivityScenario<MainActivity>, label: String) {
         val parent = when (label) {
             "Frame-rate matching", "Surround sound", "Audio track", "Subtitles", "Stream format", "Playback diagnostics", "Temporarily hidden channels" -> "Playback"
-            "Navigation dock", "Time format", "Switch categories on highlight", "Open channels full screen", "Loop guide channels" -> "Guide"
+            "Navigation dock", "Time format", "Switch categories on highlight", "Open channels full screen", "Loop guide channels", "Start voice search automatically" -> "Guide"
             "Category order" -> "Categories"
             else -> null
         }
@@ -8142,7 +8250,6 @@ class SpareDeviceTest {
                     MainActivity::class.java.getDeclaredMethod("selectGame", SportsGame::class.java, Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(activity, game, true)
                 }
                 waitFor(scenario) { playing!!.currentMediaItem?.localConfiguration?.uri?.port.toString() == second.base.substringAfterLast(':') && playing!!.isPlaying }
-                device.executeShellCommand("pm grant ${context.packageName} android.permission.RECORD_AUDIO")
                 scenario.onActivity { activity ->
                     assertSame(playing, find<PlayerView>(activity.window.decorView)!!.player)
                     assertFalse("Watch best starts the other provider full screen", channelList(activity)?.isShown == true)
@@ -9497,14 +9604,15 @@ class SpareDeviceTest {
         scenario.onActivity { result = find<PlayerView>(it.window.decorView)?.player?.currentMediaItem?.localConfiguration?.uri?.path }
         return result
     }
-    /** Search opens listening since 0.51.22; these tests type their query, so the microphone stops at once. */
     private fun openTypedSearch(scenario: ActivityScenario<MainActivity>, text: String) {
-        device.executeShellCommand("pm grant ${context.packageName} android.permission.RECORD_AUDIO")
         scenario.onActivity { openTypedSearch(it, text) }
     }
     private fun openTypedSearch(activity: MainActivity, text: String) {
-        MainActivity::class.java.getDeclaredMethod("searchWithQuery", String::class.java).apply { isAccessible = true }.invoke(activity, text)
-        (MainActivity::class.java.getDeclaredField("voiceInput").apply { isAccessible = true }.get(activity) as NativeVoiceInput).stop()
+        val root = activity.window.decorView
+        if (!root.findViewWithTag<EditText>("guide-search-input").isShown) {
+            assertTrue(root.findViewWithTag<View>("search").performClick())
+        }
+        root.findViewWithTag<EditText>("guide-search-input").setText(text)
     }
 
     /** A title's controls show as it starts; the first Back closes them, and only the next one leaves the title. */
@@ -9517,9 +9625,10 @@ class SpareDeviceTest {
     }
     private fun waitFor(scenario: ActivityScenario<MainActivity>, predicate: (MainActivity) -> Boolean) = waitFor(scenario, 20000, predicate)
     private fun waitFor(scenario: ActivityScenario<MainActivity>, timeout: Long, predicate: (MainActivity) -> Boolean) {
-        val deadline = System.currentTimeMillis() + timeout
+        // The emulator's wall clock can resync between a key press and the next frame.
+        val deadline = android.os.SystemClock.elapsedRealtime() + timeout
         val ready = AtomicBoolean()
-        while (System.currentTimeMillis() < deadline) {
+        while (android.os.SystemClock.elapsedRealtime() < deadline) {
             scenario.onActivity { ready.set(predicate(it)) }
             if (ready.get()) return
             Thread.sleep(100)
@@ -9634,7 +9743,9 @@ class SpareDeviceTest {
         /** Catch-up answers without a length, as an archive made on the fly: the player cannot seek in it. */
         private val unseekableArchive: Boolean = false,
         /** A Jellyfin server under /jf: Quick Connect, libraries, rows, a series, and a movie in three versions. */
-        private val jellyfin: Boolean = false) : AutoCloseable {
+        private val jellyfin: Boolean = false, private val genreCatalogs: Boolean = false) : AutoCloseable {
+        val genreReads = java.util.concurrent.atomic.AtomicInteger()
+        val emptyReads = java.util.concurrent.atomic.AtomicInteger()
         /** Every Jellyfin request ("POST /Sessions/Playing") with its JSON body, in order. */
         val jellyfinCalls = java.util.concurrent.ConcurrentLinkedQueue<Pair<String, String>>()
         private val quickConnectPolls = java.util.concurrent.atomic.AtomicInteger()
@@ -9656,6 +9767,18 @@ class SpareDeviceTest {
             // Approved on the second check, as if someone typed the code on a phone meanwhile.
             call == "/QuickConnect/Connect" -> """{"Authenticated":${quickConnectPolls.incrementAndGet() >= 2}}"""
             call == "/Users/AuthenticateWithQuickConnect" -> """{"AccessToken":"fixture-token","User":{"Id":"u1","Name":"viewer"}}"""
+            genreCatalogs && call == "/Users/u1/Views" -> """{"Items":[{"Id":"movies","Name":"TMDB Popular","CollectionType":"movies","aiostreams":{"genreRequired":true}},{"Id":"series","Name":"TMDB Popular","CollectionType":"tvshows"}]}"""
+            genreCatalogs && call == "/Genres" -> """{"Items":[{"Name":"All"},{"Name":"Drama"}]}"""
+            genreCatalogs && call == "/Users/u1/Items" && target.contains("ParentId=movies") -> {
+                if (target.contains("Genres=")) {
+                    genreReads.incrementAndGet()
+                    val movie = if (target.contains("Genres=Drama")) jellyfinItem("drama", "Movie", "A drama") else jellyfinMovie
+                    """{"Items":[$movie],"TotalRecordCount":1}"""
+                } else """{"Items":[],"TotalRecordCount":0}"""
+            }
+            genreCatalogs && call == "/Users/u1/Items" && target.contains("ParentId=series") ->
+                if (emptyReads.incrementAndGet() == 1) """{"Items":[],"TotalRecordCount":0}"""
+                else """{"Items":[$jellyfinSeries],"TotalRecordCount":1}"""
             call == "/Users/u1/Views" -> """{"Items":[{"Id":"lib1","Name":"Fixture Movies","CollectionType":"movies"},{"Id":"live","Name":"Live TV","CollectionType":"livetv"}]}"""
             call == "/Users/u1/Items/Resume" -> """{"Items":[$jellyfinMovie]}"""
             call == "/Shows/NextUp" -> """{"Items":[${jellyfinEpisode(2)}]}"""

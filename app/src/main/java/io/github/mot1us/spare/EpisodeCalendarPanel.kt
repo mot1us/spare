@@ -30,6 +30,13 @@ object EpisodeAirs {
     fun dateOnly(at: Long) = at % 86_400_000L == 0L
     fun day(at: Long, zone: ZoneId = ZoneId.systemDefault()): LocalDate =
         Instant.ofEpochMilli(at).atZone(if (dateOnly(at)) ZoneOffset.UTC else zone).toLocalDate()
+    /** A recently aired, unstarted Next up episode. Midnight UTC means a local calendar day. */
+    fun newlyAired(at: Long, now: Long, played: Boolean, progress: Long, zone: ZoneId = ZoneId.systemDefault()): Boolean {
+        if (played || progress > 0L || at <= 0L || !dateOnly(at) && at > now) return false
+        val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+        val age = today.toEpochDay() - day(at, zone).toEpochDay()
+        return age in 0L..6L
+    }
     fun time(at: Long, zone: ZoneId = ZoneId.systemDefault()): String =
         if (dateOnly(at)) "" else Instant.ofEpochMilli(at).atZone(zone).format(DateTimeFormatter.ofPattern("h:mm a"))
     /** "Mon, Dec 7" for the rows that name the day. */

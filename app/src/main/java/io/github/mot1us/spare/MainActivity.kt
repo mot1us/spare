@@ -1335,6 +1335,8 @@ class MainActivity : Activity() {
         root.addView(guidePanel, FrameLayout.LayoutParams(-1, -1))
         root.removeView(video); root.addView(video, FrameLayout.LayoutParams(-1, -1))
         guideSearch = GuideSearchBar(this, ::button, {
+            // A hardware keyboard and recent-search chips can change the field without opening the IME.
+            if (::voiceInput.isInitialized) voiceInput.stop()
             handler.removeCallbacks(filterSearch); handler.postDelayed(filterSearch, 150)
         }, ::voiceSearch, { voiceInput.stop(); voiceSearchPending = false }, { finishSearch(false) }, { finishSearch(true) })
         guidePanel.addView(guideSearch, LinearLayout.LayoutParams(-1, -2))
@@ -3032,7 +3034,7 @@ class MainActivity : Activity() {
                 else "OK Details    ${gamesBarHint()} Games    ← Last channel    Back Guide"); nowPlaying.reveal()
         handler.postDelayed(hideNowPlaying, 2800)
     }
-    private fun search() = searchWithQuery(query)
+    private fun search() = openSearch(query, fromLibrary = ::library.isInitialized && library.opened, listen = true)
     /** What a search result opened: Back from it returns to these results, on that result. */
     private data class SearchReturn(val query: String, val section: String, val kind: String, val result: String, val channel: String? = null)
     private var searchReturn: SearchReturn? = null
@@ -3045,12 +3047,10 @@ class MainActivity : Activity() {
     }
     private fun returnToSearch(back: SearchReturn) {
         searchReturn = null; library.leaveSearchEntry()
-        openSearch(back.query, fromLibrary = searchFromLibrary)
+        openSearch(back.query, fromLibrary = searchFromLibrary, listen = false)
         searchPanel.restore(back.section, back.kind, back.result)
     }
-    /** Search from the menu while Library is open also returns to Library. */
-    private fun searchWithQuery(initial: String) = openSearch(initial, fromLibrary = ::library.isInitialized && library.opened)
-    private fun openSearch(initial: String, fromLibrary: Boolean) {
+    private fun openSearch(initial: String, fromLibrary: Boolean, listen: Boolean = initial.isBlank()) {
         searchFromLibrary = fromLibrary
         if (vodRequest != null) closeVodStart(restore = false)
         hideSettings()
@@ -3065,6 +3065,11 @@ class MainActivity : Activity() {
         searchPanel.show(query); root.bringChildToFront(searchPanel); showNavigation("search")
         updatePlaylistSearch()
         guideSearch.message(""); guideSearch.input.requestFocus()
+        // Keep OK available for typing. Back from a result never starts another microphone session.
+        if (listen && started && store.autoVoiceSearch && android.speech.SpeechRecognizer.isRecognitionAvailable(this)) {
+            if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) voiceInput.start()
+            else if (!store.voicePermissionAsked) voiceSearch()
+        }
     }
     private fun watchVodFromBeginning() {
         val programme = current?.let { guide.at(it, System.currentTimeMillis()) } ?: return
@@ -3245,6 +3250,7 @@ class MainActivity : Activity() {
         if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             if (voiceSearchPending) return
             voiceSearchPending = true
+            store.voicePermissionAsked = true
             requestPermissions(arrayOf(android.Manifest.permission.RECORD_AUDIO), 1001)
         } else voiceInput.start()
     }
@@ -4955,6 +4961,11 @@ class MainActivity : Activity() {
                 panel.toggle("Loop guide channels", "The last channel wraps to the first. Off stops at either end.", { store.guideLoopChannels }) { store.guideLoopChannels = !store.guideLoopChannels }
                 panel.toggle("Fast scrolling", "Holding Up or Down speeds up after a second. Off moves one channel at a time.", { store.guideFastScroll }) { store.guideFastScroll = !store.guideFastScroll }
                 panel.toggle("Navigation sound", "A quiet tick as the cursor moves.", { store.navigationSound }) { store.navigationSound = !store.navigationSound }
+                panel.heading("Search")
+                panel.toggle("Start voice search automatically", "Listen when you open Search. Turn off to start with the text field and use Voice when you want it.", { store.autoVoiceSearch }) {
+                    store.autoVoiceSearch = !store.autoVoiceSearch
+                    if (store.autoVoiceSearch) store.voicePermissionAsked = false
+                }
                 panel.heading("Appearance")
                 open("Guide video", "Where the channel plays while the guide is open.", { if (store.smallPreview) "Small preview" else "Behind the guide" })
                 open("Navigation dock", "Whether the main menu stays on screen.", { if (store.hiddenDock) "Hidden" else "Always open" })
@@ -5633,6 +5644,7 @@ class MainActivity : Activity() {
         onboarding?.resume()
     }
     override fun onPause() {
+        if (::voiceInput.isInitialized) voiceInput.stop()
         versionPicker?.dismiss()
         handler.removeCallbacks(confirmPlayback)
         idleBrowse.pause()

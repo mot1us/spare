@@ -88,6 +88,82 @@ class JellyfinTest {
         assertTrue("jf:m320" in ids)
     }
 
+    @Test fun genreRequiredViewsKeepTheChosenFilterAndParentOnEveryPage() {
+        answers = { _, url -> when {
+            url.endsWith("/Views") -> """{"Items":[{"Id":"popular-m","Name":"Popular","Path":"/aiostreams/movie/tmdb","aiostreams":{"genreRequired":true}},{"Id":"popular-s","Name":"Popular","Path":"/aiostreams/series/tmdb","aiostreams":{"genreRequired":true}}]}"""
+            "/Genres?" in url -> """{"Items":[{"Name":"Action"},{"Name":"All genres"}]}"""
+            "Genres=All+genres" in url -> """{"Items":[{"Id":"show","Name":"Returned","Type":"Series"}],"TotalRecordCount":2}"""
+            else -> error("Unexpected catalog request")
+        } }
+        val views = Jellyfin.libraries(server)
+        assertEquals(listOf("Movies", "Series"), views.map { it.mediaLabel })
+        val first = Jellyfin.browse(server, views.last(), "", 0, 1)
+        assertEquals("jf:show", first.items.single().id)
+        assertEquals(listOf("All genres", "Action"), first.listing.genres)
+        assertTrue(first.more)
+        val last = Jellyfin.browse(server, views.last(), "", first.next, 1, first.listing)
+        assertFalse(last.more)
+        assertEquals(4, requests.size)
+        assertTrue(requests.drop(1).all { "ParentId=popular-s" in it.second })
+        assertTrue("StartIndex=1" in requests.last().second)
+    }
+
+    @Test fun anEmptyAddonPageCanUseItsOwnLatestFeedWithoutLosingTheTypeFilter() {
+        answers = { _, url ->
+            if ("/Items/Latest?" in url) """[{"Id":"f1","Type":"Movie","Name":"One"},{"Id":"s1","Type":"Series","Name":"Two"}]"""
+            else """{"Items":[],"TotalRecordCount":0}"""
+        }
+        val view = Jellyfin.Library("lib", "Top rated", "", addon = true)
+        val page = Jellyfin.browse(server, view, "series", 0, 30)
+        assertEquals("jf:s1", page.items.single().id)
+        assertTrue(page.listing.latest); assertFalse(page.more)
+        assertTrue(requests.all { "ParentId=lib" in it.second })
+        assertEquals(3, requests.size)
+        assertTrue(Jellyfin.browse(server, view.copy(addon = false), "", 0, 30).items.isEmpty())
+        assertEquals("Real empty Jellyfin folders stay empty", 4, requests.size)
+    }
+
+    @Test fun emptyLatestBodyStillAllowsTheCatalogsGenreListing() {
+        answers = { _, url -> when {
+            "/Items/Latest?" in url -> ""
+            "/Genres?" in url -> """{"Items":[{"Name":"Drama"}]}"""
+            "Genres=Drama" in url -> """{"Items":[{"Id":"drama","Type":"Series","Name":"Drama series"}]}"""
+            else -> """{"Items":[]}"""
+        } }
+        val view = Jellyfin.Library("collection", "Top rated", "tvshows", addon = true)
+        val page = Jellyfin.browse(server, view, "", 0, 30)
+        assertEquals("jf:drama", page.items.single().id)
+        assertEquals("Drama", page.listing.genre)
+        assertTrue(requests.all { "ParentId=collection" in it.second })
+    }
+
+    @Test fun addonPagesNeverProbePastAnAccessErrorOrTheEndOfACatalog() {
+        val view = Jellyfin.Library("catalog", "Catalog", "movies", addon = true)
+        answers = { _, _ -> throw HttpFailure(403) }
+        assertEquals(403, (runCatching { Jellyfin.browse(server, view, "", 0, 30) }.exceptionOrNull() as HttpFailure).status)
+        assertEquals(1, requests.size)
+        answers = { _, _ -> """{"Items":[]}""" }
+        assertFalse(Jellyfin.browse(server, view, "", 30, 30).more)
+        assertEquals(2, requests.size)
+    }
+
+    @Test fun newEpisodeBadgesUseLocalAirDaysAndExcludeWatchedFutureAndStartedEpisodes() {
+        val zone = java.time.ZoneId.of("America/Los_Angeles")
+        val now = java.time.Instant.parse("2026-12-06T03:00:00Z").toEpochMilli()
+        val today = java.time.Instant.parse("2026-12-05T00:00:00Z").toEpochMilli()
+        val day = 86400000L
+        assertTrue(EpisodeAirs.newlyAired(today, now, false, 0, zone))
+        assertTrue(EpisodeAirs.newlyAired(today - 6 * day, now, false, 0, zone))
+        assertFalse(EpisodeAirs.newlyAired(today - 7 * day, now, false, 0, zone))
+        assertFalse(EpisodeAirs.newlyAired(today + day, now, false, 0, zone))
+        assertFalse(EpisodeAirs.newlyAired(now + 60000, now, false, 0, zone))
+        assertFalse(EpisodeAirs.newlyAired(today, now, true, 0, zone))
+        assertFalse(EpisodeAirs.newlyAired(today, now, false, 1, zone))
+        assertFalse(EpisodeAirs.newlyAired(0, now, false, 0, zone))
+        val json = org.json.JSONArray("""[{"Id":"date-only","Name":"Today","Type":"Episode","PremiereDate":"2026-12-05"}]""")
+        assertEquals(today, Jellyfin.airDate(Jellyfin.parse(server, json).single().id))
+    }
+
     @Test fun episodeArtworkAndProgressSurviveASparseCatalogResponse() {
         val episode = org.json.JSONObject("""{"Id":"still01","Type":"Episode","Name":"First night","SeriesId":"show01",
             "RunTimeTicks":18000000000,"ImageTags":{"Primary":"still"},"SeriesPrimaryImageTag":"cover",

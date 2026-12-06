@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.76.1 — 2026-12-05
+
+- Library Home recognizes genre-based AIOStreams catalogs, distinguishes movie and series rows with the same name, and lets you retry an empty row with OK.
+- Next up and matching series cards mark unwatched, unstarted episodes that aired in the past seven calendar days.
+- Search keeps the full focus border visible at both edges. Voice starts automatically by default, with a switch in Settings › Guide. Returning to results keeps the mic off.
+
 ## 0.76.0 — 2026-12-05
 
 - Launch returns to the last channel even when it belongs to a different playlist. Unfinished movies and episodes reopen at their saved position. Stop and completed titles return startup to live TV.

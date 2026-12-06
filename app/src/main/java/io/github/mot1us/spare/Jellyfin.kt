@@ -96,29 +96,102 @@ object Jellyfin {
     private const val FIELDS = "Overview,Genres,ProductionYear,ProviderIds,PrimaryImageAspectRatio,CommunityRating,RunTimeTicks,UserData,People,PremiereDate"
     private fun user(server: Source) = "/Users/${encode(server.username)}"
 
-    data class Library(val id: String, val name: String, val kind: String)
+    data class Library(val id: String, val name: String, val kind: String, val genreRequired: Boolean = false,
+        val addon: Boolean = false) {
+        val mediaLabel get() = when (kind) { "movies" -> "Movies"; "tvshows" -> "Series"; else -> "" }
+    }
     /** The user's libraries that hold movies or shows, in the server's order. */
     fun libraries(server: Source): List<Library> = get(server, "${user(server)}/Views").optJSONArray("Items").objects().mapNotNull { j ->
         val type = j.optString("CollectionType")
         val id = j.optString("Id").takeIf(idPattern::matches) ?: return@mapNotNull null
-        if (type in setOf("livetv", "music", "musicvideos", "books", "photos", "playlists")) null else Library(id, j.optString("Name").take(120), type)
+        if (type in setOf("livetv", "music", "musicvideos", "books", "photos", "playlists")) return@mapNotNull null
+        val path = j.optString("Path")
+        val extra = j.optJSONObject("aiostreams")
+        val kind = when {
+            type == "movies" || type == "tvshows" -> type
+            path.startsWith("/aiostreams/movie/") -> "movies"
+            path.startsWith("/aiostreams/series/") -> "tvshows"
+            else -> type
+        }
+        Library(id, j.optString("Name").take(120), kind, extra?.optBoolean("genreRequired") == true,
+            extra != null || path.startsWith("/aiostreams/") || server.name.contains("AIOStreams", true))
     }
     fun items(server: Source, library: String, start: Int = 0, limit: Int = 40): Pair<List<OnDemand>, Int> {
         val page = browse(server, library, "", start, limit)
         return page.items to (page.total ?: page.items.size)
     }
 
-    data class Page(val items: List<OnDemand>, val next: Int, val more: Boolean, val total: Int?)
+    /** Keep the winning request with the cursor. Never switch sources halfway through a page. */
+    data class Listing(val genre: String = "", val genres: List<String> = emptyList(), val plain: Boolean = false,
+        val latest: Boolean = false)
+    data class Page(val items: List<OnDemand>, val next: Int, val more: Boolean, val total: Int?, val listing: Listing = Listing())
 
-    fun browse(server: Source, library: String, kind: String, start: Int, limit: Int): Page {
+    fun browse(server: Source, library: String, kind: String, start: Int, limit: Int) =
+        browse(server, Library(library, "", ""), kind, start, limit)
+
+    /** AIOStreams publishes some catalogs as genre-required. An unfiltered Items call there is a
+     * successful empty page. Older bridges may omit that flag. Only probe on an empty first page. */
+    fun browse(server: Source, view: Library, kind: String, start: Int, limit: Int, listing: Listing? = null): Page {
+        val parent = "ParentId=${encode(view.id)}"
+        val userId = "UserId=${encode(server.username)}"
         val types = when (kind) { "movie" -> "Movie"; "series" -> "Series"; else -> "Movie,Series" }
-        val json = get(server, "${user(server)}/Items?ParentId=${encode(library)}&Recursive=true&IncludeItemTypes=$types&StartIndex=$start&Limit=$limit&Fields=$FIELDS&EnableTotalRecordCount=true")
-        val entries = json.optJSONArray("Items")
-        val count = entries?.length() ?: 0
-        val next = start + count
-        val total = json.optInt("TotalRecordCount", -1).takeIf { it >= 0 }
-        val items = parse(server, entries).filter { kind.isEmpty() || it.kind == kind }
-        return Page(items, next, count > 0 && (total?.let { next < it } ?: (count >= limit)), total)
+        fun titles(entries: JSONArray?) = parse(server, entries).filter {
+            if (kind.isEmpty()) it.kind == "movie" || it.kind == "series" else it.kind == kind
+        }
+        fun read(route: Listing): Page {
+            val genre = if (route.genre.isEmpty()) "" else "&Genres=${encode(route.genre)}"
+            val query = "$parent&StartIndex=$start&Limit=$limit$genre"
+            val path = if (route.plain) "/Items?$userId&$query" else
+                "${user(server)}/Items?$query&Recursive=true&IncludeItemTypes=$types&Fields=$FIELDS&EnableTotalRecordCount=true"
+            val json = get(server, path)
+            val entries = json.optJSONArray("Items")
+            val count = entries?.length() ?: 0
+            val next = start + count
+            val total = json.optInt("TotalRecordCount", -1).takeIf { it >= 0 }
+            return Page(titles(entries), next, count > 0 && (total?.let { next < it } ?: (count >= limit)), total, route)
+        }
+        fun latest(): Page {
+            val path = "${user(server)}/Items/Latest?$parent&Limit=$limit&Fields=$FIELDS"
+            val raw = transport("GET", server.url + path, server.allowHttp, auth(server), null).trim()
+            val entries = when {
+                raw.isEmpty() -> null
+                raw.startsWith("[") -> JSONArray(raw)
+                else -> JSONObject(raw).optJSONArray("Items")
+            }
+            val items = titles(entries).take(limit)
+            return Page(items, items.size, false, items.size, Listing(latest = true))
+        }
+        if (listing != null) return if (listing.latest) latest() else read(listing)
+        if (start > 0 || !view.addon && !view.genreRequired) return read(Listing())
+        // Authentication, throttling and timeouts remain real failures, never trigger a request storm.
+        fun optional(call: () -> Page): Page? = try { call() } catch (e: HttpFailure) {
+            if (e.status !in setOf(400, 404, 405)) throw e
+            null
+        }
+        val original = if (view.genreRequired) null else read(Listing())
+        if (original != null && (original.items.isNotEmpty() || original.more || original.next > 0)) return original
+        if (!view.genreRequired) {
+            // Some bridges only serve an unfiltered folder listing or their Home /Latest endpoint.
+            optional { read(Listing(plain = true)) }?.takeIf { it.items.isNotEmpty() }?.let { return it }
+            optional { latest() }?.takeIf { it.items.isNotEmpty() }?.let { return it }
+        }
+        val genres = try {
+            get(server, "/Genres?$userId&$parent&Limit=100").optJSONArray("Items").objects()
+                .map { it.optString("Name").trim() }.filter { it.length in 1..100 }.distinct().take(100)
+        } catch (e: HttpFailure) {
+            if (e.status !in setOf(400, 404, 405)) throw e
+            emptyList()
+        }
+        // Prefer the catalog's own all-genres entry. Expose any narrower selection by name.
+        val choices = genres.sortedByDescending { it.equals("All", true) || it.equals("All genres", true) }
+        val options = if (choices.isEmpty() && view.genreRequired) listOf("All") else choices
+        var empty = original
+        for (genre in options.take(2)) {
+            val page = optional { read(Listing(genre, options)) } ?: continue
+            if (page.items.isNotEmpty() || page.more) return page
+            if (empty == null) empty = page
+        }
+        return empty ?: Page(emptyList(), 0, false, 0)
     }
     fun resume(server: Source, limit: Int = 30) = parse(server, get(server, "${user(server)}/Items/Resume?Limit=$limit&MediaTypes=Video&Fields=$FIELDS").optJSONArray("Items"))
     fun nextUp(server: Source, limit: Int = 30) = parse(server, get(server, "/Shows/NextUp?UserId=${encode(server.username)}&Limit=$limit&Fields=$FIELDS").optJSONArray("Items"))
@@ -272,7 +345,12 @@ object Jellyfin {
             if (data.has("Played")) { if (data.optBoolean("Played")) watched.add(key) else watched.remove(key) }
             if (data.has("IsFavorite")) { if (data.optBoolean("IsFavorite")) favorite.add(key) else favorite.remove(key) }
         }
-        runCatching { java.time.Instant.parse(j.optString("PremiereDate")).toEpochMilli() }.getOrNull()?.let { airs[PREFIX + id] = it }
+        j.optString("PremiereDate").takeIf(String::isNotBlank)?.let { value ->
+            runCatching {
+                if (value.length == 10) java.time.LocalDate.parse(value).atStartOfDay(java.time.ZoneOffset.UTC).toInstant()
+                else java.time.Instant.parse(value)
+            }.getOrNull()?.let { airs[PREFIX + id] = it.toEpochMilli() }
+        }
         j.optString("SeriesName").takeIf { kind == "episode" && it.isNotBlank() && seriesId.isNotBlank() }?.let { seriesNames[seriesId] = it.take(256) }
         OnDemand(PREFIX + id, title, if (kind == "episode") (if (season > 0) "Season $season" else "Specials") else j.optString("SeriesName").ifBlank { server.name }.take(120),
             kind = kind, description = j.optString("Overview").take(2000), seriesId = seriesId, season = season, episode = episode,

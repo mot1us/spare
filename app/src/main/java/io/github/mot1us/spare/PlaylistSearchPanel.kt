@@ -84,8 +84,8 @@ internal class PlaylistSearchPanel(context: Context, private val field: GuideSea
     }
     private val liveHeader = label(13f, true).apply { tag = "search-live-heading"; text = "Live TV" }
     private val grid = list("search-poster-grid", PosterGridLayout(context)).apply {
-        // Leave the first and last rows enough space for the enlarged focus ring.
-        setPadding(0, dp(8), 0, dp(8)); clipToPadding = false
+        // The 1.07x focus ring extends beyond the grid at either edge without a gutter.
+        setPadding(dp(8), dp(10), dp(8), dp(10)); clipToPadding = false
     }
     private val live = list("playlist-search-results", TvFocus.Layout(context))
     private val gridAdapter = PosterAdapter(grid)
@@ -183,7 +183,8 @@ internal class PlaylistSearchPanel(context: Context, private val field: GuideSea
         addView(header, LayoutParams(-1, -2).apply { leftMargin = -dp(20); rightMargin = -dp(24) })
         addView(recentScroll, LayoutParams(-1, dp(48)))
         addView(skeleton, LayoutParams(-1, 0, 1f))
-        addView(grid, LayoutParams(-1, 0, 1.45f))
+        // Keep the first poster aligned with the header and loading tiles.
+        addView(grid, LayoutParams(-1, 0, 1.45f).apply { leftMargin = -dp(8); rightMargin = -dp(8) })
         addView(liveHeader, LayoutParams(-1, dp(25)).apply { marginStart = dp(6) })
         addView(live, LayoutParams(-1, 0, 1f))
         grid.adapter = gridAdapter; live.adapter = liveAdapter

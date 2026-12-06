@@ -3,6 +3,12 @@
 # "New: …" for something added, "Fixed: …" for a bug fix. Plain words, no technical detail.
 # scripts/version.py fails if the current version has no entry here.
 
+## 0.76.1
+Fixed: Library Home can load genre-based catalogs. Press OK to retry an empty row.
+New: Look for New episode on Next up and matching series cards.
+Fixed: Search keeps the full focus border around the first and last cards.
+New: Search listens when you open it. Turn this off in Settings › Guide › Search.
+
 ## 0.76.0
 Fixed: Reopen your last channel, movie or episode, even when it came from another playlist.
 New: Choose Versions in the player to switch copies without losing your place.

@@ -24,7 +24,8 @@ import androidx.recyclerview.widget.RecyclerView
 @SuppressLint("ViewConstructor", "NotifyDataSetChanged", "SetTextI18n", "RestrictedApi")
 internal class CatalogShelves(context: Context, private val images: LogoLoader) : VerticalGridView(context) {
     data class Shelf(val id: String, val title: String)
-    data class Data(val rows: List<BrowserRow>, val total: Int, val busy: Boolean, val failed: Boolean = false, val more: Boolean = true) {
+    data class Data(val rows: List<BrowserRow>, val total: Int, val busy: Boolean, val failed: Boolean = false, val more: Boolean = true,
+        val retryEmpty: Boolean = false, val filter: String = "") {
         val wide get() = rows.firstOrNull()?.watchCard != null
     }
 
@@ -101,11 +102,18 @@ internal class CatalogShelves(context: Context, private val images: LogoLoader) 
     override fun onDetachedFromWindow() { removeCallbacks(readAhead); super.onDetachedFromWindow() }
 
     /** Keeps rows, loaded titles and positions when the same catalog is shown again (Back from details or a grid). */
-    fun show(catalog: String, values: List<Shelf>, initial: Map<String, Data> = emptyMap()) {
+    fun show(catalog: String, values: List<Shelf>, initial: Map<String, Data> = emptyMap(), authoritative: Boolean = false) {
         visibility = VISIBLE; scheduleReadAhead()
+        if (catalog == key && authoritative) data.keys.retainAll(initial.keys)
         if (catalog == key && values == shelves) {
             // Unchanged rows are left alone: touching a row's tiles here would disturb the position it is about to be focused at.
-            initial.forEach { (id, value) -> val before = data[id]; if (before == null || before.total != value.total || before.more != value.more || before.rows.size != value.rows.size || before.rows.indices.any { !before.rows[it].sameCard(value.rows[it]) }) update(id, value) }
+            initial.forEach { (id, value) -> val before = data[id]; if (before == null || before.failed != value.failed || before.busy != value.busy || before.filter != value.filter || before.total != value.total || before.more != value.more || before.rows.size != value.rows.size || before.rows.indices.any { !before.rows[it].sameCard(value.rows[it]) }) update(id, value) }
+            // A refresh may have discarded an empty or interrupted request without changing the row IDs.
+            if (authoritative) for (i in 0 until childCount) {
+                val holder = getChildViewHolder(getChildAt(i)) as? ShelfHolder ?: continue
+                val id = holder.id ?: continue
+                if (id !in data) load?.invoke(id)
+            }
             return
         }
         if (catalog != key) { rememberFocus(); data.clear(); positions.clear(); current = null; resumeAnchor = anchors[catalog]; selectedPosition = 0 }
@@ -168,7 +176,7 @@ internal class CatalogShelves(context: Context, private val images: LogoLoader) 
 
     private fun BrowserRow.artwork() = if (watchCard == null) poster else watchCard.still.ifBlank { backdrop }.ifBlank { poster }
     private fun BrowserRow.sameCard(other: BrowserRow) = key == other.key && title == other.title && detail == other.detail &&
-        poster == other.poster && backdrop == other.backdrop && watchCard == other.watchCard
+        poster == other.poster && backdrop == other.backdrop && watchCard == other.watchCard && badge == other.badge
     private fun decodeSize(wide: Boolean) = if (wide) maxOf(decode, 448) else decode
 
     private fun tileWidth(): Int {
@@ -213,7 +221,7 @@ internal class CatalogShelves(context: Context, private val images: LogoLoader) 
         fun bind(shelf: Shelf, value: Data?) {
             id = shelf.id; root.tag = "library-shelf:${shelf.id}"
             heading.typeface = AppFont.face(true); heading.textSize = 14.5f * GuideTheme.textScale
-            heading.text = shelf.title + (value?.total?.takeIf { it > 0 }?.let { "  ·  $it" } ?: "")
+            heading.text = shelf.title + value?.filter?.takeIf(String::isNotBlank)?.let { "  ·  $it" }.orEmpty() + (value?.total?.takeIf { it > 0 }?.let { "  ·  $it" } ?: "")
             items = value?.rows.orEmpty(); more = value; total = value?.total ?: 0
             // A fixed height keeps a row's own updates from re-measuring every other row.
             val tile = cardHeight(cardWidth()); val height = tile + dp(16)
@@ -227,7 +235,7 @@ internal class CatalogShelves(context: Context, private val images: LogoLoader) 
             val focusedAt = list.focusedChild?.let(list::getChildAdapterPosition)
             val shelf = shelves.firstOrNull { it.id == id } ?: return
             if ((before?.wide == true) != value.wide || before != null && before.more != value.more) { bind(shelf, value); return }
-            heading.text = shelf.title + (value.total.takeIf { it > 0 }?.let { "  ·  $it" } ?: "")
+            heading.text = shelf.title + value.filter.takeIf(String::isNotBlank)?.let { "  ·  $it" }.orEmpty() + (value.total.takeIf { it > 0 }?.let { "  ·  $it" } ?: "")
             val old = items
             items = value.rows; more = value; total = value.total
             // Growing rows keep the tile under the cursor; a loading placeholder that becomes posters hands focus to the first one.
@@ -273,13 +281,13 @@ internal class CatalogShelves(context: Context, private val images: LogoLoader) 
                     val item = items[position]; val favorite = item.key in favoriteIds
                     holder.box.appearance()
                     holder.box.tag = "library-item:${item.key}"
-                    holder.box.contentDescription = "${item.title}. ${item.detail}" + if (favorite) ". In Watchlist" else ""
+                    holder.box.contentDescription = item.badge.takeIf(String::isNotBlank)?.let { "$it. " }.orEmpty() + "${item.title}. ${item.detail}" + if (favorite) ". In Watchlist" else ""
                     val url = item.artwork()
                     val fallback = if (url != item.poster && item.poster.isNotBlank()) {
                         { receive: (String) -> Unit -> receive(item.poster) }
                     } else item.requestPoster
                     holder.box.bind(item.key, LibraryPosterTile.Content((if (favorite) "★ " else "") + item.title,
-                        favoriteLabels[item.key] ?: item.detail, url, watch = item.watchCard), images, http, fallback, decodeSize(wide))
+                        favoriteLabels[item.key] ?: item.detail, url, badge = item.badge, watch = item.watchCard), images, http, fallback, decodeSize(wide))
                     view.setOnClickListener { items.getOrNull(holder.bindingAdapterPosition)?.select?.invoke() }
                     view.setOnLongClickListener { items.getOrNull(holder.bindingAdapterPosition)?.longPress?.let { it(); true } ?: false }
                     view.setOnFocusChangeListener { _, active -> if (active) { val at = holder.bindingAdapterPosition; id?.let { positions[it] = at; current = it }; items.getOrNull(at)?.let { focused?.invoke(it) } } }
@@ -292,6 +300,8 @@ internal class CatalogShelves(context: Context, private val images: LogoLoader) 
                     text.text = when {
                         items.isNotEmpty() -> "See all\n${if (total > 0) counted(total, "title") else ""}".trim()
                         state == null || state.busy -> "Loading…"
+                        state.retryEmpty && state.failed -> "Couldn’t load\nOK to retry"
+                        state.retryEmpty -> "No titles returned\nOK to retry"
                         state.failed -> "Couldn’t load\nOK to open"
                         else -> "No titles"
                     }

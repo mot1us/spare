@@ -43,7 +43,7 @@ After that, Spare updates itself. New versions appear under **Settings → Updat
 - Reminders, spoiler-free scores, a score delay to match your stream, and replays when your provider keeps them.
 
 **Live TV**
-- A fast guide with categories, favorites, local channels and search, including voice search.
+- A fast guide with categories, favorites, local channels and search. Search listens on entry when the TV supports speech recognition and you grant microphone access. Switch off **Start voice search automatically** under **Settings → Guide → Search** to use the Voice button instead.
 - Hold Left while watching to see the channel's programmes, with catch-up shows marked so you can replay them. Press Left again to browse the other channels of your category the same way.
 - Frame-rate matching, audio tracks, subtitles, and Multiview with two or four channels at once.
 

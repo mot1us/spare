@@ -451,6 +451,12 @@ class SecureStore(private val context: Context) {
     var guideOpenFullscreen: Boolean
         get() = preferences.getBoolean("guide-open-fullscreen", true)
         set(value) { preferences.edit { putBoolean("guide-open-fullscreen", value) } }
+    var autoVoiceSearch: Boolean
+        get() = preferences.getBoolean("auto-voice-search", true)
+        set(value) { preferences.edit { putBoolean("auto-voice-search", value) } }
+    var voicePermissionAsked: Boolean
+        get() = preferences.getBoolean("voice-permission-asked", false)
+        set(value) { preferences.edit { putBoolean("voice-permission-asked", value) } }
     /** Settings › Guide › Fast scrolling (see [HeldScroll]); on unless turned off. */
     var guideFastScroll: Boolean
         get() = preferences.getBoolean("guide-fast-scroll", true)

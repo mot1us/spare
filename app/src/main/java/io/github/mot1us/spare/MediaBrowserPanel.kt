@@ -33,6 +33,7 @@ data class BrowserRow(val key: String, val title: String, val detail: String = "
     /** [detail] is the viewer's own (a resume point, a Watchlist note): the banner keeps it ahead of the provider's facts. */
     val personal: Boolean = false,
     val watchCard: WatchCard? = null,
+    val badge: String = "",
     /** A programme list's row state: Live, Catch-up, Aired or upcoming, shown as a tag at the row's start. */
     val status: RowStatus? = null, val select: () -> Unit) { val searchKey: String = ChannelSearch.key(title); val stableId = Channel.stableLongId(key) }
 
@@ -360,9 +361,9 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
                 holder.box.configure(if (grid) LibraryPosterTile.Layout.GRID else LibraryPosterTile.Layout.LIST, captioned = !postersOnly)
                 holder.box.appearance()
                 holder.box.tag = "library-item:${item.key}"
-                holder.box.contentDescription = item.status?.let { "${it.label}. " }.orEmpty() + "${item.title}. ${item.detail}" + if (favorite) ". In Watchlist" else ""
+                holder.box.contentDescription = item.status?.let { "${it.label}. " }.orEmpty() + item.badge.takeIf(String::isNotBlank)?.let { "$it. " }.orEmpty() + "${item.title}. ${item.detail}" + if (favorite) ". In Watchlist" else ""
                 holder.box.bind(item.key, LibraryPosterTile.Content(
-                    (if (favorite) "★ " else "") + item.title, favoriteLabels[item.key] ?: item.detail, item.poster, if (favorite && postersOnly) "★" else "", item.status,
+                    (if (favorite) "★ " else "") + item.title, favoriteLabels[item.key] ?: item.detail, item.poster, item.badge.ifBlank { if (favorite && postersOnly) "★" else "" }, item.status,
                 ), images, artworkHttp, item.requestPoster, tileDecode)
                 holder.box.setOnClickListener { if (contentsAvailable) { hideKeyboard(); shownRows.getOrNull(holder.bindingAdapterPosition)?.select?.invoke() } }
                 holder.box.setOnLongClickListener { shownRows.getOrNull(holder.bindingAdapterPosition)?.longPress?.let { it(); true } ?: false }
@@ -518,7 +519,8 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
     /** Category rows for Movies or Series; rows keep their titles and positions when shown again for the same catalog. */
     @SuppressLint("NotifyDataSetChanged")
     internal fun showShelves(key: String, groups: Map<String, String>, load: (String) -> Unit, release: (String) -> Unit, open: (String) -> Unit, picked: (String?) -> Unit, focus: Boolean,
-        initial: Map<String, CatalogShelves.Data> = emptyMap(), rail: Map<String, String> = groups, search: (() -> Unit)? = null) {
+        initial: Map<String, CatalogShelves.Data> = emptyMap(), rail: Map<String, String> = groups, search: (() -> Unit)? = null,
+        authoritative: Boolean = false) {
         stopCatalog(); browse()
         allCategoryTitle = "All"; group = null; shelfPicked = picked; shelfSearch = search
         grid = true; seriesSpot = null; contentsAvailable = true; contexts.remove(key)
@@ -528,7 +530,7 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
         if (shownRows.isNotEmpty() || allRows.isNotEmpty()) { ++focusEpoch; pending = null; shownRows = emptyList(); allRows = emptyList(); hasMore = false; rows.adapter?.notifyDataSetChanged() }
         shelves.load = load; shelves.release = release; shelves.open = open; shelves.http = artworkHttp
         shelves.favoriteIds = favoriteIds; shelves.favoriteLabels = favoriteLabels
-        shelves.show(key, groups.map { (id, title) -> CatalogShelves.Shelf(id, title) }, initial)
+        shelves.show(key, groups.map { (id, title) -> CatalogShelves.Shelf(id, title) }, initial, authoritative)
         if (loadingView.showing) endLoading(shelves)
         catalogLabels(rail); spotMode()
         if (spotKey == null) groups.keys.firstNotNullOfOrNull { initial[it]?.rows?.firstOrNull() }?.let(::showSpot)
@@ -557,7 +559,7 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
         if (samePrefix) {
             for (index in old.indices) {
                 val before = old[index]; val after = values[index]
-                if (before.title != after.title || before.detail != after.detail || before.poster != after.poster || before.description != after.description || before.status != after.status) rows.adapter?.notifyItemChanged(index)
+                if (before.title != after.title || before.detail != after.detail || before.poster != after.poster || before.description != after.description || before.status != after.status || before.badge != after.badge) rows.adapter?.notifyItemChanged(index)
             }
             if (values.size > old.size) rows.adapter?.notifyItemRangeInserted(old.size, values.size - old.size)
         } else {
@@ -645,14 +647,14 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
         sourceScroll.isVisible = sourceRow.isVisible
     }
     private fun leaveUp() { if (sourceRow.isVisible) focusSources() else if (search.isVisible) search.requestFocus() else focusToolbar() }
-    fun sources(choices: List<Pair<String, () -> Unit>>, current: Int = -1, limit: Int = MAX_SOURCES) {
+    fun sources(choices: List<Pair<String, () -> Unit>>, current: Int = -1, limit: Int = MAX_SOURCES, label: String = "Source") {
         if (choices.isEmpty() && sourceButtons.isEmpty()) return
         sourceRow.removeAllViews()
-        if (choices.isNotEmpty()) sourceRow.addView(label(12f).apply { text = "Source"; setTextColor(Color.LTGRAY); setPadding(0, 0, dp(12), 0) }, LayoutParams(-2, -2))
+        if (choices.isNotEmpty()) sourceRow.addView(label(12f).apply { text = label; setTextColor(Color.LTGRAY); setPadding(0, 0, dp(12), 0) }, LayoutParams(-2, -2))
         sourceButtons = choices.take(limit).mapIndexed { index, (name, choose) ->
             button(name) { wantContent(); choose() }.apply {
                 tag = "library-source:$index"; isSelected = index == current; maxLines = 1; maxWidth = dp(260); ellipsize = android.text.TextUtils.TruncateAt.END
-                contentDescription = "Source · $name" + if (index == current) ", showing" else ""
+                contentDescription = "$label · $name" + if (index == current) ", showing" else ""
                 setOnFocusChangeListener { _, active -> if (active) { ++focusEpoch; pending = null; catalogFocusRequested = false } }
                 setOnKeyListener { _, key, event -> when (key) {
                     KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {

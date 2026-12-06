@@ -1,23 +1,22 @@
 {
-  "versionName": "0.76.0",
-  "versionCode": 293,
+  "versionName": "0.76.1",
+  "versionCode": 294,
   "attempt": 7,
   "tvSuite": "full",
   "tvTests": [
-    "coldLaunchReopensTheLastChannelAcrossPlaylistsWithoutChangingTheMainOne",
-    "coldLaunchResumesTheLastMovieUntilStoppedAndNeverStoresAServerLink",
-    "switchVersionsFromPlaylistToServerAndBackKeepsOnePlayerAndTheCurrentPosition",
-    "aStartupChannelWhoseEventEndedFallsBackToTheLastChannelThatPlayed",
+    "serverHomeLoadsGenreCatalogsAndRetriesEmptyRowsInPlace",
     "aJellyfinServerHasItsOwnLibraryTabAndPlaybackIsReportedToIt",
-    "aMovieListedInSeveralVersionsShowsOnceAndItsDetailsOfferEachVersion",
-    "ignoredProviderSeekKeepsResumeAndOffersAnExplicitRestart",
-    "aMovieWhoseConnectionDropsKeepsPlayingFromItsBufferWhileSpareReconnects",
-    "shelfPlaceholderStaysVisibleDuringPosterFade",
-    "bannerRevealsLateArtworkAndSkipsTitlesPassedOnTheRemote",
-    "heldKeyScrollingDefersPostersUntilItStops",
-    "instantMotionShowsNewPosterAtFullOpacity",
-    "libraryMoviesSeriesArchiveAndFontUseSamePlayerAndReturnToLive",
-    "actualStreamStallUsesBufferingAndResumesWithoutReconnect",
-    "navigationAnimationsLeaveNoHighlightBehindOnRowsTheCursorLeft"
+    "combinedLibraryKeepsConfirmedCopiesAndRestoresItsFilter",
+    "libraryHomeShowsRowsFromTheImportedCatalogAndReturnsFromGridsAndSearch",
+    "libraryRowsBelowTheScreenReadTheirTitlesAndPostersAhead",
+    "libraryHomeLeadsWithContinueWatchingAndWatchlistAndCountsFrames",
+    "focusedSearchPostersFitInsideBothEdgesOfTheGrid",
+    "inlineSearchUsesNativeRecognitionAndKeepsFailedVoiceEditable",
+    "searchKeepsTheFocusedMovieWhenAServerGroupsItsPlaylistCopy",
+    "backFromASearchResultReturnsToTheResults",
+    "guideAndLibraryShareSearchAcrossChannelsMoviesSeriesAndKnownEpisodes",
+    "searchRemembersChosenQueriesAndReplaysThemFromAChip",
+    "guideBackHierarchyAndBrowsingPreferencesKeepFocusAndPlayback",
+    "twoPaneSettingsKeepsFullscreenVideoAndLauncherUsesWordmarkBanner"
   ]
 }

@@ -3,8 +3,10 @@ package io.github.mot1us.spare
 /** The paged Movies or Series grid. Each source advances independently, so a slow source cannot block the others. */
 internal class LibraryDirectory(
     val mode: String, val sources: List<Source>, val library: Jellyfin.Library? = null,
+    val listing: Jellyfin.Listing? = null,
 ) {
-    data class Cursor(val view: Int = 0, val offset: Int = 0, val views: List<Jellyfin.Library>? = null)
+    data class Cursor(val view: Int = 0, val offset: Int = 0, val views: List<Jellyfin.Library>? = null,
+        val listing: Jellyfin.Listing? = null)
     data class Page(val items: List<OnDemand>, val next: Cursor?, val total: Int? = null)
     data class Card(val item: OnDemand, val copies: List<OnDemand>)
     class Feed(val source: Source) {
@@ -53,9 +55,9 @@ internal class LibraryDirectory(
                 when (it.kind) { "movies" -> mode != "series"; "tvshows" -> mode != "movie"; else -> true }
             })
             val view = views.getOrNull(at.view) ?: return Page(emptyList(), null)
-            val page = Jellyfin.browse(source, view.id, mode, at.offset, PAGE_SIZE)
+            val page = Jellyfin.browse(source, view, mode, at.offset, PAGE_SIZE, at.listing ?: listing)
             val next = when {
-                page.more -> Cursor(at.view, page.next, views)
+                page.more -> Cursor(at.view, page.next, views, page.listing)
                 at.view + 1 < views.size -> Cursor(at.view + 1, 0, views)
                 else -> null
             }
