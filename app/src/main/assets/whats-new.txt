@@ -3,6 +3,13 @@
 # "New: …" for something added, "Fixed: …" for a bug fix. Plain words, no technical detail.
 # scripts/version.py fails if the current version has no entry here.
 
+## 0.76.0
+Fixed: Reopen your last channel, movie or episode, even when it came from another playlist.
+New: Choose Versions in the player to switch copies without losing your place.
+New: Spare remembers which copies played well on this TV.
+New: See buffered progress, time left and playback issues in the updated controls.
+Fixed: Library and Search keep the right title in view while posters load.
+
 ## 0.75.2
 Fixed: Movies and episodes retry your position if the provider sends the video from the beginning.
 

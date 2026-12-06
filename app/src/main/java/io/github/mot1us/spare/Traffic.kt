@@ -30,7 +30,7 @@ internal object Traffic {
         }
     }
 
-    private val stream = Meter()
+    @Volatile private var stream = Meter()
     @Volatile private var streamFrom = -1L
     @Volatile private var streamTotal = 0L
     @Volatile private var streamLast = -1L
@@ -44,6 +44,7 @@ internal object Traffic {
     @Volatile var titleDurationMs = 0L
     /** A new playback attempt, live or on demand: its average starts again. */
     @Synchronized fun streamStarted(nowMs: Long) {
+        stream = Meter()
         streamFrom = nowMs; streamTotal = 0; streamLast = -1; titleBytes = 0; titleDurationMs = 0
         ignoredRanges = 0; skippedBytes = 0
     }
@@ -68,6 +69,12 @@ internal object Traffic {
         if (!worker.startsWith("spare-")) "unnamed" else worker.removePrefix("spare-").replace(Regex("-\\d+$"), "").take(24).ifEmpty { "unnamed" }
 
     private fun rate(bytes: Long, ms: Long) = if (ms <= 0) 0.0 else bytes * 8.0 / 1000.0 / ms
+    fun explain(bufferMs: Long, dropped: Int = 0, nowMs: Long = now()): String {
+        val age = if (streamFrom < 0L) 0L else (nowMs - streamFrom).coerceAtLeast(0L)
+        val idle = if (streamLast < 0L) age else nowMs - streamLast
+        return PlaybackInsight.stall(bufferMs, age, idle, rate(stream.recent(nowMs), WINDOW_SECONDS * 1000L),
+            rate(titleBytes, titleDurationMs), dropped)
+    }
     private fun mbits(value: Double) = String.format(Locale.ROOT, "%.1f Mbit/s", value)
     private fun size(bytes: Long) = if (bytes >= 1_000_000) String.format(Locale.ROOT, "%.1f MB", bytes / 1_000_000.0) else "${(bytes + 999) / 1000} KB"
 

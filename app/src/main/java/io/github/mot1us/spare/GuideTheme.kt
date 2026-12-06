@@ -124,6 +124,18 @@ object GuideTheme {
         return color and 0xFFFFFF
     }
     private fun stroke(density: Float, default: Int = 1) = (density * (if (customBorder >= 0) customBorder else default)).toInt().coerceAtLeast(0)
+    /** A quiet surface for text over moving video. Use the same light and edge on live and on-demand controls. */
+    fun playbackSurface(density: Float): GradientDrawable {
+        if (style == "Nostalgia") return glass(density)
+        val base = current.background or Color.BLACK
+        val tint = androidx.core.graphics.ColorUtils.blendARGB(base, current.accent, .12f)
+        return GradientDrawable(GradientDrawable.Orientation.TL_BR,
+            intArrayOf(androidx.core.graphics.ColorUtils.setAlphaComponent(tint, 244),
+                androidx.core.graphics.ColorUtils.setAlphaComponent(base, 248), 0xFA05080F.toInt())).apply {
+            cornerRadius = (if (customRadius >= 0) customRadius else 13) * density
+            setStroke(stroke(density), 0x26FFFFFF)
+        }
+    }
     fun glass(density: Float) = GradientDrawable(GradientDrawable.Orientation.TL_BR, when (style) {
         "Glass" -> intArrayOf(current.background or 0xEE202020.toInt(), current.background or 0xE8080808.toInt())
         "Cinema" -> intArrayOf(current.background or 0xC0000000.toInt(), current.background or 0xA0000000.toInt())

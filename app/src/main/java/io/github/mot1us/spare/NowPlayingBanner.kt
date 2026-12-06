@@ -12,8 +12,9 @@ import android.widget.TextView
 class NowPlayingBanner(context: Context) : LinearLayout(context) {
     private fun dp(n: Int) = (n * resources.displayMetrics.density).toInt()
     private fun label(size: Float, color: Int) = TextView(context).apply { textSize = size; typeface = AppFont.face(); setTextColor(color); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
-    private val channel = label(15f, Color.WHITE).apply { typeface = AppFont.face(true) }
-    private val programme = label(17f, Color.WHITE).apply { typeface = AppFont.face(true); maxLines = 2 }
+    private var surfaceTheme: Any? = null
+    private val channel = label(14f, 0xFFDFE6F0.toInt()).apply { typeface = AppFont.face(true) }
+    private val programme = label(19f, Color.WHITE).apply { typeface = AppFont.face(true); maxLines = 2 }
     private val timing = label(11f, Color.LTGRAY)
     private val upNext = label(11f, Color.LTGRAY)
     private val hints = label(10f, 0xFFB8C0CC.toInt())
@@ -22,7 +23,7 @@ class NowPlayingBanner(context: Context) : LinearLayout(context) {
         orientation = VERTICAL; tag = "channel-banner"; visibility = GONE; setPadding(dp(18), dp(13), dp(18), dp(13))
         elevation = dp(12).toFloat(); clipToOutline = true
         addView(channel); addView(programme, LayoutParams(-1, -2).apply { topMargin = dp(3) }); addView(timing, LayoutParams(-1, -2).apply { topMargin = dp(5) })
-        addView(progress, LayoutParams(-1, dp(2)).apply { topMargin = dp(10); bottomMargin = dp(4) })
+        addView(progress, LayoutParams(-1, dp(3)).apply { topMargin = dp(10); bottomMargin = dp(4) })
         addView(upNext, LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         addView(hints)
     }
@@ -32,7 +33,13 @@ class NowPlayingBanner(context: Context) : LinearLayout(context) {
      */
     fun update(current: Channel, show: Programme?, quality: VideoInfo?, now: Long = System.currentTimeMillis(), number: Int = 0, next: Programme? = null,
         keys: String = "OK Details    ← Last channel    Back Guide") {
-        background = GuideTheme.glass(resources.displayMetrics.density)
+        val theme = GuideTheme.signature
+        if (surfaceTheme != theme) {
+            surfaceTheme = theme
+            background = GuideTheme.playbackSurface(resources.displayMetrics.density)
+            progress.progressTintList = android.content.res.ColorStateList.valueOf(GuideTheme.current.accent)
+            progress.progressBackgroundTintList = android.content.res.ColorStateList.valueOf(0x45FFFFFF)
+        }
         channel.text = if (number <= 0) current.name else android.text.SpannableString("$number   ${current.name}").apply {
             setSpan(android.text.style.ForegroundColorSpan(GuideTheme.current.accent), 0, number.toString().length, android.text.Spannable.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
@@ -45,10 +52,15 @@ class NowPlayingBanner(context: Context) : LinearLayout(context) {
         hints.text = keys
         contentDescription = (if (number > 0) "$number " else "") + "${current.name}. ${show?.title ?: "Live TV"}. ${timing.text}" + (next?.let { ". Next ${it.title}" }.orEmpty())
     }
-    fun reveal() { animate().cancel(); if (visibility != VISIBLE) { alpha = 0f; visibility = VISIBLE }; animate().alpha(1f).setDuration(140).start() }
+    fun reveal() {
+        animate().cancel()
+        if (Motion.panel == 0L) { visibility = VISIBLE; alpha = 1f; translationY = 0f; return }
+        if (visibility != VISIBLE) { alpha = 0f; translationY = dp(10).toFloat(); visibility = VISIBLE }
+        animate().alpha(1f).translationY(0f).setDuration(Motion.panel).start()
+    }
     fun hide(immediate: Boolean = false) {
         animate().cancel()
-        if (immediate) { visibility = GONE; alpha = 1f }
-        else animate().alpha(0f).setDuration(140).withEndAction { visibility = GONE; alpha = 1f }.start()
+        if (immediate || Motion.exit == 0) { visibility = GONE; alpha = 1f; translationY = 0f }
+        else animate().alpha(0f).setDuration(Motion.exit.toLong()).withEndAction { visibility = GONE; alpha = 1f }.start()
     }
 }

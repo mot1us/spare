@@ -101,7 +101,11 @@ class LogoLoader(private val maxDimension: Int = 256, cacheBytes: Int = 4 * 1024
      * A completed image never triggers another card's fetch or whole-rail redraw. */
     fun bind(view: ImageView, url: String, http: Boolean = false, dimension: Int = 0, loaded: ((Bitmap?) -> Unit)? = null) {
         val previous = bindings[view]
-        if (previous?.url == url && previous.http == http && previous.dimension == size(dimension)) return
+        if (previous?.url == url && previous.http == http && previous.dimension == size(dimension)) {
+            // Rows can share a poster URL. A recycled tile owns the eventual fade and placeholder now.
+            if (!previous.complete && loaded != null) previous.loaded = loaded
+            return
+        }
         if (previous != null) forget(view, previous)
         if (closed || paused || url.isBlank() || !Network.allowed(url, http)) {
             view.setImageDrawable(null); loaded?.invoke(null); return
@@ -136,7 +140,7 @@ class LogoLoader(private val maxDimension: Int = 256, cacheBytes: Int = 4 * 1024
                 val duration = Motion.panel
                 if (arrived && opaque && image.isShown && duration > 0L) {
                     image.alpha = 0f
-                    image.animate().alpha(1f).setDuration(duration).start()
+                    image.animate().alpha(1f).setDuration(duration).setInterpolator(android.view.animation.DecelerateInterpolator()).start()
                 } else image.alpha = 1f
             }
             val loaded = binding.loaded

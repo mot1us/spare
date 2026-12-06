@@ -473,8 +473,65 @@ class MainActivity : Activity() {
     private var jellyfinStarted = false
     private val jellyfinReports = workers.pool("jellyfin", background = true, drain = true)
     private fun reportJellyfin(work: (Jellyfin.Report) -> Unit) { val report = jellyfinReport ?: return; jellyfinReports.execute { runCatching { work(report) } } }
+    private var versionPicker: VersionPicker? = null
+    private var versionLookup: java.util.concurrent.Future<*>? = null
+    private var lastVersionIssue = ""
+    private var lastDropAt = 0L
+    private var stableVersionUrl: String? = null
+    private val confirmPlayback = Runnable {
+        val item = onDemand
+        if (item != null && started && firstFrame && player.isPlaying && unplayableAudio.isBlank() && stableVersionUrl == item.url) {
+            library.recordPlayback(item, jellyfinReport, good = true)
+        }
+    }
+    private fun playbackTrouble(reason: String, failed: Boolean = false) {
+        if (reason != lastVersionIssue) Diagnostics.playbackIssue(reason)
+        lastVersionIssue = reason
+        if (failed && ::library.isInitialized) onDemand?.let { library.recordPlayback(it, jellyfinReport, good = false) }
+    }
+    private fun versionPosition(): Long = if (firstFrame && player.playbackState != Player.STATE_IDLE)
+        player.currentPosition.coerceAtLeast(0L) else demandPosition
+    private fun showPlaybackVersions() {
+        val currentItem = onDemand?.takeIf { it.kind == "movie" || it.kind == "episode" } ?: return
+        if (!started || isFinishing || versionPicker != null) return
+        val picker = VersionPicker(this, currentItem.title, demandSource(currentItem, lastVideoInfo?.label().orEmpty()),
+            library.versionMemory) { copy, alternatives ->
+            if (started && onDemand === currentItem) {
+                val selected = owner(copy.item)
+                if (selected == null || !selected.enabled || !Network.allowed(copy.item.url, selected.allowHttp)) {
+                    toast("This copy is no longer available")
+                } else {
+                    val position = versionPosition()
+                    val paused = demandPaused
+                    library.selectCopy(currentItem, copy, alternatives)
+                    journal(PlaybackJournal.Event.VERSION_SWITCH)
+                    playOnDemand(copy.item, position, null, paused = paused)
+                }
+            }
+        }
+        versionPicker = picker
+        val fromControls = demandControls.isShown && !retryPanel.isShown
+        if (fromControls) demandControls.visibility = View.GONE
+        handler.removeCallbacks(hideDemandControls)
+        picker.setOnDismissListener {
+            if (versionPicker === picker) {
+                versionLookup?.cancel(true); versionLookup = null; versionPicker = null
+                if (started && onDemand === currentItem && fromControls && !retryPanel.isShown && !library.opened) {
+                    refreshDemandControls(); demandControls.reveal()
+                    demandControls.versions.requestFocus()
+                    if (player.isPlaying) handler.postDelayed(hideDemandControls, 8000)
+                }
+            }
+        }
+        picker.at(versionPosition())
+        picker.show()
+        versionLookup = library.playbackCopies(currentItem, jellyfinReport) { found, done, partial ->
+            if (versionPicker === picker && picker.isShowing && onDemand === currentItem) picker.offer(found, done, partial)
+        }
+    }
     private var onDemand: OnDemand? = null
         set(value) {
+            if (value !== field) versionPicker?.dismiss()
             if (value?.url != field?.url && jellyfinReport != null) { if (jellyfinStarted) { val position = demandPosition; reportJellyfin { Jellyfin.stopped(it, position) } }; jellyfinReport = null }
             field = value
             if (value != null && jellyfinReport == null) Jellyfin.report(value.url)?.let { jellyfinReport = it; jellyfinStarted = false }
@@ -485,9 +542,9 @@ class MainActivity : Activity() {
     private var demandPaused = false
     private var demandSavedAt = 0L
     private var demandSubtitleMode: String? = null
-    private val hideDemandControls = Runnable { demandControls.visibility = View.GONE }
+    private val hideDemandControls = Runnable { if (versionPicker == null) demandControls.hideAnimated() }
     private val demandTick = object : Runnable {
-        override fun run() { if (!closed && onDemand != null && started) { if (demandControls.isShown) refreshDemandControls(); if (android.os.SystemClock.elapsedRealtime() - demandSavedAt >= 10000) { saveDemandProgress(); demandSavedAt = android.os.SystemClock.elapsedRealtime() }; handler.postDelayed(this, 1000) } }
+        override fun run() { if (!closed && onDemand != null && started) { versionPicker?.at(versionPosition()); if (demandControls.isShown) refreshDemandControls(); if (android.os.SystemClock.elapsedRealtime() - demandSavedAt >= 10000) { saveDemandProgress(); demandSavedAt = android.os.SystemClock.elapsedRealtime() }; handler.postDelayed(this, 1000) } }
     }
     private lateinit var sportsPanel: SportsPanel
     private var settingsPanel: SettingsPanel? = null
@@ -518,7 +575,7 @@ class MainActivity : Activity() {
     @Volatile private var audioRoute = ""
     private var unplayableAudio = ""
     private var unplayableNoted = -1
-    /** A stream whose sound this box cannot play at all would otherwise play silently with no explanation. */
+    private var soundNotice: Toast? = null
     /** The report keeps the last stream's sound, so it can be read after the stream has stopped. */
     private fun noteSound() {
         val title = onDemand?.title ?: current?.name ?: return
@@ -529,9 +586,14 @@ class MainActivity : Activity() {
         val name = AudioOutput.unplayable(tracks).orEmpty(); unplayableAudio = name
         if (name.isEmpty() || unplayableNoted == playbackToken || (current == null && onDemand == null)) return
         unplayableNoted = playbackToken
-        val what = if (onDemand?.kind == "movie") "copy" else if (onDemand != null) "title" else "channel"
         Diagnostics.action("No sound · ${onDemand?.title ?: current?.name} has $name audio, which this box cannot play")
-        Toast.makeText(this, "No sound: this $what has $name audio, which this box can’t play." + if (onDemand?.kind == "movie") " Try another version." else "", Toast.LENGTH_LONG).show()
+        if (onDemand?.kind in setOf("movie", "episode")) {
+            playbackTrouble("This TV can’t play $name audio. Try a different version.", failed = true)
+            if (demandControls.isShown) refreshDemandControls()
+        } else {
+            val what = if (onDemand != null) "title" else "channel"
+            soundNotice = Toast.makeText(this, "This $what uses $name audio, which this TV can’t play.", Toast.LENGTH_LONG).also { it.show() }
+        }
     }
     /** Whether the TV's video hardware is timing frames for the current stream (Media3 may decline for some tracks). */
     private fun tunneled() = ::player.isInitialized && player.isTunnelingEnabled
@@ -901,6 +963,10 @@ class MainActivity : Activity() {
             if (recoverBufferedSports(monotonic, state == Player.STATE_BUFFERING)) return
             val buffer = player.totalBufferedDuration
             val position = player.currentPosition
+            if (active && state == Player.STATE_BUFFERING && firstFrame) {
+                val insight = Traffic.explain(buffer)
+                if (insight != PlaybackInsight.WAITING && insight != lastVersionIssue) playbackTrouble(insight)
+            }
             sampleDebugVideoOutput(monotonic, position, active && state == Player.STATE_READY)
             val stalled = playbackProgress.stalled(playbackToken, monotonic, position, frame, state == Player.STATE_BUFFERING, active, bufferedMs = buffer)
             if (tunnel && !multiview.active) playbackProgress.takeReadyPositionPause(monotonic)?.let { duration ->
@@ -912,6 +978,7 @@ class MainActivity : Activity() {
                 Diagnostics.hiccup("Tunneled playback position stopped for ${duration} ms$screen", buffer)
             }
             if (stalled) {
+                playbackTrouble(Traffic.explain(buffer, if (Traffic.now() - lastDropAt < 10_000) 5 else 0), failed = true)
                 reconnectOrFail(if (onDemand != null) "Playback stopped advancing. Retry resumes this title from your saved position. (STREAM_STALLED)" else "Playback stopped advancing. Choose Retry to reconnect this channel. (STREAM_STALLED)")
                 return
             }
@@ -936,6 +1003,7 @@ class MainActivity : Activity() {
     private val serverFirstBytesTimeout = Runnable {
         if (ownsPlayback() && openingServer() && !serverRetried && !Traffic.hasStreamData) {
             journal(PlaybackJournal.Event.NO_STREAM_DATA)
+            playbackTrouble(PlaybackInsight.NO_DATA, failed = true)
             serverCopyFailed(null)
         }
     }
@@ -944,6 +1012,7 @@ class MainActivity : Activity() {
         if (started && (current != null || onDemand != null) && !firstFrame) {
             if ((!openingServer() || Traffic.hasStreamData) && tunnelingFailed()) return@Runnable
             performanceOverlay?.sports?.playing?.outcome("startup timeout")
+            playbackTrouble(if (Traffic.hasStreamData) "Data arrived but the video took too long to start." else PlaybackInsight.NO_DATA, failed = true)
             if (openingServer()) {
                 journal(PlaybackJournal.Event.STARTUP_TIMEOUT)
                 serverCopyFailed(null)
@@ -1065,6 +1134,9 @@ class MainActivity : Activity() {
         }
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                handler.removeCallbacks(confirmPlayback)
+                stableVersionUrl = onDemand?.url?.takeIf { isPlaying }
+                if (stableVersionUrl != null) handler.postDelayed(confirmPlayback, 20_000L)
                 if (onDemand == null && !multiview.active) current?.let { streamHealth.observe(it.id, android.os.SystemClock.elapsedRealtime(), isPlaying && firstFrame) }
                 syncPlaybackMonitoring()
                 if (onDemand != null) { refreshDemandControls(); handler.removeCallbacks(hideDemandControls); if (isPlaying && demandControls.isShown) handler.postDelayed(hideDemandControls, 8000) }
@@ -1087,6 +1159,9 @@ class MainActivity : Activity() {
                         PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED, PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED) && tunnelingFailed()) return
                 val http = PlaybackErrors.httpFailure(error)
                 val statusCode = http?.responseCode
+                val reason = PlaybackInsight.failure(error.errorCode, statusCode, PlaybackErrors.rangeIgnored(error),
+                    generateSequence<Throwable>(error) { it.cause }.take(12).any { it is java.net.SocketTimeoutException })
+                playbackTrouble(reason ?: "Playback stopped before the video finished.", failed = true)
                 performanceOverlay?.sports?.playing?.playerError(statusCode, error.errorCode)
                 if (onDemand == null && hasPlayedChannel && error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
                     if (!reconnects.take(android.os.SystemClock.elapsedRealtime())) { showPlaybackFailure(PlaybackErrors.message(error)); return }
@@ -1106,7 +1181,7 @@ class MainActivity : Activity() {
                 if (!hasPlayedChannel && onDemand == null && sportsPlaybackPlan != null) { showPlaybackFailure(PlaybackErrors.message(error)); return }
                 if (onDemand != null && serverCopyFailed(statusCode)) return
                 if (onDemand?.let { it.kind in setOf("movie", "episode") && Jellyfin.native(it.id) == null } == true && PlaybackErrors.rangeIgnored(error)) {
-                    showPlaybackFailure("The provider didn’t send the requested part of this video. Retry or choose another copy in Library.", providerRange = true)
+                    showPlaybackFailure("The provider didn’t send the requested part of this video. Retry or choose another copy in Versions.", providerRange = true)
                     return
                 }
                 if (StartupFailures.retryMissingLive(statusCode, hasPlayedChannel, onDemand == null)) reconnectOrFail(PlaybackErrors.message(error))
@@ -1118,6 +1193,8 @@ class MainActivity : Activity() {
                 if (state != player.playbackState) return
                 if (state == Player.STATE_BUFFERING && firstFrame && hasPlayedChannel && player.playWhenReady) {
                     playbackRebuffers++; journal(PlaybackJournal.Event.BUFFERING)
+                    val cause = Traffic.explain(player.totalBufferedDuration)
+                    playbackTrouble(cause, failed = playbackRebuffers >= 2)
                     Diagnostics.hiccup("Stream stalled", player.totalBufferedDuration)
                     if (onDemand == null && !multiview.active && presentationStalls.stalled(player.totalBufferedDuration, android.os.SystemClock.elapsedRealtime())) presentationStalled()
                     if (onDemand == null && !multiview.active) current?.let { streamHealth.problem(it.id, android.os.SystemClock.elapsedRealtime()) }
@@ -1141,7 +1218,11 @@ class MainActivity : Activity() {
             override fun onDroppedVideoFrames(eventTime: AnalyticsListener.EventTime, droppedFrames: Int, elapsedMs: Long) {
                 if (started && player.currentMediaItem?.mediaId == expectedMediaId) {
                     playbackDroppedFrames += droppedFrames.coerceAtLeast(0)
-                    if (droppedFrames >= 5) Diagnostics.hiccup("Dropped $droppedFrames video buffers ($elapsedMs ms since last drop report)", player.totalBufferedDuration)
+                    if (droppedFrames >= 5) {
+                        lastDropAt = Traffic.now()
+                        if (player.totalBufferedDuration >= 3000) playbackTrouble(PlaybackInsight.RENDER)
+                        Diagnostics.hiccup("Dropped $droppedFrames video buffers ($elapsedMs ms since last drop report)", player.totalBufferedDuration)
+                    }
                     journal(PlaybackJournal.Event.DROPPED_FRAMES, droppedFrames)
                 }
             }
@@ -1165,7 +1246,12 @@ class MainActivity : Activity() {
                     plan.accepted = true
                 }
                 if (pendingSportsTune == current?.id && pendingSportsTune != null) { pendingSportsTune = null; sportsPanel.finishTuning(); if (sportsVisible && guideVisible && sportsPlaybackPlan?.backgroundRecovery != true) showGuide(false) }
-                if (onDemand == null) lastWorkingChannel = current
+                if (onDemand == null) {
+                    lastWorkingChannel = current
+                    current?.let { live -> owner(live)?.let { selected ->
+                        cacheWrites.execute { runCatching { LastViewing.live(selected, live).save(store) } }
+                    } }
+                } else if (onDemand?.kind in setOf("movie", "episode")) rememberTitle() else clearLastViewing()
                 if (onDemand == null) current?.let { channel -> owner(channel)?.let { store.setLast(it, channel) }; store.recentFeeds = listOf(channel.id) + store.recentFeeds; workingUrls[channel.id] = playbackUrl; if (unavailable.restore(channel.id)) { saveUnavailable(); applyFilter() } }
                 cancelPlaybackCallbacks(); reconcileCaptions(); hideRetryPanel(); playbackLoading.visibility = View.GONE
                 syncPlaybackMonitoring()
@@ -1182,7 +1268,7 @@ class MainActivity : Activity() {
         jellyfinServers = runCatching { store.jellyfinServers() }.getOrDefault(emptyList()); Jellyfin.deviceId = store.jellyfinDevice
         val selected = sources.firstOrNull { it.enabled && it.id == store.active } ?: sources.firstOrNull { it.enabled }
         if (selected == null) { status.text = if (sources.isEmpty()) "Add a playlist in Settings to start watching" else "Enable a playlist in Settings to start watching"; if (sources.isEmpty()) handler.post { if (store.onboarded) editSource(null) else openOnboarding() } }
-        else load(selected)
+        else { load(selected); readLastViewing(selected) }
         scheduleWhatsNew(existingUser = store.onboarded || sources.isNotEmpty(), show = selected != null)
         PlaylistRefresh.listen(this) { selectedSource, result ->
             if (!closed && selectedSource.enabled && sources.any { it == selectedSource } && selectedSource !in ownRefreshes) {
@@ -1443,6 +1529,7 @@ class MainActivity : Activity() {
         retryActions.addView(button("Start over") {
             demandPosition = 0; demandPaused = false; resetTitleStartup(); playAttempt()
         }.apply { tag = "playback-retry-start"; visibility = View.GONE })
+        retryActions.addView(button("Versions", ::showPlaybackVersions).apply { tag = "playback-retry-versions"; visibility = View.GONE })
         retryActions.addView(button("Library", ::stopDemandToLibrary).apply { tag = "playback-retry-library"; visibility = View.GONE })
         retryActions.addView(button("Other game streams") { showSportsAlternatives("Choose another stream for this game") }.apply { tag = "sports-other-streams"; visibility = View.GONE })
         retryActions.addView(button("Guide") { retryPanel.visibility = View.GONE; returnToLive() }.apply { tag = "playback-retry-guide" }); retryPanel.addView(retryActions)
@@ -1457,7 +1544,7 @@ class MainActivity : Activity() {
         root.addView(scoreStrip, FrameLayout.LayoutParams(-1, dp(64), Gravity.BOTTOM).apply { marginStart = dp(18); marginEnd = dp(18); bottomMargin = dp(18); topMargin = dp(18) })
         demandControls = OnDemandControls(this, ::button, { if (player.playbackState == Player.STATE_ENDED) { demandPosition = 0; demandPaused = false; playAttempt() } else { demandPaused = player.playWhenReady; player.playWhenReady = !demandPaused }; showDemandControls() },
             { position -> seekDemand(position, absolute = true) }, { seekDemand(0, absolute = true) }, { tracks(C.TRACK_TYPE_TEXT) }, { tracks(C.TRACK_TYPE_AUDIO) },
-            { onDemand?.let { library.next(it) }?.let { library.playNext(it) } }, { reopenLibrary() }, { if (startOver != null) goLive() else returnToLive() }, ::stopDemandToLibrary)
+            { onDemand?.let { library.next(it) }?.let { library.playNext(it) } }, { reopenLibrary() }, { if (startOver != null) goLive() else returnToLive() }, ::stopDemandToLibrary, ::showPlaybackVersions)
         root.addView(demandControls, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { marginStart = dp(18); marginEnd = dp(18); bottomMargin = dp(16) })
         library = LibraryController(this, store, ::button, { sources.firstOrNull { it.id == browsePlaylist && it.enabled } ?: source }, { guide }, ::playOnDemand, ::closeLibrary, { id -> sources.firstOrNull { it.id == id && it.enabled } }, { channel -> owner(channel) }, ::enabledSources, { jellyfinServers.firstOrNull() })
         library.panel.navigation = { ++focusEpoch; (if (library.browsingCatchup) guideMode else libraryButton).requestFocus() }
@@ -1554,7 +1641,7 @@ class MainActivity : Activity() {
         if (startOver != null) { goLive(); return }
         if (onDemand?.kind == "catchup") { returnToLiveChannel(); return }
         val item = onDemand ?: return
-        saveDemandProgress(); cancelPlaybackCallbacks(); clearSportsPlayback()
+        saveDemandProgress(); clearLastViewing(); cancelPlaybackCallbacks(); clearSportsPlayback()
         onDemand = null; current = null; hasPlayedChannel = false; firstFrame = false; demandSubtitleMode = null
         ++playbackToken; expectedMediaId = ""; playbackUrl = ""
         handler.removeCallbacks(demandTick); handler.removeCallbacks(hideDemandControls)
@@ -1571,7 +1658,7 @@ class MainActivity : Activity() {
     }
     private fun playOnDemand(item: OnDemand, position: Long) = playOnDemand(item, position, null)
     /** [from] is set for Watch from start, before the controls first draw (they show how far behind live it is). */
-    private fun playOnDemand(item: OnDemand, position: Long, from: StartOver?, fallback: Boolean = false) {
+    private fun playOnDemand(item: OnDemand, position: Long, from: StartOver?, fallback: Boolean = false, paused: Boolean = false) {
         startOver = from; startOverTask?.cancel(true); startOverTask = null; startOverSeek = null; handler.removeCallbacks(applyStartOverSeek)
         voiceInput.stop(); if (multiview.active) multiview.close()
         clearSportsPlayback(); stopSportsPrefetch(); watchingSports = null
@@ -1582,7 +1669,8 @@ class MainActivity : Activity() {
         performanceOverlay?.tune()
         playlistSearch.pause(cancel = true)
         saveDemandProgress(); closeDetails(); cancelPlaybackCallbacks()
-        watchingRedZone = false; onDemand = item.copy(playlistId = selected.id); demandPosition = position; demandPaused = false; demandSubtitleMode = null
+        startupPlaybackPending = false
+        watchingRedZone = false; onDemand = item.copy(playlistId = selected.id); demandPosition = position; demandPaused = paused; demandSubtitleMode = null
         hasPlayedChannel = false; firstFrame = false; lastVideoInfo = null; alternateUsed = false; reconnects = ReconnectBudget()
         if (fallback) serverRetried = false else resetTitleStartup()
         playbackUrl = item.url; retryPanel.visibility = View.GONE
@@ -1597,6 +1685,7 @@ class MainActivity : Activity() {
         if (openingServer()) return
         if (!::player.isInitialized || player.currentMediaItem?.mediaId?.startsWith("${item.id}:") != true) return
         if (player.currentMediaItem?.mediaId == expectedMediaId && player.playbackState != Player.STATE_IDLE) demandPosition = player.currentPosition.coerceAtLeast(0)
+        rememberTitle(ended)
         val duration = player.duration.takeIf { it > 0 } ?: 0L
         if (item.kind != StartOvers.KIND && (ended || duration > 0 && demandPosition >= maxOf(10000L, duration - 30000L))) library.completed(item)
         // A server title's progress lives on the server, also when a playlist's copy of it plays (server links can carry its
@@ -1640,12 +1729,20 @@ class MainActivity : Activity() {
             return
         }
         demandControls.update(item, player.currentPosition, player.duration, player.isPlaying, player.isCurrentMediaItemSeekable, library.next(item) != null, player.playbackState == Player.STATE_ENDED, demandSource(item, lastVideoInfo?.label().orEmpty()),
-            startOver?.behind(player.currentPosition, System.currentTimeMillis()), starting = !firstFrame && player.playWhenReady && player.playbackState != Player.STATE_ENDED)
+            startOver?.behind(player.currentPosition, System.currentTimeMillis()), starting = !firstFrame && player.playWhenReady && player.playbackState != Player.STATE_ENDED,
+            buffered = player.bufferedPosition, message = when {
+                player.playbackState == Player.STATE_BUFFERING && firstFrame && player.playWhenReady -> Traffic.explain(player.totalBufferedDuration)
+                unplayableAudio.isNotBlank() && item.kind in setOf("movie", "episode") ->
+                    "This TV can’t play $unplayableAudio audio. Choose Versions to try another copy."
+                else -> ""
+            })
     }
     private fun showDemandControls() {
-        if (onDemand == null || library.opened || settingsPanel?.opened == true) return
+        // A switch dismisses the window synchronously. The dismiss listener runs on the next
+        // main-loop turn, so a paused copy needs its controls before that callback clears the field.
+        if (onDemand == null || library.opened || settingsPanel?.opened == true || versionPicker?.isShowing == true) return
         val hadFocus = demandControls.hasFocus()
-        refreshDemandControls(); demandControls.visibility = View.VISIBLE; root.bringChildToFront(demandControls); if (!hadFocus) demandControls.pause.requestFocus()
+        refreshDemandControls(); demandControls.reveal(); root.bringChildToFront(demandControls); if (!hadFocus) demandControls.pause.requestFocus()
         handler.removeCallbacks(hideDemandControls)
         if (player.isPlaying) handler.postDelayed(hideDemandControls, 8000)
     }
@@ -1653,7 +1750,12 @@ class MainActivity : Activity() {
         sportsReplayGame = null
         sportsVisible = false; applyFilter()
         library.dismiss(); retryPanel.visibility = View.GONE
-        val channel = current ?: source?.let { selected -> guide.channels.firstOrNull { it.id == store.last(selected) } } ?: adapter.channels.firstOrNull()
+        val channel = current
+            ?: store.recentFeeds.firstNotNullOfOrNull { id -> guide.channels.firstOrNull { !it.media && it.id == id } }
+            ?: source?.let { selected ->
+                val saved = playlists.key(selected.id, store.last(selected))
+                guide.channels.firstOrNull { !it.media && it.id == saved }
+            } ?: adapter.channels.firstOrNull { !it.media }
         if (channel != null) tune(channel) else { saveDemandProgress(); onDemand = null; player.stop(); demandControls.visibility = View.GONE; handler.removeCallbacks(demandTick) }
         showGuide(true)
     }
@@ -1947,16 +2049,102 @@ class MainActivity : Activity() {
             }
         }
     }
+    private var readingLastViewing = false
+    private var lastViewing: LastViewing? = null
+    private var resumeCopies = emptyList<PlaybackCopy>()
+    private var otherStartupChannel: Channel? = null
+    private var startupRead: java.util.concurrent.Future<*>? = null
+    private val stopWaitingForHistory = Runnable {
+        if (readingLastViewing) {
+            readingLastViewing = false; startupRead?.cancel(true)
+            Diagnostics.action("Previous stream lookup timed out")
+            resumeStartupPlayback()
+        }
+    }
+    /** The main playlist opens first for the guide. The last channel can belong to a different,
+     * deferred playlist. Read just its saved lineup now, leaving the selected main playlist alone. */
+    private fun readLastViewing(main: Source) {
+        val epoch = generation
+        val catalog = playlists
+        val servers = jellyfinServers
+        val enabled = enabledSources()
+        val recent = store.recentFeeds.firstOrNull()
+        readingLastViewing = true
+        handler.postDelayed(stopWaitingForHistory, 12_000)
+        startupRead = imports.submit {
+            val saved = runCatching { LastViewing.read(store) }.getOrNull()?.takeIf { record ->
+                (enabled + servers).any(record::belongsTo)
+            }
+            val opportunity = saved?.takeIf { it.item != null }
+            val copies = opportunity?.let { record ->
+                val owner = (enabled + servers).first(record::belongsTo)
+                runCatching { library.resumeCopies(record, owner, servers.firstOrNull(record::matchesServer)) }.getOrNull()
+            }.orEmpty()
+            val last = saved?.takeIf { it.channel.isNotBlank() }
+            val other = enabled.firstOrNull { owner ->
+                owner.id != main.id && if (last != null) owner.id == last.source else
+                    recent != null && catalog.belongs(owner, recent) && catalog.key(owner.id, store.last(owner)) == recent
+            }
+            val channel = if (other == null || copies.isNotEmpty()) null else runCatching {
+                val lineup = store.cachedLineup(other)?.channels.orEmpty()
+                val chosen = last?.live(lineup) ?: lineup.firstOrNull { !it.media && catalog.key(other.id, it.id) == recent }
+                chosen?.let { catalog.scope(other, it) }
+            }.getOrNull()
+            handler.post {
+                if (closed || epoch != generation || !readingLastViewing) return@post
+                handler.removeCallbacks(stopWaitingForHistory)
+                readingLastViewing = false
+                if (!startupPlaybackPending) return@post
+                lastViewing = saved; resumeCopies = copies; otherStartupChannel = channel
+                resumeStartupPlayback()
+            }
+        }
+    }
+    private fun clearLastViewing() {
+        cacheWrites.execute { runCatching { store.delete(LastViewing.FILE) } }
+    }
+    private fun rememberTitle(ended: Boolean = false) {
+        val item = onDemand?.takeIf { it.kind in setOf("movie", "episode") } ?: return
+        val selected = owner(item) ?: return
+        if (!firstFrame || player.currentMediaItem?.mediaId != expectedMediaId) return
+        val position = versionPosition()
+        val duration = player.duration
+        if (ended || player.playbackState == Player.STATE_ENDED ||
+            duration > 0 && duration - position <= minOf(30_000L, duration / 20)) {
+            clearLastViewing(); return
+        }
+        val report = jellyfinReport
+        val paused = demandPaused
+        cacheWrites.execute { runCatching { LastViewing.title(selected, item, position, paused, report).save(store) } }
+    }
     private fun resumeStartupPlayback() {
-        if (!startupPlaybackPending || !started || pausedPlayback != null || current != null || onDemand != null || guide.channels.isEmpty()) return
+        if (!startupPlaybackPending || !started || pausedPlayback != null || current != null || onDemand != null || readingLastViewing) return
         val selected = source ?: return
-        if (selected.id in playlistLoading || library.opened || settingsPanel?.opened == true || searchPanel.isVisible || vodStartPanel.isVisible || sportsVisible) return
-        val recent = store.recentFeeds.firstNotNullOfOrNull { id -> guide.channels.firstOrNull { it.id == id && !it.media } }
+        if (library.opened || settingsPanel?.opened == true || searchPanel.isVisible || vodStartPanel.isVisible || sportsVisible) return
+        val previous = lastViewing
+        val copy = resumeCopies.firstOrNull()
+        if (previous != null && copy != null && lastInputAt == startupInputAt) {
+            val owner = owner(copy.item)
+            if (owner != null && previous.belongsTo(owner) && Network.allowed(copy.item.url, owner.allowHttp)) {
+                library.selectCopy(copy.item, copy, resumeCopies)
+                resumeCopies = emptyList(); lastViewing = null; otherStartupChannel = null
+                Diagnostics.action("Reopening last watched title")
+                playOnDemand(copy.item, previous.position, null, paused = previous.paused)
+                library.resumeEpisodes(copy.item, owner)
+                return
+            }
+        }
+        if ((selected.id in playlistLoading || guide.channels.isEmpty()) && otherStartupChannel == null) return
+        val lastLive = otherStartupChannel ?: previous?.takeIf { it.source == selected.id }?.let { record ->
+            record.live(providerViews[selected.id]?.channels.orEmpty())
+        }
+        val recent = lastLive ?: store.recentFeeds.firstNotNullOfOrNull { id -> guide.channels.firstOrNull { it.id == id && !it.media } }
         val saved = playlists.key(selected.id, store.last(selected))
         val channel = recent ?: guide.channels.firstOrNull { it.id == saved && !it.media }
             ?: providerViews[selected.id]?.channels?.firstOrNull { !it.media } ?: guide.channels.firstOrNull { !it.media } ?: return
         val enterFullscreen = lastInputAt == startupInputAt
         startupPlaybackPending = false
+        lastViewing = null; otherStartupChannel = null; resumeCopies = emptyList()
         // Only a channel from the viewer's own history counts as reopened; the lineup's first channel on a first launch does not.
         if (channel === recent || channel.id == saved) startupResumePending = channel.id
         tune(channel)
@@ -2105,6 +2293,8 @@ class MainActivity : Activity() {
         if (::library.isInitialized) library.dismiss()
         saveDemandProgress(); onDemand = null; demandSubtitleMode = null; handler.removeCallbacks(demandTick); if (::demandControls.isInitialized) demandControls.visibility = View.GONE
         cachedStartup = false; deferredRefresh = null; refreshRetryAt = 0L; launchRefreshPending = false
+        handler.removeCallbacks(stopWaitingForHistory); startupRead?.cancel(true)
+        readingLastViewing = false; lastViewing = null; otherStartupChannel = null; resumeCopies = emptyList()
         startupPlaybackPending = true; startupInputAt = lastInputAt; additionalRestoreStarted = false; additionalRestoreAsked = 0L; handler.removeCallbacks(restoreAdditionalLater); restoringProgrammes.clear()
         stopSportsPrefetch(clear = true); clearSportsPlayback()
         val epoch = ++generation; guideTimeline.clear()
@@ -2233,9 +2423,12 @@ class MainActivity : Activity() {
     private fun playAttempt(phase: PlaybackPhase = PlaybackPhase.OPENING) {
         if (playbackUrl.isBlank() || pausedPlayback != null) return
         cancelPlaybackCallbacks(); failedBehindPage = false
+        soundNotice?.cancel(); soundNotice = null
         performanceOverlay?.attempt()
         playbackToken++; playbackDroppedFrames = 0; expectedMediaId = "${onDemand?.id ?: current?.id}:$playbackToken"
         // Movies are measured too: a 4K title that arrives more slowly than it plays stalls every few seconds.
+        handler.removeCallbacks(confirmPlayback); stableVersionUrl = null
+        lastVersionIssue = ""; lastDropAt = 0L
         Traffic.streamStarted(Traffic.now())
         performanceOverlay?.sports?.playing?.attempt(expectedMediaId)
         firstFrame = false; lastVideoInfo = null; measuredFrameRate = 0f; decoderFrameRate = 0f; scanEvidence = "unknown"; audioRoute = ""; audioDecoderName = ""; unplayableAudio = ""; captionSawCue = false; captionScanCount = 0; cancelCaptionProbe(); showPlaybackLoading(phase)
@@ -2283,6 +2476,7 @@ class MainActivity : Activity() {
         pendingSportsTune = null; if (::sportsPanel.isInitialized) sportsPanel.finishTuning()
         cancelPlaybackCallbacks()
         saveDemandProgress(); player.stop(); playbackLoading.visibility = View.GONE; playbackError.text = detail
+        retryPanel.findViewWithTag<View>("playback-retry-versions").isVisible = onDemand?.kind in setOf("movie", "episode")
         retryPanel.findViewWithTag<View>("playback-retry-start").isVisible = providerRange && demandPosition > 0
         retryPanel.findViewWithTag<View>("playback-retry-library").isVisible = providerRange
         retryPanel.findViewWithTag<View>("sports-other-streams")?.isVisible = playbackGame() != null || plan != null
@@ -2423,8 +2617,9 @@ class MainActivity : Activity() {
         // A playlist's copy of a server title also reports to the server, but it plays from the playlist.
         val server = Jellyfin.report(item.url)?.server?.takeIf { Jellyfin.native(item.id) != null }
         if (server != null) return listOf("From ${server.name}", Jellyfin.label(item.url)).filter(String::isNotBlank).joinToString(" · ")
-        val playlist = owner(item)?.name?.takeIf { jellyfinServers.isNotEmpty() || enabledSources().size > 1 }
-        return listOfNotNull(playlist?.let { "From $it" }, video.ifBlank { null }).joinToString(" · ")
+        val playlist = owner(item)?.name
+        val format = video.removeSuffix(" · FPS unavailable").removeSuffix("FPS unavailable").trim()
+        return listOfNotNull(playlist?.let { "From $it" }, format.ifBlank { MovieVersions.label(item.title).text }).joinToString(" · ")
     }
     private fun reconnectOrFail(detail: String) {
         journal(PlaybackJournal.Event.RECONNECT)
@@ -5438,6 +5633,8 @@ class MainActivity : Activity() {
         onboarding?.resume()
     }
     override fun onPause() {
+        versionPicker?.dismiss()
+        handler.removeCallbacks(confirmPlayback)
         idleBrowse.pause()
         onboarding?.pause()
         if (::updater.isInitialized) updater.pause()
@@ -5447,6 +5644,7 @@ class MainActivity : Activity() {
         cancelPlaybackCallbacks(); stopSportsPrefetch(); clearSportsPlayback(); replayDiscovery?.pause()
         if (::multiview.isInitialized) multiview.close()
         if (::sportsPanel.isInitialized) sportsPanel.pauseImages()
+        soundNotice?.cancel(); soundNotice = null
         super.onPause()
     }
     override fun onStop() {
@@ -5483,6 +5681,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        handler.removeCallbacks(stopWaitingForHistory); startupRead?.cancel(true)
         if (::scoreStrip.isInitialized) scoreStrip.closeImages()
         if (::playlistSearch.isInitialized) playlistSearch.close()
         if (::searchPanel.isInitialized) searchPanel.closeImages()

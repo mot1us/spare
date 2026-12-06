@@ -1671,6 +1671,81 @@ class SpareDeviceTest {
         }
     }
 
+    @Test fun switchVersionsFromPlaylistToServerAndBackKeepsOnePlayerAndTheCurrentPosition() {
+        FixtureServer(jellyfin = true, parallelClients = true, longVideo = true).use { server ->
+            val source = Source(name = "Cinema playlist", kind = "xtream", url = server.base, username = "test", password = "test-secret", allowHttp = true)
+            val media = Source(name = "Movie server", kind = Jellyfin.KIND, url = "${server.base}/jf", username = "u1", password = "fixture-token", allowHttp = true)
+            store.saveSources(listOf(source)); store.active = source.id; store.bindProvider(source)
+            store.saveJellyfinServers(listOf(media))
+            val movie = OnDemand("movie:9101", "Fixture Server Film (2011)", "Category 1",
+                "${server.base}/movie/test/test-secret/9101.ts", playlistId = source.id)
+            LibraryCatalog(store).run { Writer(source, "movie").run { append(listOf(movie)); finish(mapOf("1" to "Cinema")) }; close() }
+            fun picker(a: MainActivity) = MainActivity::class.java.getDeclaredField("versionPicker")
+                .apply { isAccessible = true }.get(a) as? android.app.Dialog
+            fun row(a: MainActivity, name: String): TextView? {
+                val root = picker(a)?.window?.decorView ?: return null
+                return (0..6).mapNotNull { root.findViewWithTag<TextView>("switch-version:$it") }.firstOrNull { it.text.contains(name) }
+            }
+            fun saved(a: MainActivity) = MainActivity::class.java.getDeclaredField("demandPosition").apply { isAccessible = true }.getLong(a)
+            fun versions(a: MainActivity) = a.window.decorView.findViewWithTag<View>("on-demand-versions")
+            try { ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                lateinit var player: Player
+                waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player != null }
+                scenario.onActivity { a ->
+                    player = find<PlayerView>(a.window.decorView)!!.player!!
+                    MainActivity::class.java.getDeclaredMethod("playOnDemand", OnDemand::class.java, Long::class.javaPrimitiveType)
+                        .apply { isAccessible = true }.invoke(a, movie, 15_000L)
+                }
+                waitFor(scenario) { player.isPlaying && player.currentPosition >= 14_000 && versions(it).isShown }
+                scenario.onActivity { a ->
+                    assertTrue(a.window.decorView.findViewWithTag<TextView>("on-demand-quality").text.contains(source.name))
+                    a.window.decorView.findViewWithTag<View>("on-demand-pause").performClick()
+                    assertTrue(a.window.decorView.findViewWithTag<TextView>("on-demand-remaining").text.contains("left"))
+                }
+                device.takeScreenshot(File(context.getExternalFilesDir(null), "player-controls.png"))
+                var at = 0L
+                scenario.onActivity { a -> at = player.currentPosition; versions(a).requestFocus() }
+                device.pressDPadCenter()
+                waitFor(scenario) { row(it, "1080p")?.isShown == true }
+                device.takeScreenshot(File(context.getExternalFilesDir(null), "player-versions.png"))
+                device.pressBack()
+                waitFor(scenario) { picker(it) == null && versions(it).hasFocus() }
+                scenario.onActivity { a ->
+                    assertFalse(player.playWhenReady)
+                    assertEquals("/movie/test/test-secret/9101.ts", player.currentMediaItem?.localConfiguration?.uri?.path)
+                    versions(a).performClick()
+                }
+                waitFor(scenario) { row(it, "1080p") != null }
+                scenario.onActivity { a -> row(a, "1080p")!!.requestFocus() }
+                device.pressDPadCenter()
+                waitFor(scenario) { picker(it) == null && player.currentMediaItem?.localConfiguration?.uri?.path == "/jf-video/standard.ts" && player.playbackState == Player.STATE_READY }
+                scenario.onActivity { a ->
+                    assertSame(player, find<PlayerView>(a.window.decorView)!!.player)
+                    assertEquals("The copy's server bookmark is 3 seconds. Keep the viewer's position.", at, saved(a))
+                    assertFalse(player.playWhenReady)
+                    assertTrue("Switching while paused restores the controls", versions(a).isShown)
+                    assertTrue(a.window.decorView.findViewWithTag<TextView>("on-demand-quality").text.contains(media.name))
+                    a.window.decorView.findViewWithTag<View>("on-demand-pause").performClick()
+                }
+                waitFor(scenario) { player.isPlaying && player.currentPosition > at + 500 }
+                scenario.onActivity { versions(it).performClick() }
+                waitFor(scenario) { row(it, source.name)?.isShown == true }
+                var before = 0L
+                scenario.onActivity { a ->
+                    assertTrue("Browsing versions leaves the player running", player.isPlaying)
+                    before = player.currentPosition
+                    row(a, source.name)!!.performClick()
+                    assertTrue("Position is read on selection", saved(a) in before..(before + 300))
+                }
+                waitFor(scenario) { player.currentMediaItem?.localConfiguration?.uri?.path == "/movie/test/test-secret/9101.ts" && player.isPlaying }
+                scenario.onActivity { a -> assertSame(player, find<PlayerView>(a.window.decorView)!!.player); assertTrue(player.currentPosition >= before - 1000) }
+            } } finally {
+                store.saveJellyfinServers(emptyList()); store.saveSources(emptyList()); store.removeCache(source)
+                Jellyfin.forgetReport(movie.url)
+            }
+        }
+    }
+
     @Test fun ignoredProviderSeekKeepsResumeAndOffersAnExplicitRestart() {
         FixtureServer(libraryCategories = true, parallelClients = true).use { server ->
             val source = Source(name = "Range fixture", kind = "xtream", url = server.base, username = "test", password = "test-secret", allowHttp = true)
@@ -2651,6 +2726,91 @@ class SpareDeviceTest {
         }
     }
 
+    @Test fun coldLaunchReopensTheLastChannelAcrossPlaylistsWithoutChangingTheMainOne() {
+        FixtureServer(longVideo = true, parallelClients = true).use { server ->
+            val main = Source(name = "Main", kind = "m3u", url = "${server.base}/playlist.m3u", allowHttp = true)
+            val extra = main.copy(id = java.util.UUID.randomUUID().toString(), name = "Extra", url = "${server.base}/other.m3u")
+            val first = Channel("native-1", "First", "One", "${server.base}/first.ts")
+            val last = Channel("native-8", "Last watched", "Eight", "${server.base}/eight.ts")
+            store.saveSources(listOf(main, extra)); store.active = main.id; store.catalogRoot = main.id
+            store.recentFeeds = emptyList()
+            listOf(main, extra).forEach { source ->
+                store.bindProvider(source)
+                store.cache(source, Guide(if (source == main) listOf(first) else listOf(first, last), emptyMap()))
+                store.markPlaylistRefreshed(source)
+            }
+            val scoped = PlaylistCatalog(main.id).scope(extra, last)
+            try {
+                ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                    waitFor(scenario) { store.last(main) == first.id }
+                    scenario.onActivity { a -> MainActivity::class.java.getDeclaredMethod("tune", Channel::class.java)
+                        .apply { isAccessible = true }.invoke(a, scoped) }
+                    waitFor(scenario) { store.recentFeeds.firstOrNull() == scoped.id }
+                }
+                val requests = server.requests["/first.ts"]
+                fun checkReopen() {
+                    ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                        waitFor(scenario) { a -> find<PlayerView>(a.window.decorView)?.player?.let { p ->
+                            p.isPlaying && p.currentMediaItem?.localConfiguration?.uri?.path == "/eight.ts"
+                        } == true }
+                        assertEquals("Never briefly tune the main playlist", requests, server.requests["/first.ts"])
+                        assertEquals(main.id, store.active)
+                        assertEquals(last.id, store.last(extra))
+                    }
+                }
+                checkReopen()
+                // An upgrade from 0.75 only has scoped recent-channel IDs and the per-playlist last channel.
+                store.delete(LastViewing.FILE)
+                checkReopen()
+            } finally {
+                store.saveSources(emptyList()); store.removeCache(main); store.removeCache(extra)
+                store.recentFeeds = emptyList(); store.delete(LastViewing.FILE)
+            }
+        }
+    }
+
+    @Test fun coldLaunchResumesTheLastMovieUntilStoppedAndNeverStoresAServerLink() {
+        FixtureServer(jellyfin = true, longVideo = true, parallelClients = true).use { server ->
+            val owner = Source(name = "Fixture", kind = "xtream", url = server.base, username = "test", password = "test-secret", allowHttp = true)
+            val media = Source(name = "Server", kind = Jellyfin.KIND, url = "${server.base}/jf", username = "u1", password = "fixture-token", allowHttp = true)
+            store.saveSources(listOf(owner)); store.active = owner.id; store.bindProvider(owner); store.saveJellyfinServers(listOf(media))
+            val movie = OnDemand("movie:321", "Resume film", "Cinema", "${server.base}/movie/test/test-secret/321.ts", playlistId = owner.id)
+            fun player(a: MainActivity) = find<PlayerView>(a.window.decorView)?.player
+            try {
+                var at = 0L
+                ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                    waitFor(scenario) { player(it)?.isPlaying == true }
+                    scenario.onActivity { a -> MainActivity::class.java.getDeclaredMethod("playOnDemand", OnDemand::class.java, Long::class.javaPrimitiveType)
+                        .apply { isAccessible = true }.invoke(a, movie, 12_000L) }
+                    waitFor(scenario) { player(it)?.let { p -> p.isPlaying && p.currentPosition >= 12_500 } == true }
+                    scenario.onActivity { at = player(it)!!.currentPosition }
+                }
+                ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                    waitFor(scenario) { a -> player(a)?.let { p -> p.isPlaying && p.currentMediaItem?.localConfiguration?.uri?.path?.endsWith("/321.ts") == true } == true }
+                    scenario.onActivity { a ->
+                        assertTrue("Resume near the last frame", player(a)!!.currentPosition in (at - 1000)..(at + 5000))
+                        a.window.decorView.findViewWithTag<View>("on-demand-stop").performClick()
+                    }
+                    waitFor(scenario) { LastViewing.read(store) == null }
+                }
+                ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                    waitFor(scenario) { player(it)?.let { p -> p.isPlaying && p.currentMediaItem?.localConfiguration?.uri?.path?.startsWith("/live/") == true } == true }
+                }
+                // A server session must resolve a new link, retaining only the item and version IDs.
+                val item = OnDemand("jf:mv1", "Fixture Server Film", "Cinema", "${server.base}/stale?token=private", playlistId = media.id)
+                LastViewing.title(media, item, 15_000L, false, Jellyfin.Report(media, "mv1", "v3", "old-session")).save(store)
+                val raw = store.read(LastViewing.FILE)!!.decodeToString()
+                assertFalse("No signed link, authentication or session is retained", listOf("stale", "private", "fixture-token", "old-session").any { it in raw })
+                ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                    waitFor(scenario) { a -> player(a)?.let { p -> p.isPlaying && p.currentMediaItem?.localConfiguration?.uri?.path == "/jf-video/standard.ts" && p.currentPosition >= 14_000 } == true }
+                    assertNull(server.requests["/stale"])
+                }
+            } finally {
+                store.saveJellyfinServers(emptyList()); store.saveSources(emptyList()); store.removeCache(owner); store.delete(LastViewing.FILE)
+            }
+        }
+    }
+
     @Test fun aStartupChannelWhoseEventEndedFallsBackToTheLastChannelThatPlayed() {
         FixtureServer(longVideo = true, parallelClients = true).use { server ->
             val source = Source(name = "Ended slot fixture", kind = "m3u", url = "${server.base}/playlist.m3u", allowHttp = true)
@@ -2963,7 +3123,10 @@ class SpareDeviceTest {
                 // The stall says how fast the stream was arriving, when its last data came, and what else was downloading.
                 val stallDeadline = android.os.SystemClock.elapsedRealtime() + 5000
                 while ("Stream stalled" !in Diagnostics.report() && android.os.SystemClock.elapsedRealtime() < stallDeadline) Thread.sleep(100)
-                val stall = Diagnostics.report().lines().firstOrNull { "Stream stalled" in it }.orEmpty()
+                val report = Diagnostics.report()
+                val stall = report.lines().firstOrNull { "Stream stalled" in it }.orEmpty()
+                val explanation = report.lineSequence().firstOrNull { it.startsWith("Last playback issue:") }.orEmpty()
+                assertTrue(explanation, listOf(PlaybackInsight.WAITING, PlaybackInsight.NO_DATA, PlaybackInsight.SLOW).any { it in explanation })
                 assertTrue(stall, Regex("Stream stalled · buffer .* · stream \\d+\\.\\d Mbit/s last \\d+ s \\(avg \\d+\\.\\d Mbit/s\\) · last data \\d+\\.\\d s ago · other downloads: ").containsMatchIn(stall))
                 scenario.onActivity { activity ->
                     val field = MainActivity::class.java.getDeclaredField("guide").apply { isAccessible = true }

@@ -163,6 +163,9 @@ class LogoLoaderDeviceTest {
                 assertEquals(title, label.text.toString())
                 assertEquals(android.view.View.VISIBLE, label.visibility)
                 assertTrue(label.background is android.graphics.drawable.GradientDrawable)
+                // Recycled rows may share art. The pending request belongs to the second binding now.
+                tile.bind("next", LibraryPosterTile.Content("Next title", "", "https://images.example/shelf.png"), loader, false)
+                assertEquals("Next title", label.text.toString())
                 assertNull("The artwork area draws no fill of its own under the placeholder and poster", (image.parent as android.view.View).background)
             }
             loading.countDown()

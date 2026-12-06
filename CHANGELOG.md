@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.76.0 — 2026-12-05
+
+- Launch returns to the last channel even when it belongs to a different playlist. Unfinished movies and episodes reopen at their saved position. Stop and completed titles return startup to live TV.
+- Open Versions during playback or after an error to switch between compatible server and playlist copies at the current time. The TV remembers sustained playback and recent failures locally when choosing a copy.
+- Player and live overlays share a new look. The player shows the source, buffered progress and remaining time. The performance report explains slow delivery, connection errors and decoder trouble.
+- Library and Search keep placeholders in place until artwork arrives, including when several titles share a poster. Backdrop transitions follow the TV’s motion setting.
+
 ## 0.75.2 — 2026-12-05
 
 - When a provider ignores a distant movie or episode seek, Spare asks once more from the same position while keeping the buffer. If the reply is still wrong, choose Retry, Start over or Library. Spare no longer downloads the entire watched portion to catch up.

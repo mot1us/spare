@@ -123,7 +123,8 @@ internal class LibraryPosterTile(context: Context, private val artworkOnly: Bool
     private var boundHttp = false
     private var boundDecode = 0
     private var appearanceKey: Any? = null
-    private val hidePlaceholder = Runnable { placeholder.visibility = INVISIBLE }
+    private val hidePlaceholder = Runnable { if (image.drawable != null) placeholder.visibility = INVISIBLE }
+    private val posterFill = PosterFill()
 
     init {
         isFocusableInTouchMode = true; isClickable = true
@@ -195,10 +196,8 @@ internal class LibraryPosterTile(context: Context, private val artworkOnly: Bool
         bound?.watch?.progress?.let { watchProgress?.show(it, GuideTheme.current.accent) }
         title?.typeface = AppFont.face(true); detail?.typeface = AppFont.face()
         badge?.typeface = AppFont.face(true); placeholder.typeface = AppFont.face(true)
-        val base = GuideTheme.current.background or Color.BLACK
-        val tint = GuideTheme.current.accent
-        placeholder.background = GradientDrawable(GradientDrawable.Orientation.TL_BR,
-            intArrayOf(ColorUtils.blendARGB(base, tint, .16f), ColorUtils.blendARGB(base, tint, .045f)))
+        posterFill.theme(GuideTheme.current.background or Color.BLACK, GuideTheme.current.accent)
+        placeholder.background = posterFill
         placeholder.textSize = 11.5f * GuideTheme.textScale
         title?.textSize = 12f * GuideTheme.textScale; detail?.textSize = 9f * GuideTheme.textScale
         tint()
@@ -233,6 +232,7 @@ internal class LibraryPosterTile(context: Context, private val artworkOnly: Bool
         if (content.status != previous?.status) showStatus(content.status)
         if (sameArt && image.drawable != null) return
         val request = ++generation
+        posterFill.seed = key.hashCode()
         showPlaceholder(image.drawable == null)
         var requested = false
         images.bind(image, content.poster, http, decode) { bitmap ->
@@ -306,7 +306,8 @@ internal class LibraryPosterTile(context: Context, private val artworkOnly: Bool
             scaleY = scale
             translationZ = elevation
         } else {
-            animate().scaleX(scale).scaleY(scale).translationZ(elevation).setDuration(duration.toLong()).start()
+            animate().scaleX(scale).scaleY(scale).translationZ(elevation).setDuration(duration.toLong())
+                .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
         }
     }
 
@@ -316,6 +317,32 @@ internal class LibraryPosterTile(context: Context, private val artworkOnly: Bool
         detail?.setTextColor(if (hasFocus()) GuideTheme.focusText else tone?.detail ?: Color.LTGRAY)
         // The bar's track follows the text, so it still shows on a light focused row.
         progress?.track(ColorUtils.setAlphaComponent(if (hasFocus()) GuideTheme.focusText else Color.WHITE, 0x40))
+    }
+}
+
+/** A title-specific wash while artwork loads. Nothing animates or allocates while a static tile is visible. */
+private class PosterFill : GradientDrawable(Orientation.TL_BR, intArrayOf(Color.BLACK, Color.BLACK)) {
+    private var base = Color.BLACK
+    private var tint = Color.WHITE
+    private var dirty = true
+    var seed = 0
+        set(value) { if (value != field) { field = value; dirty = true; invalidateSelf() } }
+    fun theme(background: Int, accent: Int) {
+        base = background; tint = accent; dirty = true; invalidateSelf()
+    }
+    override fun draw(canvas: Canvas) {
+        if (dirty) {
+            val hue = when (seed and 3) {
+                0 -> 0xFF678AC1.toInt()
+                1 -> 0xFF539696.toInt()
+                2 -> 0xFF9679B9.toInt()
+                else -> 0xFFB08069.toInt()
+            }
+            val color = ColorUtils.blendARGB(hue, tint, .28f)
+            colors = intArrayOf(ColorUtils.blendARGB(base, color, .42f), ColorUtils.blendARGB(base, color, .06f))
+            dirty = false
+        }
+        super.draw(canvas)
     }
 }
 

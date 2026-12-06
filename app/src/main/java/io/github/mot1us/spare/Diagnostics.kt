@@ -143,11 +143,14 @@ internal object Diagnostics {
     var playback: (() -> String)? = null
     /** The last stream's sound (its audio tracks and how the playing one left the box); kept after the stream stops. */
     @Volatile var lastSound = ""
+    @Volatile private var latestIssue = ""
+    fun playbackIssue(reason: String) { latestIssue = "${clock()} · $reason" }
     fun report(): String {
         val lines = ArrayList<String>()
         val runtime = Runtime.getRuntime()
         lines += "Running ${clock()} · ${android.os.Build.MODEL} · Android ${android.os.Build.VERSION.RELEASE} · memory ${(runtime.totalMemory() - runtime.freeMemory()) / 1048576}/${runtime.maxMemory() / 1048576} MB"
         runCatching { playback?.invoke() }.getOrNull()?.takeIf { it.isNotBlank() }?.let { text -> lines += "Playing now: " + text.lines().filter { it.isNotBlank() }.joinToString(" | ") }
+        latestIssue.takeIf { it.isNotBlank() }?.let { lines += "Last playback issue: $it" }
         lastSound.takeIf { it.isNotBlank() }?.let { lines += "Last sound: $it" }
         val playback = synchronized(hiccups) { hiccups.toList() }
         runCatching { Traffic.summary(Traffic.now(), Network.openWorkers()) }.getOrNull()?.let { lines += "Network now: $it" }
@@ -167,5 +170,5 @@ internal object Diagnostics {
         actionLines().takeIf { it.isNotEmpty() }?.let { lines += "Recent actions (oldest first; keys say which remote sent them):"; lines += it }
         return lines.joinToString("\n")
     }
-    fun reset() { synchronized(stalls) { stalls.clear() }; synchronized(hiccups) { hiccups.clear() }; synchronized(jobs) { jobs.clear() }; synchronized(actions) { actions.clear() }; sportsOpening.clear(); libraryOpening.clear(); sportsBackground = ""; synchronized(this) { posters = 0; posterWait = 0; posterWork = 0; posterWorst = 0; posterFailed = 0 } }
+    fun reset() { latestIssue = ""; synchronized(stalls) { stalls.clear() }; synchronized(hiccups) { hiccups.clear() }; synchronized(jobs) { jobs.clear() }; synchronized(actions) { actions.clear() }; sportsOpening.clear(); libraryOpening.clear(); sportsBackground = ""; synchronized(this) { posters = 0; posterWait = 0; posterWork = 0; posterWorst = 0; posterFailed = 0 } }
 }

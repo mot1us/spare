@@ -363,6 +363,15 @@ class LibraryCatalog(private val store: SecureStore) {
             pos to shown.item(source).let { it.copy(category = label(it.category)) }
         }
     }
+    /** A resumed episode may have no open series page. Resolve its parent only inside its own playlist. */
+    fun savedSeries(source: Source, id: String): OnDemand? {
+        val snapshot = cached(source, "series") ?: return null
+        val scope = snapshot.dbScope ?: return null
+        val gen = snapshot.dbGen ?: return null
+        val at = indexOf(snapshot)?.positionOf(id)?.takeIf { it >= 0 } ?: return null
+        return store.catalogDb.titlesAt(scope, gen, listOf(at)).singleOrNull()?.item(source)?.takeIf { it.id == id }
+    }
+
     /** Every version of [item]'s movie in the saved Movies catalog, in provider order; just [item] when it has no others. */
     fun versions(source: Source, item: OnDemand): List<OnDemand> {
         if (item.kind != "movie") return listOf(item)

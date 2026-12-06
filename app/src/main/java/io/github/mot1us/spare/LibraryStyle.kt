@@ -117,7 +117,19 @@ internal class LibraryBackdrop(context: Context, private val loader: LogoLoader)
     }
 
     fun show(url: String, http: Boolean, settle: Boolean = true) {
-        if (url.isBlank() || !Network.allowed(url, http)) { clear(); return }
+        if (url.isBlank() || !Network.allowed(url, http)) {
+            if (url.isNotBlank() || http != consent || Motion.panel == 0L || displayed.isEmpty()) { clear(); return }
+            if (requested.isEmpty()) return
+            removeCallbacks(load); removeCallbacks(retire)
+            val token = ++generation
+            requested = ""; background = emptyBackground
+            release(incoming)
+            current.animate().cancel()
+            current.animate().alpha(0f).setDuration(Motion.panel).withEndAction {
+                if (generation == token) clear()
+            }.start()
+            return
+        }
         if (requested == url && http == consent) return
         removeCallbacks(load)
         removeCallbacks(retire)

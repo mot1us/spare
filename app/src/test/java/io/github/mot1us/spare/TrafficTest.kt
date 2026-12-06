@@ -59,13 +59,19 @@ class TrafficTest {
     }
 
     @Test fun aMovieSaysHowFastItHasToArrive() {
+        // The old copy's tail shares the same clock window, but cannot inflate the new copy's rate.
+        Traffic.streamStarted(0)
+        Traffic.stream(0, 20_000_000)
         Traffic.streamStarted(0)
         // A 4K remux: 48 GB over 2 hours averages about 53 Mbit/s; it arrives at 40 Mbit/s (5 MB a second).
         Traffic.titleSize(1_000_000); Traffic.titleSize(48_000_000_000); Traffic.titleSize(80_000)
         Traffic.titleDurationMs = 7_200_000
         for (s in 0 until 10) Traffic.stream(s * 1000L, 5_000_000)
         val line = Traffic.summary(9_900)
-        assertTrue(line, line.startsWith("stream 40.8 Mbit/s last 9 s (avg 40.4 Mbit/s)"))
+        // 50 MB over 9.9 seconds is 40.4 Mbit/s in both measurements.
+        assertTrue(line, line.startsWith("stream 40.4 Mbit/s last 9 s (avg 40.4 Mbit/s)"))
+        Traffic.stream(10_000, 5_000_000)
+        assertEquals(PlaybackInsight.SLOW, Traffic.explain(200, nowMs = 10_100))
         assertTrue("The movie's own size counts, not a subtitle file's: $line", "title needs 53.3 Mbit/s" in line)
         Traffic.streamStarted(20_000)
         assertTrue("A new attempt forgets the last title", "title needs" !in Traffic.summary(20_500))
