@@ -1205,11 +1205,21 @@ class SpareDeviceTest {
                 waitFor(scenario) { a -> shelf(a, "movies")?.findViewWithTag<View>("library-shelf-more:jf-library:movies")?.isShown == true }
                 device.waitForIdle(); Thread.sleep(300)
                 device.takeScreenshot(File(context.getExternalFilesDir(null), "jellyfin-categories.png"))
-                scenario.onActivity { a -> shelf(a, "movies")!!.findViewWithTag<View>("library-shelf-more:jf-library:movies").performClick() }
+                scenario.onActivity { a ->
+                    val movies = shelf(a, "movies")!!
+                    val heading = find<TextView>(movies)!!.text.toString()
+                    assertTrue(heading.contains("TMDB Popular · Movies"))
+                    assertFalse("A server filter name must not look like an empty row", heading.contains("None"))
+                    movies.findViewWithTag<View>("library-shelf-more:jf-library:movies").performClick()
+                }
                 waitFor(scenario) { a -> a.window.decorView.findViewWithTag<View>("library-source:1")?.isShown == true }
-                scenario.onActivity { a -> a.window.decorView.findViewWithTag<View>("library-source:1").apply {
-                    assertTrue(contentDescription.contains("Genre · Drama")); performClick()
-                } }
+                scenario.onActivity { a ->
+                    val root = a.window.decorView
+                    assertTrue(root.findViewWithTag<View>("library-source:0").contentDescription.contains("Genre · All genres"))
+                    root.findViewWithTag<View>("library-source:1").apply {
+                        assertTrue(contentDescription.contains("Genre · Drama")); performClick()
+                    }
+                }
                 waitFor(scenario) { a -> a.window.decorView.findViewWithTag<View>("library-item:${media.id}:jf:drama")?.isShown == true }
                 device.pressBack()
                 waitFor(scenario) { a -> shelf(a, "movies")?.findViewWithTag<View>("library-item:jf:drama")?.isShown == true }
@@ -9768,9 +9778,9 @@ class SpareDeviceTest {
             call == "/QuickConnect/Connect" -> """{"Authenticated":${quickConnectPolls.incrementAndGet() >= 2}}"""
             call == "/Users/AuthenticateWithQuickConnect" -> """{"AccessToken":"fixture-token","User":{"Id":"u1","Name":"viewer"}}"""
             genreCatalogs && call == "/Users/u1/Views" -> """{"Items":[{"Id":"movies","Name":"TMDB Popular","CollectionType":"movies","aiostreams":{"genreRequired":true}},{"Id":"series","Name":"TMDB Popular","CollectionType":"tvshows"}]}"""
-            genreCatalogs && call == "/Genres" -> """{"Items":[{"Name":"All"},{"Name":"Drama"}]}"""
+            genreCatalogs && call == "/Genres" -> """{"Items":[{"Name":"None"},{"Name":"Drama"}]}"""
             genreCatalogs && call == "/Users/u1/Items" && target.contains("ParentId=movies") -> {
-                if (target.contains("Genres=")) {
+                if (target.contains("Genres=None") || target.contains("Genres=Drama")) {
                     genreReads.incrementAndGet()
                     val movie = if (target.contains("Genres=Drama")) jellyfinItem("drama", "Movie", "A drama") else jellyfinMovie
                     """{"Items":[$movie],"TotalRecordCount":1}"""

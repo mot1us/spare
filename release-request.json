@@ -1,22 +1,12 @@
 {
-  "versionName": "0.76.1",
-  "versionCode": 294,
+  "versionName": "0.76.2",
+  "versionCode": 295,
   "attempt": 7,
-  "tvSuite": "full",
+  "tvSuite": "focused",
   "tvTests": [
     "serverHomeLoadsGenreCatalogsAndRetriesEmptyRowsInPlace",
     "aJellyfinServerHasItsOwnLibraryTabAndPlaybackIsReportedToIt",
     "combinedLibraryKeepsConfirmedCopiesAndRestoresItsFilter",
-    "libraryHomeShowsRowsFromTheImportedCatalogAndReturnsFromGridsAndSearch",
-    "libraryRowsBelowTheScreenReadTheirTitlesAndPostersAhead",
-    "libraryHomeLeadsWithContinueWatchingAndWatchlistAndCountsFrames",
-    "focusedSearchPostersFitInsideBothEdgesOfTheGrid",
-    "inlineSearchUsesNativeRecognitionAndKeepsFailedVoiceEditable",
-    "searchKeepsTheFocusedMovieWhenAServerGroupsItsPlaylistCopy",
-    "backFromASearchResultReturnsToTheResults",
-    "guideAndLibraryShareSearchAcrossChannelsMoviesSeriesAndKnownEpisodes",
-    "searchRemembersChosenQueriesAndReplaysThemFromAChip",
-    "guideBackHierarchyAndBrowsingPreferencesKeepFocusAndPlayback",
-    "twoPaneSettingsKeepsFullscreenVideoAndLauncherUsesWordmarkBanner"
+    "libraryHomeShowsRowsFromTheImportedCatalogAndReturnsFromGridsAndSearch"
   ]
 }

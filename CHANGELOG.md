@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.76.2 — 2026-12-05
+
+- Library Home shows only active genre filters in catalog headings. See all labels the unfiltered option “All genres” while preserving the server’s original value.
+
 ## 0.76.1 — 2026-12-05
 
 - Library Home recognizes genre-based AIOStreams catalogs, distinguishes movie and series rows with the same name, and lets you retry an empty row with OK.

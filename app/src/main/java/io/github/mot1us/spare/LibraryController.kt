@@ -1142,11 +1142,17 @@ class LibraryController(private val activity: Activity, private val store: Secur
                 }
                 val value = CatalogShelves.Data(items.map(::jellyfinRow), page?.total ?: items.size, busy = false,
                     failed = result.isFailure, more = page?.more == true || route?.latest == true || (route?.genres?.size ?: 0) > 1,
-                    retryEmpty = items.isEmpty(), filter = route?.genre.orEmpty())
+                    retryEmpty = items.isEmpty(), filter = genreFilter(route?.genre.orEmpty()))
                 jellyfinShelves[id] = value
                 if (opened && kind == Jellyfin.KIND && jellyfinLibrary == null && parentSeries == null && detailItem == null) panel.shelf(id, value)
             }
         }
+    }
+    // Some catalogs require the literal "None" in the request for their unfiltered listing.
+    // Preserve that value in the cursor and show only an active filter in the row heading.
+    private fun genreFilter(genre: String) = when (genre.lowercase()) {
+        "none", "all", "all genres" -> ""
+        else -> genre
     }
     /** The genre is explicit in the row heading and can be changed in See all. */
     private fun jellyfinGrid(server: Source, library: Jellyfin.Library, force: Boolean = false) {
@@ -1156,7 +1162,7 @@ class LibraryController(private val activity: Activity, private val store: Secur
         val id = JF_LIBRARY + library.id
         val route = shelfListings[id]
         if (route != null && route.genres.size > 1) {
-            panel.sources(route.genres.map { genre -> genre to {
+            panel.sources(route.genres.map { genre -> genreFilter(genre).ifEmpty { "All genres" } to {
                 shelfListings[id] = route.copy(genre = genre)
                 jellyfinShelves.remove(id)
                 jellyfinGrid(server, library, force = true)
