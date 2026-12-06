@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.75.1 — 2026-12-05
+
+- Repeated remote taps keep one backdrop in view until you settle on a title. Library and Search draw fewer layers, keep faces higher in frame and leave space for the first row’s focus ring.
+- The focused title’s banner now follows a resume point refreshed from another TV.
+
 ## 0.75.0 — 2026-12-05
 
 - Library adds widescreen Continue watching and Next up cards, progress bars, time remaining and a larger backdrop that follows the remote. Play and Resume stay compact, with picture quality beside the description.

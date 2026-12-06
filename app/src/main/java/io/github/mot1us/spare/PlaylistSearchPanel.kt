@@ -83,7 +83,10 @@ internal class PlaylistSearchPanel(context: Context, private val field: GuideSea
         spotTitle.text = item?.content?.title.orEmpty(); spotMeta.text = item?.meta.orEmpty()
     }
     private val liveHeader = label(13f, true).apply { tag = "search-live-heading"; text = "Live TV" }
-    private val grid = list("search-poster-grid", PosterGridLayout(context))
+    private val grid = list("search-poster-grid", PosterGridLayout(context)).apply {
+        // Leave the first and last rows enough space for the enlarged focus ring.
+        setPadding(0, dp(8), 0, dp(8)); clipToPadding = false
+    }
     private val live = list("playlist-search-results", TvFocus.Layout(context))
     private val gridAdapter = PosterAdapter(grid)
     private val liveAdapter = LiveAdapter()

@@ -1,30 +1,16 @@
 {
-  "versionName": "0.75.0",
-  "versionCode": 290,
-  "attempt": 4,
+  "versionName": "0.75.1",
+  "versionCode": 291,
+  "attempt": 5,
   "tvSuite": "focused",
   "tvTests": [
     "libraryHomeLeadsWithContinueWatchingAndWatchlistAndCountsFrames",
     "libraryHomeShowsRowsFromTheImportedCatalogAndReturnsFromGridsAndSearch",
-    "aJellyfinServerHasItsOwnLibraryTabAndPlaybackIsReportedToIt",
-    "aMovieListedInSeveralVersionsShowsOnceAndItsDetailsOfferEachVersion",
-    "searchShowsAMovieOnceAcrossVersionsWatchHistoryAndPlaylists",
-    "searchShowsASeriesOnceAndItsPageOffersEachPlaylistAsASource",
-    "backFromASearchResultReturnsToTheResults",
-    "leavingASearchForAMovieAfterWatchingItLeavesTheWholeGuideReachable",
-    "inlineSearchUsesNativeRecognitionAndKeepsFailedVoiceEditable",
     "guideAndLibraryShareSearchAcrossChannelsMoviesSeriesAndKnownEpisodes",
-    "enabledPlaylistsShareSearchAndSportsWithoutMixingProviderState",
-    "indexedProgrammeSearchRendersResultsOnAHundredThousandChannelsAndTunes",
-    "libraryRowsBelowTheScreenReadTheirTitlesAndPostersAhead",
-    "combinedGridLoadsAnotherPageOnlyWhenBrowsingReachesIt",
-    "libraryMoviesSeriesArchiveAndFontUseSamePlayerAndReturnToLive",
+    "searchKeepsTheFocusedMovieWhenAServerGroupsItsPlaylistCopy",
+    "aJellyfinServerHasItsOwnLibraryTabAndPlaybackIsReportedToIt",
     "bannerRevealsLateArtworkAndSkipsTitlesPassedOnTheRemote",
-    "shelfPlaceholderStaysVisibleDuringPosterFade",
-    "instantMotionShowsNewPosterAtFullOpacity",
     "heldKeyScrollingDefersPostersUntilItStops",
-    "warmedPosterIsDecodedWhilePausedAndShownWithoutAnotherFetch",
-    "upNextOffersTheNextEpisodeOfAStartedSeries",
-    "searchKeepsTheFocusedMovieWhenAServerGroupsItsPlaylistCopy"
+    "instantMotionShowsNewPosterAtFullOpacity"
   ]
 }

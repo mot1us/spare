@@ -6951,6 +6951,7 @@ class SpareDeviceTest {
                     assertEquals("Fixture movie", root.findViewWithTag<TextView>("search-spot-title").text.toString())
                     assertTrue(root.findViewWithTag<TextView>("search-spot-meta").text.toString(), root.findViewWithTag<TextView>("search-spot-meta").text.startsWith("Movie"))
                     val tile = root.findViewWithTag<ViewGroup>("search-result:movie:101"); val words = mutableListOf<String>()
+                    assertTrue("The focus ring fits above the first result", tile.top >= tile.height * .035f)
                     fun texts(view: View) { if (view is TextView && view.isShown && view.text.isNotBlank() && view.tag != "poster-placeholder") words += view.text.toString(); (view as? ViewGroup)?.let { g -> (0 until g.childCount).forEach { texts(g.getChildAt(it)) } } }
                     texts(tile); assertTrue("A search poster carries no text: $words", words.isEmpty())
                 }
@@ -8967,6 +8968,15 @@ class SpareDeviceTest {
                     val root = activity.window.decorView
                     assertTrue(root.findViewWithTag<TextView>("library-spot-meta").text.toString().startsWith("Resume at 1:00"))
                     assertEquals(1f, root.findViewWithTag<View>("library-spotlight").alpha)
+                    // A second TV advanced this title. The card keeps focus throughout the update.
+                    val shelf = root.findViewWithTag<CatalogShelves>("library-shelves")
+                    val original = checkNotNull(shelf.currentRow())
+                    val panel = root.findViewWithTag<MediaBrowserPanel>("library-panel")
+                    val changed = original.copy(detail = "Resume at 2:00", watchCard = WatchCard("8 min left", .2f))
+                    panel.shelf("continue", CatalogShelves.Data(listOf(changed), 0, busy = false, more = false))
+                    assertTrue(root.findViewWithTag<TextView>("library-spot-meta").text.startsWith("Resume at 2:00"))
+                    assertEquals("library-item:movie:5005", activity.currentFocus?.tag)
+                    panel.shelf("continue", CatalogShelves.Data(listOf(original), 0, busy = false, more = false))
                 }
                 device.pressDPadDown(); waitFor(scenario) { (it.currentFocus?.tag as? String) == "library-item:movie:5009" && shelfOf(it.currentFocus) == "library-shelf:watchlist" }
                 scenario.onActivity { assertTrue(it.currentFocus?.contentDescription.toString(), it.currentFocus?.contentDescription.toString().endsWith("In Watchlist")) }

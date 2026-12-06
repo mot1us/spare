@@ -3,6 +3,10 @@
 # "New: …" for something added, "Fixed: …" for a bug fix. Plain words, no technical detail.
 # scripts/version.py fails if the current version has no entry here.
 
+## 0.75.1
+Fixed: Fast remote taps skip extra artwork changes. The whole focus outline fits around the first Search row.
+Fixed: Continue watching updates the banner when another TV moves the resume point.
+
 ## 0.75.0
 New: Wide Continue watching cards show progress and time left. Next up shows the episode to watch.
 New: Search live TV, movies, series and episodes together or filter with one row of buttons.

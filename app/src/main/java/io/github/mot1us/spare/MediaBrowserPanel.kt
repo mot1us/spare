@@ -67,8 +67,13 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
     }
     private val spotMeta = label(13f).apply { maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setTextColor(0xFFC9D1DB.toInt()); tag = "library-spot-meta" }
     private val spotPlot = label(13f).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; setTextColor(0xFFE3E8EE.toInt()); setLineSpacing(0f, 1.1f); tag = "library-spot-plot" }
-    private val spotlight = LinearLayout(context).apply { orientation = VERTICAL; tag = "library-spotlight"; visibility = GONE }
+    private val spotlight = LinearLayout(context).apply {
+        orientation = VERTICAL; tag = "library-spotlight"; visibility = GONE
+        // The text lines do not overlap. Alpha can be applied without an offscreen layer.
+        forceHasOverlappingRendering(false)
+    }
     private var spotKey: String? = null
+    private var lastSpotAt = 0L
     var cachedSpotlight: ((BrowserRow) -> Spotlight?)? = null
     private var spotWaiting: BrowserRow? = null
     private var shelfFocus: BrowserRow? = null
@@ -792,7 +797,7 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
             clearSpot()
             // Keep the spotlight in step with a poster that already holds the cursor.
             // On the home rows the poster keeps the cursor when Library reopens, so no new focus event arrives to fill the banner.
-            if (shelvesShown && shelves.hasFocus()) shelfFocus?.let(::showSpot)
+            if (shelvesShown && shelves.hasFocus()) (shelves.currentRow() ?: shelfFocus)?.let(::showSpot)
             else rows.focusedChild?.let(rows::getChildAdapterPosition)?.let { shownRows.getOrNull(it) }?.let(::showSpot)
         }
     }
@@ -842,8 +847,15 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
         } ?: row.detail
         spotPlot.text = cached?.plot.orEmpty().ifBlank { row.description }
         spotPlot.isVisible = spotPlot.text.isNotBlank()
-        // The new title's words fade in rather than snapping, as the cursor moves along a row.
-        spotlight.animate().cancel(); if (Motion.enter == 0) spotlight.alpha = 1f else { spotlight.alpha = .8f; spotlight.animate().alpha(1f).setDuration(Motion.enter.toLong()).start() }
+        // Keep the text solid and immediately readable during repeated D-pad taps.
+        val now = android.os.SystemClock.uptimeMillis()
+        val quick = lastSpotAt > 0L && now - lastSpotAt < 500L
+        lastSpotAt = now
+        spotlight.animate().cancel()
+        if (quick || Motion.enter == 0) spotlight.alpha = 1f else {
+            spotlight.alpha = .8f
+            spotlight.animate().alpha(1f).setDuration(Motion.enter.toLong()).start()
+        }
         spotArtwork(cached?.backdrop.orEmpty().ifBlank { row.backdrop.ifBlank { row.poster } })
         searchHandler.removeCallbacks(spotApply)
     }

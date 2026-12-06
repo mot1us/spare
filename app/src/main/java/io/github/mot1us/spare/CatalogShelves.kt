@@ -113,6 +113,10 @@ internal class CatalogShelves(context: Context, private val images: LogoLoader) 
         adapter?.notifyDataSetChanged()
     }
     val catalog get() = key
+    fun currentRow(): BrowserRow? {
+        val child = focusedChild ?: return null
+        return (getChildViewHolder(child) as? ShelfHolder)?.focusedRow()
+    }
 
     fun update(id: String, value: Data) {
         val before = data[id]
@@ -218,6 +222,7 @@ internal class CatalogShelves(context: Context, private val images: LogoLoader) 
             list.adapter?.notifyDataSetChanged()
             list.selectedPosition = (positions[shelf.id] ?: 0).coerceIn(0, maxOf(0, count() - 1))
         }
+        fun focusedRow() = list.focusedChild?.let(list::getChildAdapterPosition)?.let(items::getOrNull)
         fun apply(before: Data?, value: Data) {
             val focusedAt = list.focusedChild?.let(list::getChildAdapterPosition)
             val shelf = shelves.firstOrNull { it.id == id } ?: return
@@ -230,6 +235,10 @@ internal class CatalogShelves(context: Context, private val images: LogoLoader) 
                 if (value.rows.size > old.size) list.adapter?.notifyItemRangeInserted(old.size, value.rows.size - old.size)
                 old.indices.forEach { if (!old[it].sameCard(items[it])) list.adapter?.notifyItemChanged(it) }
                 if (value.more) list.adapter?.notifyItemChanged(count() - 1)
+                // The holder can keep focus across a server refresh, so no focus event updates the banner.
+                if (focusedAt != null && focusedAt in old.indices && !old[focusedAt].sameCard(items[focusedAt])) {
+                    focused?.invoke(items[focusedAt])
+                }
             } else {
                 list.adapter?.notifyDataSetChanged()
                 if (focusedAt != null) { positions[shelf.id] = 0; list.selectedPosition = 0; list.post { if (!list.hasFocus() && this@CatalogShelves.hasFocus()) focus() } }

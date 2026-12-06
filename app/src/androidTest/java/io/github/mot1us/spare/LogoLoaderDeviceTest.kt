@@ -124,7 +124,12 @@ class LogoLoaderDeviceTest {
                 shown
             }
             scenario.onActivity {
+                art.show("https://images.example/second.png", false)
                 art.show("https://images.example/passed.png", false)
+            }
+            // A burst of separate presses can be slower than the first tap's normal settle delay.
+            Thread.sleep(240)
+            scenario.onActivity {
                 art.show("https://images.example/last.png", false)
                 assertEquals("The previous artwork stays until its replacement arrives", 1, visible().size)
             }
