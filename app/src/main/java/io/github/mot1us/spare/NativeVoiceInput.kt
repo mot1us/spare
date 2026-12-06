@@ -42,7 +42,7 @@ class NativeVoiceInput(private val context: Context, private val message: (Strin
                     val words = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull { it.isNotBlank() }
                     stop()
                     if (words == null) message("No match. Choose Voice to retry, or type.")
-                    else { message("Search complete. Choose Voice to speak again, or select the field to type."); result(words.replace(Regex("[\\p{Cc}]+"), " ").trim().take(128)) }
+                    else result(words.replace(Regex("[\\p{Cc}]+"), " ").trim().take(128))
                 }
                 override fun onPartialResults(partialResults: Bundle?) = Unit
                 override fun onEvent(eventType: Int, params: Bundle?) = Unit
@@ -57,6 +57,10 @@ class NativeVoiceInput(private val context: Context, private val message: (Strin
     fun stop() {
         handler.removeCallbacks(timeout)
         val old = recognizer; recognizer = null
-        if (old != null) { runCatching { old.cancel(); old.destroy() }; listening(false) }
+        if (old != null) {
+            runCatching { old.cancel(); old.destroy() }
+            listening(false)
+            message("")
+        }
     }
 }

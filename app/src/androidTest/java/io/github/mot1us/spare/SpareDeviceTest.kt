@@ -1747,6 +1747,302 @@ class SpareDeviceTest {
         }
     }
 
+    private fun withSearchFixture(mediaServer: Boolean = false, check: (ActivityScenario<MainActivity>, FixtureServer) -> Unit) {
+        FixtureServer(longVideo = true, parallelClients = true, jellyfin = mediaServer).use { server ->
+            val source = Source(name = "Local channels", kind = "m3u", url = "${server.base}/playlist.m3u", allowHttp = true)
+            val channels = (1..9).map { Channel("news-$it", "Fixture News $it", "Local", "${server.base}/channel1.mp4") }
+            val media = Source(name = "Fixture server", kind = Jellyfin.KIND, url = "${server.base}/jf", username = "u1", password = "fixture-token", allowHttp = true)
+            store.saveSources(listOf(source)); store.active = source.id; store.setLast(source, channels.first())
+            store.cache(source, Guide(channels, emptyMap())); store.markPlaylistRefreshed(source)
+            store.saveJellyfinServers(if (mediaServer) listOf(media) else emptyList())
+            store.guideTextScale = 120; store.recentSearches = emptyList()
+            try { ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.let { p -> p.repeatMode = Player.REPEAT_MODE_ONE; p.isPlaying } == true }
+                device.pressBack(); waitFor(scenario) { channelList(it)?.hasFocus() == true }
+                scenario.onActivity { it.window.decorView.findViewWithTag<View>("search").performClick() }
+                waitFor(scenario) { it.currentFocus?.tag == "guide-search-input" }
+                check(scenario, server)
+            } } finally {
+                server.searchGate?.countDown()
+                store.guideTextScale = 100; store.saveJellyfinServers(emptyList()); store.saveSources(emptyList()); store.removeCache(source)
+            }
+        }
+    }
+
+    private fun searchField(a: MainActivity) = a.window.decorView.findViewWithTag<GuideSearchBar>("guide-search")
+    private fun resultsPanel(a: MainActivity) = a.window.decorView.findViewWithTag<PlaylistSearchPanel>("playlist-search")
+    private fun localHit(a: MainActivity) = a.window.decorView.findViewWithTag<View>("search-result:live:news-1")?.isShown == true
+    private fun headerCount(a: MainActivity) = a.window.decorView.findViewWithTag<TextView>("search-library-heading").text.toString()
+
+    @Test fun slowMediaServerCannotBlockLocalChannelSearch() = withSearchFixture(mediaServer = true) { scenario, server ->
+        val gate = java.util.concurrent.CountDownLatch(1)
+        server.searchGate = gate
+        try {
+            val start = android.os.SystemClock.elapsedRealtime()
+            scenario.onActivity { searchField(it).setQuery("Fixture") }
+            waitFor(scenario) { server.searchReads.get() == 1 }
+            val deadline = android.os.SystemClock.elapsedRealtime() + 2000
+            var visible = false
+            while (!visible && android.os.SystemClock.elapsedRealtime() < deadline) {
+                scenario.onActivity { visible = localHit(it) }
+                if (!visible) Thread.sleep(25)
+            }
+            val elapsed = android.os.SystemClock.elapsedRealtime() - start
+            android.util.Log.i("SpareTest", "Search local with server held: visible=$visible after ${elapsed}ms")
+            assertTrue("Local results still missing after ${elapsed}ms with only the server held", visible)
+            scenario.onActivity { a ->
+                assertTrue(headerCount(a).contains("Searching"))
+                assertTrue(a.window.decorView.findViewWithTag<View>("search-result:live:news-1").requestFocus())
+            }
+            gate.countDown()
+            waitFor(scenario) { headerCount(it) == "11 results" }
+            scenario.onActivity { a ->
+                assertEquals("search-result:live:news-1", a.currentFocus?.tag)
+                assertTrue(find<PlayerView>(a.window.decorView)!!.player!!.isPlaying)
+            }
+        } finally { gate.countDown() }
+    }
+
+    @Test fun mediaServerSearchCanRetryWithoutClearingLocalResults() = withSearchFixture(mediaServer = true) { scenario, server ->
+        server.failSearch.set(true)
+        scenario.onActivity { searchField(it).setQuery("Fixture") }
+        waitFor(scenario) { server.searchReads.get() >= 1 && localHit(it) && headerCount(it) == "9 results" }
+        device.waitForIdle(); Thread.sleep(300); device.takeScreenshot(File(context.getExternalFilesDir(null), "search-retry.png"))
+        scenario.onActivity { a ->
+            assertTrue("503 left nine results with no retry", a.window.decorView.findViewWithTag<View>("search-retry")?.isShown == true)
+            assertTrue("Search should explain a missing source", a.window.decorView.findViewWithTag<TextView>("search-notice").text.contains("server", ignoreCase = true))
+            searchField(a).input.requestFocus()
+        }
+        server.failSearch.set(false)
+        repeat(3) { device.pressDPadRight() }
+        waitFor(scenario, 2500) { it.currentFocus?.tag == "search-retry" }
+        device.pressDPadCenter()
+        waitFor(scenario) { headerCount(it) == "11 results" }
+        scenario.onActivity { a ->
+            assertEquals(2, server.searchReads.get())
+            assertTrue(localHit(a))
+            assertEquals("Fixture", searchField(a).query())
+            assertFalse(a.window.decorView.findViewWithTag<View>("search-retry").isShown)
+            assertTrue(resultsPanel(a).hasFocus())
+            assertTrue(find<PlayerView>(a.window.decorView)!!.player!!.isPlaying)
+        }
+    }
+
+    private fun withSearchPosters(check: (ActivityScenario<MainActivity>, List<PlaylistSearchPoster>) -> Unit) =
+        withSearchFixture { scenario, _ ->
+            val cards = List(14) { i ->
+                PlaylistSearchPoster("demo-$i", "movie", LibraryPosterTile.Content("Fixture film ${i + 1}", "2026 · Family", ""), false) {}
+            }
+            scenario.onActivity { searchField(it).setQuery("Fixture") }
+            waitFor(scenario) { localHit(it) && headerCount(it) == "9 results" }
+            scenario.onActivity { a ->
+                resultsPanel(a).submit("Fixture", emptyList(), cards, false)
+                resultsPanel(a).focusResults()
+            }
+            waitFor(scenario) { it.currentFocus?.tag == "search-result:demo-0" }
+            check(scenario, cards)
+        }
+
+    @Test fun voiceFeedbackDoesNotPushTheFocusedSearchRow() = withSearchPosters { scenario, _ ->
+        var top = -1
+        fun topOf(view: View) = IntArray(2).also { view.getLocationOnScreen(it) }[1]
+        device.waitForIdle()
+        scenario.onActivity { a ->
+            top = topOf(a.currentFocus!!)
+            searchField(a).message("No speech heard. Choose Voice to retry, or select the field to type.")
+        }
+        device.waitForIdle(); Thread.sleep(300); device.takeScreenshot(File(context.getExternalFilesDir(null), "search-feedback.png"))
+        scenario.onActivity { a ->
+            val hint = a.window.decorView.findViewWithTag<TextView>("guide-search-hint")
+            val offset = topOf(a.currentFocus!!) - top
+            android.util.Log.i("SpareTest", "Search voice feedback: card offset=${offset}px")
+            assertEquals("Voice feedback moved the focused row", 0, offset)
+            assertEquals("search-result:demo-0", a.currentFocus?.tag)
+            assertTrue(hint.isShown && hint.lineCount == 1 && hint.layout.getEllipsisCount(0) == 0)
+            assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, hint.accessibilityLiveRegion)
+            searchField(a).message("")
+        }
+        device.waitForIdle()
+        scenario.onActivity { assertEquals(top, topOf(it.currentFocus!!)) }
+    }
+
+    @Test fun readySearchResultsRestoreTheExactCardWithoutAnotherNetworkUpdate() = withSearchPosters { scenario, _ ->
+        scenario.onActivity { resultsPanel(it).restore("vod", "movie", "demo-6") }
+        device.waitForIdle()
+        scenario.onActivity { a ->
+            assertEquals("movie", resultsPanel(a).kindShown)
+            assertEquals("search-result:demo-6", a.currentFocus?.tag)
+            assertEquals("Fixture film 7", a.window.decorView.findViewWithTag<TextView>("search-spot-title").text.toString())
+        }
+    }
+
+    @Test fun unchangedSearchBatchesDoNotRewriteTheFocusedTitle() = withSearchPosters { scenario, cards ->
+        scenario.onActivity { a ->
+            var writes = 0
+            val title = a.window.decorView.findViewWithTag<TextView>("search-spot-title")
+            val detail = a.window.decorView.findViewWithTag<TextView>("search-spot-meta")
+            title.doAfterTextChanged { writes++ }; detail.doAfterTextChanged { writes++ }
+            repeat(10) { resultsPanel(a).submit("Fixture", emptyList(), cards, it % 2 == 0) }
+            android.util.Log.i("SpareTest", "Search ten repeated batches: $writes title and metadata writes")
+            assertEquals("Redundant Search text updates", 0, writes)
+            val renamed = PlaylistSearchPoster("demo-0", "movie", LibraryPosterTile.Content("New edition", "2027", ""), false) {}
+            resultsPanel(a).submit("Fixture", emptyList(), listOf(renamed) + cards.drop(1), false)
+            assertEquals("New edition", title.text.toString())
+            assertTrue(detail.text.contains("2027"))
+            assertEquals("search-result:demo-0", a.currentFocus?.tag)
+        }
+    }
+
+    @Test fun newSearchResultsNeverReclaimFocusAfterLeavingForTheMenu() = withSearchPosters { scenario, cards ->
+        scenario.onActivity { a ->
+            val panel = resultsPanel(a)
+            panel.submit("Fixture", emptyList(), emptyList(), true)
+            panel.restore("vod", "movie", "demo-6")
+        }
+        device.waitForIdle()
+        // Leaving the selected filter while Back is still waiting for its result cancels that restoration.
+        device.pressDPadLeft(); device.pressDPadLeft(); device.pressDPadLeft()
+        waitFor(scenario) { it.currentFocus?.tag == "search" }
+        scenario.onActivity { a ->
+            val left = KeyEvent.KEYCODE_DPAD_LEFT
+            repeat(8) { a.dispatchKeyEvent(KeyEvent(0, 0, KeyEvent.ACTION_DOWN, left, it + 1)) }
+            a.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, left))
+            resultsPanel(a).submit("Fixture", emptyList(), cards, false)
+        }
+        device.waitForIdle()
+        scenario.onActivity { assertEquals("search", it.currentFocus?.tag) }
+    }
+
+    @Test fun aNewShortQueryCanReplaceASlowServerRequest() = withSearchFixture(mediaServer = true) { scenario, server ->
+        val gate = java.util.concurrent.CountDownLatch(1)
+        server.searchGate = gate
+        try {
+            scenario.onActivity { searchField(it).setQuery("Fixture") }
+            waitFor(scenario) { server.searchReads.get() == 1 }
+            scenario.onActivity { searchField(it).setQuery("9") }
+            waitFor(scenario, 2300) { headerCount(it) == "1 result" && it.window.decorView.findViewWithTag<View>("search-result:live:news-9")?.isShown == true }
+            gate.countDown()
+            device.waitForIdle(); Thread.sleep(300)
+            scenario.onActivity { a ->
+                assertEquals("9", searchField(a).query())
+                assertEquals("1 result", headerCount(a))
+                assertFalse(a.window.decorView.findViewWithTag<View>("search-poster-grid").isShown)
+                assertEquals("guide-search-input", a.currentFocus?.tag)
+            }
+            assertEquals(1, server.searchReads.get())
+        } finally { gate.countDown() }
+    }
+
+    @Test fun cancellingVoiceInputClearsTheMicrophoneStatusAndRestoresVolume() {
+        val previous = device.executeShellCommand("settings get secure voice_recognition_service").trim()
+        val app = instrumentation.context.packageName
+        try {
+            device.executeShellCommand("settings put secure voice_recognition_service $app/io.github.mot1us.spare.FakeRecognitionService")
+            device.executeShellCommand("pm grant ${context.packageName} android.permission.RECORD_AUDIO")
+            withSearchFixture { scenario, _ ->
+                scenario.onActivity { a ->
+                    val voice = MainActivity::class.java.getDeclaredField("voiceInput").apply { isAccessible = true }.get(a) as NativeVoiceInput
+                    val player = find<PlayerView>(a.window.decorView)!!.player!!
+                    val hint = a.window.decorView.findViewWithTag<TextView>("guide-search-hint")
+                    val volume = player.volume
+                    // Cancel on the same main-thread turn as startup, before the fake service can answer.
+                    searchField(a).voice.performClick()
+                    assertTrue(hint.isShown && hint.text.contains("microphone"))
+                    assertEquals(0f, player.volume, 0f)
+                    voice.stop()
+                    assertEquals(volume, player.volume, 0f)
+                    assertFalse("Cancelled voice still shows ${hint.text}", hint.isShown)
+                }
+                device.waitForIdle()
+                scenario.onActivity { a ->
+                    assertEquals("", searchField(a).query())
+                    assertFalse(a.window.decorView.findViewWithTag<View>("guide-search-hint").isShown)
+                }
+            }
+        } finally {
+            if (previous.isBlank() || previous == "null") device.executeShellCommand("settings delete secure voice_recognition_service")
+            else device.executeShellCommand("settings put secure voice_recognition_service $previous")
+        }
+    }
+
+    @Test fun liveSearchFitsBothTheChannelAndPlaylistAtLargeText() = withSearchPosters { scenario, cards ->
+        scenario.onActivity { a ->
+            val item = PlaylistSearchChannel(Channel("live-local", "Local News", "", ""), "Local channels", "Headlines", "12m left", 60, false) {}
+            resultsPanel(a).submit("Fixture", listOf(item), cards, false)
+        }
+        waitFor(scenario) { it.window.decorView.findViewWithTag<View>("search-result:live:live-local")?.isShown == true }
+        scenario.onActivity { a ->
+            val row = a.window.decorView.findViewWithTag<ViewGroup>("search-result:live:live-local")
+            val labels = row.getChildAt(1) as ViewGroup
+            val source = labels.getChildAt(1) as TextView
+            val fullLine = source.layout.getLineBottom(0) + source.paddingTop + source.paddingBottom
+            android.util.Log.i("SpareTest", "Search live: playlist=${source.height}/$fullLine row=${row.height}")
+            assertEquals("Local channels", source.text.toString())
+            assertTrue("Playlist clipped to ${source.height} of $fullLine", source.height >= fullLine && source.bottom <= labels.height)
+        }
+    }
+
+    @Test fun mixedSearchKeepsTheFullFocusedCardAndItsMetadataVisible() = withSearchPosters { scenario, cards ->
+        scenario.onActivity { a ->
+            val live = List(10) { i ->
+                PlaylistSearchChannel(Channel("station-$i", "Fixture News $i", "News", ""), "Local channels", "Headlines", "12m left", 60, false) {}
+            }
+            resultsPanel(a).submit("Fixture", live, cards, true)
+            searchField(a).message("Listening… say a channel, movie or show")
+        }
+        device.waitForIdle(); Thread.sleep(300)
+        device.takeScreenshot(File(context.getExternalFilesDir(null), "search-mixed.png"))
+        scenario.onActivity { a ->
+            val meta = a.window.decorView.findViewWithTag<TextView>("search-spot-meta")
+            val tile = a.currentFocus!!
+            val grid = tile.parent as RecyclerView
+            val extra = tile.height * (tile.scaleY - 1f) / 2
+            val fullLine = meta.layout.getLineBottom(0) + meta.paddingTop + meta.paddingBottom
+            android.util.Log.i("SpareTest", "Search mixed: meta=${meta.height}/$fullLine tile=${tile.top - extra}..${tile.bottom + extra}/${grid.height}")
+            assertTrue("Metadata was clipped to ${meta.height} of $fullLine", meta.height >= fullLine)
+            assertTrue("Focus ring extends past the grid: ${tile.top - extra}..${tile.bottom + extra} of ${grid.height}",
+                tile.top - extra >= 0 && tile.bottom + extra <= grid.height)
+        }
+    }
+
+    @Test fun lateMovieMatchesKeepADeepLiveResultVisibleAndFocused() = withSearchFixture { scenario, _ ->
+        scenario.onActivity { searchField(it).setQuery("Fixture") }
+        waitFor(scenario) { localHit(it) && headerCount(it) == "9 results" }
+        val channels = List(9) { i ->
+            PlaylistSearchChannel(Channel("news-${i + 1}", "Fixture News ${i + 1}", "Local", ""), "", "Headlines", "", -1, false) {}
+        }
+        val cards = List(7) { i ->
+            PlaylistSearchPoster("match-$i", "movie", LibraryPosterTile.Content("News film ${i + 1}", "2026", ""), false) {}
+        }
+        scenario.onActivity { a ->
+            resultsPanel(a).submit("Fixture", channels, emptyList(), true)
+            resultsPanel(a).focusResults()
+        }
+        waitFor(scenario) { it.currentFocus?.tag == "search-result:live:news-1" }
+        repeat(7) { device.pressDPadDown() }
+        waitFor(scenario, 3000) { it.currentFocus?.tag == "search-result:live:news-8" }
+        scenario.onActivity { a -> resultsPanel(a).submit("Fixture", channels, cards, false) }
+        device.waitForIdle(); Thread.sleep(400)
+        device.takeScreenshot(File(context.getExternalFilesDir(null), "search-late.png"))
+        scenario.onActivity { a ->
+            assertEquals("search-result:live:news-8", a.currentFocus?.tag)
+            val row = a.currentFocus!!
+            val list = row.parent as RecyclerView
+            assertTrue("Late posters hid the focused channel: ${row.top}..${row.bottom} of ${list.height}", row.top >= 0 && row.bottom <= list.height)
+        }
+    }
+
+    @Test fun aSuccessfulEmptyServerSearchDoesNotInviteARetry() = withSearchFixture(mediaServer = true) { scenario, server ->
+        scenario.onActivity { searchField(it).setQuery("Absent") }
+        waitFor(scenario) { server.searchReads.get() == 1 && headerCount(it) == "0 results" }
+        scenario.onActivity { a ->
+            val notice = a.window.decorView.findViewWithTag<TextView>("search-notice")
+            assertTrue(notice.isShown && notice.text.startsWith("No matches"))
+            assertFalse(a.window.decorView.findViewWithTag<View>("search-retry").isShown)
+            assertEquals("guide-search-input", a.currentFocus?.tag)
+        }
+    }
+
     @Test fun focusedSearchPostersFitInsideBothEdgesOfTheGrid() {
         FixtureServer(longVideo = true).use { server ->
             val source = Source(name = "Poster grid", kind = "m3u", url = "${server.base}/playlist.m3u", allowHttp = true)
@@ -10637,6 +10933,9 @@ class SpareDeviceTest {
         private val jellyfin: Boolean = false, private val genreCatalogs: Boolean = false) : AutoCloseable {
         @Volatile var extraCalendarShow = false
         val calendarOffline = AtomicBoolean()
+        @Volatile var searchGate: java.util.concurrent.CountDownLatch? = null
+        val searchReads = java.util.concurrent.atomic.AtomicInteger()
+        val failSearch = AtomicBoolean()
         private val firstCalendarRead = AtomicBoolean(true)
         val genreReads = java.util.concurrent.atomic.AtomicInteger()
         val emptyReads = java.util.concurrent.atomic.AtomicInteger()
@@ -10683,6 +10982,7 @@ class SpareDeviceTest {
             call == "/Users/u1/Items" && target.contains("IsPlayed") -> """{"Items":[${jellyfinEpisode(1)}]}"""
             call == "/Shows/Upcoming" -> """{"Items":[${jellyfinItem("e3", "Episode", "Chapter 3", ""","ParentIndexNumber":1,"IndexNumber":3,"SeriesId":"s1","SeriesName":"Fixture Server Show","PremiereDate":"2031-03-04T20:00:00.000Z"""")}]}"""
             call == "/Users/u1/FavoriteItems/s1" || call == "/Users/u1/FavoriteItems/mv1" -> """{"IsFavorite":${method == "POST"}}"""
+            call == "/Users/u1/Items" && target.contains("searchTerm=Absent") -> """{"TotalRecordCount":0,"Items":[]}"""
             call == "/Users/u1/Items" -> """{"TotalRecordCount":2,"Items":[$jellyfinMovie,$jellyfinSeries]}"""
             call == "/Users/u1/Items/s1" -> jellyfinSeries
             call == "/Shows/s1/Episodes" -> """{"Items":[${jellyfinEpisode(1)},${jellyfinEpisode(2)}]}"""
@@ -10789,7 +11089,13 @@ class SpareDeviceTest {
                         if (jellyfin && path.startsWith("/jf/")) {
                             val body = CharArray(sent.coerceIn(0, 65536)).also { var read = 0; while (read < it.size) { val n = reader.read(it, read, it.size - read); if (n < 0) break; read += n } }.concatToString()
                             val call = path.removePrefix("/jf"); jellyfinCalls.add("${request.substringBefore(' ')} $call" to body)
-                            if ((calendarOffline.get() && (call == "/Shows/NextUp" || call == "/Users/u1/Items/Resume" || target.contains("IsFavorite"))) ||
+                            val searching = call == "/Users/u1/Items" && target.contains("searchTerm=")
+                            if (searching) {
+                                searchReads.incrementAndGet()
+                                searchGate?.await(8, java.util.concurrent.TimeUnit.SECONDS)
+                            }
+                            if ((searching && failSearch.get()) ||
+                                (calendarOffline.get() && (call == "/Shows/NextUp" || call == "/Users/u1/Items/Resume" || target.contains("IsFavorite"))) ||
                                 (call == "/Shows/s2/Episodes" && firstCalendarRead.getAndSet(false))) {
                                 connection.getOutputStream().write("HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
                                 return@use

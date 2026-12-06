@@ -3,6 +3,11 @@
 # "New: …" for something added, "Fixed: …" for a bug fix. Plain words, no technical detail.
 # scripts/version.py fails if the current version has no entry here.
 
+## 0.76.9
+Fixed: Local channels appear in Search while the media server is still responding.
+New: Retry a media server search without losing your other results.
+Fixed: Voice messages keep cards in place and Back returns to the chosen result.
+
 ## 0.76.8
 Fixed: Guide titles and times are easier to read over bright video.
 Fixed: Remote hints follow your place in the Guide and show when OK opens a preview.

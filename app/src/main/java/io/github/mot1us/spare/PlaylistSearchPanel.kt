@@ -59,6 +59,7 @@ internal class PlaylistSearchPanel(context: Context, private val field: GuideSea
         maxLines = 1
         ellipsize = TextUtils.TruncateAt.END
         gravity = Gravity.CENTER_VERTICAL
+        includeFontPadding = false
     }
     private val artwork = GuideLogoFiles(context)
     // Same tile size and TMDB rendition as Library, so both read the same saved poster files.
@@ -67,7 +68,6 @@ internal class PlaylistSearchPanel(context: Context, private val field: GuideSea
     private val art = LibraryBackdrop(context, backdrops).apply { tag = "search-art" }
     private val logos = LogoLoader(96, 2 * 1024 * 1024, artwork)
     private val filters = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
-    private val message = label(11f)
     private val titleHeader = label(11.5f).apply { tag = "search-library-heading"; gravity = Gravity.END or Gravity.CENTER_VERTICAL }
     // Posters carry no text, as in Library: the title under the cursor and its details show here, above the grid.
     private val spotTitle = label(23f, true).apply { tag = "search-spot-title" }
@@ -80,7 +80,10 @@ internal class PlaylistSearchPanel(context: Context, private val field: GuideSea
     private fun showSpot(item: PlaylistSearchPoster?) {
         spotKey = item?.key
         if (item == null) art.clear() else art.show(item.backdrop.ifBlank { item.content.poster }, item.http)
-        spotTitle.text = item?.content?.title.orEmpty(); spotMeta.text = item?.meta.orEmpty()
+        val title = item?.content?.title.orEmpty()
+        val meta = item?.meta.orEmpty()
+        if (spotTitle.text != title) spotTitle.text = title
+        if (spotMeta.text != meta) spotMeta.text = meta
     }
     private val liveHeader = label(13f, true).apply { tag = "search-live-heading"; text = "Live TV" }
     private val grid = list("search-poster-grid", PosterGridLayout(context)).apply {
@@ -110,6 +113,7 @@ internal class PlaylistSearchPanel(context: Context, private val field: GuideSea
     private var text = ""
     private var busy = false
     private var warning = ""
+    private var serverFailed = false
     private var waitingForResults = false
     private var focusRequest = 0
     var backgroundContent: ViewGroup? = null
@@ -126,7 +130,7 @@ internal class PlaylistSearchPanel(context: Context, private val field: GuideSea
         orientation = VERTICAL; tag = "playlist-search"; visibility = GONE; background = GuideTheme.guideBackground(100)
         setPadding(dp(104), 0, dp(24), dp(12))
         clipToPadding = false
-        field.setPadding(0, 0, 0, dp(8))
+        field.setPadding(0, 0, 0, 0)
         listOf("All" to "", "Live TV" to "live", "Movies" to "movie", "Series" to "series", "Episodes" to "episode").forEach { (title, key) ->
             val chip = button(title) {
                 restoreKey = null; kind = key; display()
@@ -162,11 +166,10 @@ internal class PlaylistSearchPanel(context: Context, private val field: GuideSea
         }
         val controls = LinearLayout(context).apply {
             orientation = VERTICAL
-            setPadding(dp(20), dp(18), dp(24), dp(8))
+            setPadding(dp(20), dp(18), dp(24), dp(4))
             addView(field, LayoutParams(-1, -2))
             addView(filters, LayoutParams(-1, dp(38)))
-            addView(spot, LayoutParams(dp(600), dp(58)).apply { topMargin = dp(12); marginStart = dp(6) })
-            addView(message, LayoutParams(-1, dp(30)).apply { marginStart = dp(6) })
+            addView(spot, LayoutParams(dp(600), -2).apply { topMargin = dp(4); bottomMargin = dp(2); marginStart = dp(6) })
         }
         // Only the controls determine the header height. A MATCH_PARENT image measured against
         // the full page would leave no space for the results when an image arrives.
@@ -184,7 +187,7 @@ internal class PlaylistSearchPanel(context: Context, private val field: GuideSea
         addView(recentScroll, LayoutParams(-1, dp(48)))
         addView(skeleton, LayoutParams(-1, 0, 1f))
         // Keep the first poster aligned with the header and loading tiles.
-        addView(grid, LayoutParams(-1, 0, 1.45f).apply { leftMargin = -dp(8); rightMargin = -dp(8) })
+        addView(grid, LayoutParams(-1, 0, 1.55f).apply { leftMargin = -dp(8); rightMargin = -dp(8) })
         addView(liveHeader, LayoutParams(-1, dp(25)).apply { marginStart = dp(6) })
         addView(live, LayoutParams(-1, 0, 1f))
         grid.adapter = gridAdapter; live.adapter = liveAdapter
@@ -305,23 +308,25 @@ internal class PlaylistSearchPanel(context: Context, private val field: GuideSea
         init {
             row.isFocusableInTouchMode = true; row.isClickable = true; row.gravity = Gravity.CENTER_VERTICAL
             row.setPadding(dp(10), dp(2), dp(10), dp(2))
-            row.background = GuideTheme.background(resources.displayMetrics.density, 0x77303943)
-            row.layoutParams = RecyclerView.LayoutParams(-1, dp(maxOf(GuideTheme.rowHeightDp, 37))).apply { bottomMargin = dp(GuideTheme.rowGapDp) }
+            row.background = GuideTheme.guideRow(resources.displayMetrics.density)
+            row.minimumHeight = dp(maxOf(GuideTheme.rowHeightDp, 37))
+            row.layoutParams = RecyclerView.LayoutParams(-1, -2).apply { bottomMargin = dp(GuideTheme.rowGapDp) }
             row.addView(image, LayoutParams(dp(30), dp(26)).apply { marginEnd = dp(9) })
             row.addView(LinearLayout(context).apply {
                 orientation = VERTICAL; gravity = Gravity.CENTER_VERTICAL
                 addView(name); addView(playlist)
-            }, LayoutParams(dp(178), -1).apply { marginEnd = dp(12) })
-            row.addView(programme, LayoutParams(0, -1, 1f))
+            }, LayoutParams(dp(178), -2).apply { marginEnd = dp(12) })
+            row.addView(programme, LayoutParams(0, -2, 1f))
             row.addView(LinearLayout(context).apply {
                 orientation = VERTICAL; gravity = Gravity.CENTER_VERTICAL
                 addView(LinearLayout(context).apply {
                     gravity = Gravity.END or Gravity.CENTER_VERTICAL
-                    addView(liveBadge, LayoutParams(dp(32), dp(15)).apply { marginEnd = dp(5) })
-                    addView(status, LayoutParams(-2, -1))
-                }, LayoutParams(-1, dp(18)))
-                addView(meter, LayoutParams(-1, dp(3)))
-            }, LayoutParams(dp(114), -1).apply { marginStart = dp(8) })
+                    liveBadge.minimumHeight = dp(15)
+                    addView(liveBadge, LayoutParams(dp(32), -2).apply { marginEnd = dp(5) })
+                    addView(status, LayoutParams(-2, -2))
+                }, LayoutParams(-1, -2))
+                addView(meter, LayoutParams(-1, dp(3)).apply { topMargin = dp(2) })
+            }, LayoutParams(dp(114), -2).apply { marginStart = dp(8) })
             row.setOnFocusChangeListener { _, active -> tint(active) }
             listOf(image, name, playlist, programme, status, liveBadge, meter).forEach { it.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }
         }
@@ -344,7 +349,7 @@ internal class PlaylistSearchPanel(context: Context, private val field: GuideSea
     }
 
     private fun <T> diff(before: List<T>, next: List<T>, adapter: RecyclerView.Adapter<*>, key: (T) -> String, same: (T, T) -> Boolean) {
-        if (before.isEmpty() && next.isEmpty()) return
+        if (before === next || before.isEmpty() && next.isEmpty()) return
         DiffUtil.calculateDiff(object : DiffUtil.Callback() {
             override fun getOldListSize() = before.size
             override fun getNewListSize() = next.size
@@ -358,30 +363,38 @@ internal class PlaylistSearchPanel(context: Context, private val field: GuideSea
 
     fun show(query: String) {
         ++focusRequest; text = query; kind = ""; waitingForResults = false; restoreKey = null
-        allPosters = emptyList(); listed = emptyList(); allLive = emptyList(); warning = ""; busy = query.isNotBlank()
+        allPosters = emptyList(); listed = emptyList(); allLive = emptyList(); warning = ""; serverFailed = false; busy = query.isNotBlank()
         backgroundContent?.descendantFocusability = FOCUS_BLOCK_DESCENDANTS
         visibility = VISIBLE; field.visibility = VISIBLE
         display()
     }
-    fun submit(query: String, channels: List<PlaylistSearchChannel>, titles: List<PlaylistSearchPoster>, loading: Boolean, notice: String = "") {
+    fun submit(query: String, channels: List<PlaylistSearchChannel>, titles: List<PlaylistSearchPoster>, loading: Boolean, notice: String = "", serverUnavailable: Boolean = false) {
         if (query != text) { ++focusRequest; restoreKey = null; waitingForResults = false }
-        text = query; allLive = channels; allPosters = titles; listed = titles.filterNot { it.inSeries }; busy = loading; warning = notice
+        text = query; allLive = channels; allPosters = titles; listed = titles.filterNot { it.inSeries }
+        busy = loading; warning = notice; serverFailed = serverUnavailable
         display()
-        restoreKey?.let { key ->
-            // Back from a result: the cursor returns to that result once it is listed again, or to the first one.
-            val at = if (restoreLive) liveAdapter.indexOf(key) else gridAdapter.indexOf(key)
-            val list = if (restoreLive) live else grid
-            if (at >= 0 && list.isVisible) { restoreKey = null; waitingForResults = false; focusAt(list, at) }
-            else if (!loading) { restoreKey = null; focusResults() }
-            return
-        }
-        if (waitingForResults && firstResults() != null && hasFocus()) focusResults()
+        if (restoreKey != null) restoreResult()
+        else if (waitingForResults && firstResults() != null && hasFocus()) focusResults()
     }
     val kindShown get() = kind
     private var restoreKey: String? = null
     fun restore(section: String, kind: String, result: String) {
         restoreLive = section == "live"; this.kind = kind; restoreKey = result
         display(); kinds.getValue(kind).requestFocus()
+        // Cached results can be ready before Back asks to restore the card.
+        restoreResult()
+    }
+    private fun restoreResult() {
+        val key = restoreKey ?: return
+        val at = if (restoreLive) liveAdapter.indexOf(key) else gridAdapter.indexOf(key)
+        val list = if (restoreLive) live else grid
+        if (at >= 0 && list.isVisible) {
+            restoreKey = null; waitingForResults = false
+            focusAt(list, at)
+        } else if (!busy) {
+            restoreKey = null
+            focusResults()
+        }
     }
     private fun display() {
         val titles = when {
@@ -398,21 +411,24 @@ internal class PlaylistSearchPanel(context: Context, private val field: GuideSea
         liveHeader.isVisible = grid.isVisible && live.isVisible
         val count = titles.size + channels.size
         titleHeader.isVisible = text.isNotBlank()
-        titleHeader.text = when {
+        val heading = when {
             busy && count == 0 -> "Searching…"
             busy -> counted(count, "result") + "  ·  Searching…"
             else -> counted(count, "result")
         }
+        if (titleHeader.text != heading) titleHeader.text = heading
         showRecent()
         skeleton.isVisible = text.isNotBlank() && busy && count == 0
-        message.text = when {
+        val guidance = when {
             text.isBlank() && recent.isEmpty() -> "Press OK to type, or choose Voice to speak."
             text.isBlank() -> ""
+            serverFailed && warning.isNotBlank() -> "Some playlist titles and the media server are unavailable. Retry checks the server."
+            serverFailed -> "Media server unavailable. Choose Retry to search it again."
             warning.isNotBlank() -> warning
             count == 0 && !busy -> if (kind.isEmpty()) "No matches. Try a shorter title or channel name." else "No matches here. Choose All to search every category."
             else -> ""
         }
-        message.isVisible = message.text.isNotEmpty()
+        field.guidance(guidance, serverFailed && text.isNotBlank())
         kinds.forEach { (key, chip) -> chip.isSelected = key == kind }
     }
     private var shownRecent = emptyList<String>()
@@ -474,6 +490,7 @@ internal class PlaylistSearchPanel(context: Context, private val field: GuideSea
     }
     fun dismiss() {
         ++focusRequest; waitingForResults = false; restoreKey = null; art.clear(); field.hideKeyboard(); field.visibility = GONE; visibility = GONE
+        field.message("")
         backgroundContent?.descendantFocusability = FOCUS_AFTER_DESCENDANTS
     }
     fun appearance(opacity: Int = -1) {

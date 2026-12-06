@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.76.9 — 2026-12-06
+
+- Search shows local channels and programmes while Jellyfin is responding. A failed media server search offers Retry and keeps the current results and filters.
+- Voice and search messages share a fixed line above the filters. Cancelling voice clears the microphone status, and larger text has room for the full playlist name and movie details.
+- Back restores the chosen card even when its result is already loaded. Late updates skip redundant title and metadata changes.
+
 ## 0.76.8 — 2026-12-06
 
 - Guide listings, categories, times and remote hints stay readable over bright video. Short programmes keep their titles, the live marker leaves the text clear and channels without logos show their remote number.

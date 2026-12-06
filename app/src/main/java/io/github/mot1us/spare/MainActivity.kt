@@ -719,6 +719,9 @@ class MainActivity : Activity() {
     /** The media server's titles for the words searched; they lead Search, with the playlists' copies folded under them. */
     private var searchedServer = emptyList<OnDemand>()
     private var serverSearchBusy = false
+    private var serverSearchFailed = false
+    // Network timeouts must never queue local channel and programme lookups behind them.
+    private val serverSearchWorker = workers.pool("server-search", background = true)
     private var serverSearchTask: java.util.concurrent.Future<*>? = null
     private var serverSearchEpoch = 0
     private var searchLoading = false
@@ -1352,6 +1355,12 @@ class MainActivity : Activity() {
             if (::voiceInput.isInitialized) voiceInput.stop()
             handler.removeCallbacks(filterSearch); handler.postDelayed(filterSearch, 150)
         }, ::voiceSearch, { voiceInput.stop(); voiceSearchPending = false }, { finishSearch(false) }, { finishSearch(true) })
+        guideSearch.retryServer = {
+            if (searchPanel.isVisible && serverSearchFailed && guideSearch.query() == query) {
+                searchServer()
+                renderPlaylistSearch()
+            }
+        }
         guidePanel.addView(guideSearch, LinearLayout.LayoutParams(-1, -2))
         guideTabs = LinearLayout(this).apply { tag = "guide-tabs" }
         allChannelsTab = button("All channels") { browsePlaylist = null; localOnly = false; group = null; favoritesOnly = false; applyFilter(); focusChannelAt(0) }.apply { tag = "guide-all" }
@@ -1797,9 +1806,13 @@ class MainActivity : Activity() {
         favoriteFeedback.announceForAccessibility(favoriteFeedback.text)
         handler.postDelayed(hideFavoriteFeedback, 2200)
     }
-    private fun clearGuideSearch() {
+    private fun dismissSearch() {
         if (::searchPanel.isInitialized) searchPanel.dismiss()
+        cancelResultSearch()
         if (::playlistSearch.isInitialized) playlistSearch.pause()
+    }
+    private fun clearGuideSearch() {
+        dismissSearch()
         handler.removeCallbacks(filterSearch); query = ""; guideSearch.setQuery(""); guideSearch.hideKeyboard(); guideSearch.visibility = View.GONE
         if (::voiceInput.isInitialized) voiceInput.stop()
         voiceSearchPending = false
@@ -3030,7 +3043,7 @@ class MainActivity : Activity() {
         // An error already on screen moves out of the page's way, however the page was opened (Back, Guide, the games bar):
         // full screen brings it back.
         if (show && retryPanel.isVisible && !library.opened) { retryPanel.visibility = View.GONE; failedBehindPage = true; retryReturnFocus = null }
-        if (!show && ::searchPanel.isInitialized && searchPanel.isVisible) { searchPanel.dismiss(); playlistSearch.pause() }
+        if (!show && ::searchPanel.isInitialized && searchPanel.isVisible) dismissSearch()
         if (!show) {
             clearFastScroll()
             handler.removeCallbacks(settledGuideHeader)
@@ -3122,7 +3135,7 @@ class MainActivity : Activity() {
         if (onDemand != null) returnToLive()
         sportsVisible = false
         showGuide(true); group = null; favoritesOnly = false; localOnly = false; applyFilter()
-        query = initial.take(128); guideSearch.setQuery(query); guideSearch.visibility = View.VISIBLE; showGuide(true)
+        query = initial.trim().take(128).trimEnd(); guideSearch.setQuery(query); guideSearch.visibility = View.VISIBLE; showGuide(true)
         searchedDemand = emptyList(); searchLoading = false; searchWarning = ""
         handler.removeCallbacks(filterSearch); ++focusEpoch; pendingFocusList = null
         searchPanel.recent = store.recentSearches
@@ -3183,21 +3196,33 @@ class MainActivity : Activity() {
         source?.let { playlistSearch.search(it, query, enabledSources().flatMap { selected -> library.knownTitles(selected).map { item -> item.copy(playlistId = selected.id) } }) }
     }
 
+    private fun cancelResultSearch() {
+        ++serverSearchEpoch; serverSearchTask?.cancel(true); serverSearchTask = null
+        ++liveSearchEpoch; liveSearchTask?.cancel(true); liveSearchTask = null
+    }
+
     private fun searchServer() {
         serverSearchTask?.cancel(true); val token = ++serverSearchEpoch
-        searchedServer = emptyList()
+        searchedServer = emptyList(); serverSearchFailed = false
         val server = jellyfinServers.firstOrNull(); val words = query.trim()
         serverSearchBusy = server != null && ChannelSearch.key(words).length >= 2
         if (!serverSearchBusy || server == null) return
-        serverSearchTask = liveSearchWorker.submit {
-            val found = runCatching { Jellyfin.search(server, words) }.getOrDefault(emptyList())
-            handler.post { if (!closed && token == serverSearchEpoch && searchPanel.isVisible) { searchedServer = found; serverSearchBusy = false; renderPlaylistSearch() } }
+        serverSearchTask = serverSearchWorker.submit {
+            val found = runCatching { Jellyfin.search(server, words) }
+            handler.post {
+                if (closed || token != serverSearchEpoch || !searchPanel.isVisible || guideSearch.query() != words) return@post
+                searchedServer = found.getOrDefault(emptyList())
+                serverSearchFailed = found.isFailure
+                serverSearchBusy = false
+                renderPlaylistSearch()
+            }
         }
     }
     private fun searchLivePlaylist() {
         liveSearchTask?.cancel(true)
         val token = ++liveSearchEpoch
-        val term = ChannelSearch.key(query)
+        val words = query.trim()
+        val term = ChannelSearch.key(words)
         val snapshot = guide
         val index = programmeIndex
         val legacy = playlists.legacySource
@@ -3205,11 +3230,11 @@ class MainActivity : Activity() {
         renderPlaylistSearch()
         if (term.isBlank()) return
         liveSearchTask = liveSearchWorker.submit {
-            val matches = PlaylistLiveSearch.find(snapshot, index, ChannelSearch.Query(query), System.currentTimeMillis(), legacy)
+            val matches = PlaylistLiveSearch.find(snapshot, index, ChannelSearch.Query(words), System.currentTimeMillis(), legacy)
             val (media, live) = matches.partition { it.channel.media }
             val movies = media.map { (channel) -> OnDemand("m3u:${channel.id}", channel.name, channel.group, channel.url, playlistId = channel.playlistId.ifBlank { legacy }) }
             handler.post {
-                if (!closed && token == liveSearchEpoch && ChannelSearch.key(query) == term && guide.channels === snapshot.channels && searchPanel.isVisible) {
+                if (!closed && token == liveSearchEpoch && guideSearch.query() == words && guide.channels === snapshot.channels && searchPanel.isVisible) {
                     searchedLive = live; searchedMedia = movies; liveSearchBusy = false; renderPlaylistSearch()
                 }
             }
@@ -3291,7 +3316,7 @@ class MainActivity : Activity() {
         // Titles named like the search come first ("Show", then its spin-offs), whichever source has them; the server's
         // looser matches (a word in the description) last. Each source's own order stands within a rank.
         val ranked = serverFound.map { SearchTitles.match(query, it) }.zip(serverCards) + groups.map { SearchTitles.match(query, it.first()) }.zip(titles)
-        searchPanel.submit(query, live, ranked.sortedBy { it.first }.map { it.second }.distinctBy { it.key }, searchLoading || liveSearchBusy || serverSearchBusy, searchWarning)
+        searchPanel.submit(query, live, ranked.sortedBy { it.first }.map { it.second }.distinctBy { it.key }, searchLoading || liveSearchBusy || serverSearchBusy, searchWarning, serverSearchFailed)
     }
     private fun finishSearch(close: Boolean) {
         voiceInput.stop(); voiceSearchPending = false
@@ -3303,7 +3328,7 @@ class MainActivity : Activity() {
         if (close) {
             // Closing Search keeps its words as a guide filter. Words that match no channel (a movie, say) would leave the
             // guide empty, with only the tabs above it for the remote, and Back with no row to return to: drop the filter.
-            if (query.isNotEmpty() && adapter.channels.isEmpty()) { clearGuideSearch(); applyFilter() } else { searchPanel.dismiss(); playlistSearch.pause() }
+            if (query.isNotEmpty() && adapter.channels.isEmpty()) { clearGuideSearch(); applyFilter() } else dismissSearch()
             showGuide(true); focusChannel()
         }
         else { updatePlaylistSearch(); searchPanel.focusResults() }
@@ -3324,7 +3349,7 @@ class MainActivity : Activity() {
         voiceSearchPending = false
         if (!guideSearch.isVisible || !started) return
         if (grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED) voiceInput.start()
-        else guideSearch.message("Microphone permission is off. Select the field to type, or enable it in Android app permissions.")
+        else guideSearch.message("Microphone off. Select the field to type, or allow microphone access in Android settings.")
     }
     private fun saveGameReminders() {
         val bytes = reminders.json().toString().toByteArray()
@@ -5733,6 +5758,7 @@ class MainActivity : Activity() {
         super.onPause()
     }
     override fun onStop() {
+        cancelResultSearch()
         pauseProgrammeIndex()
         cancelSportsExtras()
         stopSportsBackground()

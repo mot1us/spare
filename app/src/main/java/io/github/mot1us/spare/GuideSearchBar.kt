@@ -12,6 +12,7 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Button
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.core.widget.doAfterTextChanged
@@ -45,10 +46,20 @@ class GuideSearchBar(
     }
     val voice = makeButton("Voice", onVoice).apply { tag = "guide-search-voice"; contentDescription = "Search by voice" }
     private val clear = makeButton("Clear") { onTyping(); message(""); input.setText(""); input.requestFocus() }.apply { tag = "guide-search-clear" }
-    // Back closes Search, so there is no separate Done button.
-    internal val controls = listOf(input, voice, clear)
+    internal var retryServer: () -> Unit = {}
+    private val retry = makeButton("Retry") { onTyping(); message(""); retryServer() }.apply {
+        tag = "search-retry"; contentDescription = "Retry media server search"; visibility = GONE
+    }
+    internal val controls = listOf(input, voice, clear, retry)
     internal var direction: ((Int, Int) -> Unit)? = null
-    private val hint = TextView(context).apply { textSize = 11f; setTextColor(Color.LTGRAY); tag = "guide-search-hint" }
+    private fun status(name: String) = TextView(context).apply {
+        tag = name; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+        gravity = Gravity.CENTER_VERTICAL; includeFontPadding = false
+        textSize = 11f; setTextColor(Color.LTGRAY); visibility = INVISIBLE
+        accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
+    }
+    private val hint = status("guide-search-hint")
+    private val notice = status("search-notice")
     init {
         orientation = VERTICAL; tag = "guide-search"; visibility = View.GONE
         setPadding(dp(160), dp(2), 0, dp(6))
@@ -56,7 +67,13 @@ class GuideSearchBar(
         row.addView(input, LayoutParams(0, dp(38), 1f).apply { marginEnd = dp(12) })
         row.addView(voice, LayoutParams(-2, dp(38)).apply { marginEnd = dp(8) })
         row.addView(clear, LayoutParams(-2, dp(38)))
-        addView(row); addView(hint, LayoutParams(-1, dp(20)))
+        row.addView(retry, LayoutParams(-2, dp(38)).apply { marginStart = dp(8) })
+        addView(row)
+        // Speech temporarily takes the same line as search guidance. The grid stays still.
+        addView(FrameLayout(context).apply {
+            addView(notice, FrameLayout.LayoutParams(-1, -1))
+            addView(hint, FrameLayout.LayoutParams(-1, -1))
+        }, LayoutParams(-1, dp(22)))
         for (i in 0 until row.childCount) row.getChildAt(i).setOnKeyListener { view, code, event ->
             when {
                 view === input && code == KeyEvent.KEYCODE_DPAD_CENTER -> { if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) openKeyboard(); true }
@@ -87,10 +104,24 @@ class GuideSearchBar(
         input.setPadding(dp(14), 0, dp(14), 0)
         LibraryStyle.control(voice, overlay = true)
         LibraryStyle.control(clear, overlay = true)
+        LibraryStyle.control(retry, overlay = true)
     }
     fun query() = input.text.toString().trim().take(128)
     fun setQuery(value: String) { if (input.text.toString() != value) { input.setText(value); input.setSelection(input.length()) } }
-    fun message(value: String) { hint.text = value; hint.visibility = if (value.isBlank()) GONE else VISIBLE }
+    fun message(value: String) {
+        if (hint.text != value) hint.text = value
+        hint.visibility = if (value.isBlank()) INVISIBLE else VISIBLE
+        updateNotice()
+    }
+    internal fun guidance(value: String, canRetry: Boolean) {
+        if (notice.text != value) notice.text = value
+        updateNotice()
+        if (!canRetry && retry.hasFocus()) input.requestFocus()
+        retry.visibility = if (canRetry) VISIBLE else GONE
+    }
+    private fun updateNotice() {
+        notice.visibility = if (hint.visibility != VISIBLE && notice.text.isNotBlank()) VISIBLE else INVISIBLE
+    }
     fun hideKeyboard() { keyboard.hideSoftInputFromWindow(input.windowToken, 0) }
     private fun openKeyboard() {
         onTyping()
