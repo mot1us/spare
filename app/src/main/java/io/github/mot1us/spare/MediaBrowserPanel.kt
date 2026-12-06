@@ -176,6 +176,7 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
     private var sourceButtons = emptyList<Button>()
     private val lists = LinearLayout(context).apply { orientation = VERTICAL }
     private var artworkHttp = false
+    private val allowHttpOnReturn = { artworkHttp }
     private var rememberedKey: String? = null
     /** Home, Movies and Series, then this page's actions, on one line: Left/Right walk it. */
     private val tabStrip = LinearLayout(context).apply { tag = "library-section-rail"; orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
@@ -352,7 +353,7 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
             init { setHasStableIds(true) }
             override fun getItemId(position: Int) = shownRows[position].stableId
             override fun getItemCount() = shownRows.size
-            override fun onCreateViewHolder(parent: ViewGroup, type: Int): PosterHolder = PosterHolder(LibraryPosterTile(context))
+            override fun onCreateViewHolder(parent: ViewGroup, type: Int): PosterHolder = PosterHolder(LibraryPosterTile(context, artworkOnly = false, allowHttpOnReturn = allowHttpOnReturn))
             override fun onBindViewHolder(holder: PosterHolder, position: Int) {
                 val item = shownRows[position]
                 val favorite = item.key in favoriteIds

@@ -14,6 +14,27 @@ import android.util.LruCache
 import java.util.concurrent.ConcurrentHashMap
 
 /**
+ * Ask for the final power-of-two sample up front. A 513 px poster at a 256 px target
+ * previously decoded at quarter size only to discard it and decode again at half size.
+ */
+internal inline fun sampleArtwork(edge: Int, target: Int, read: (Int) -> Bitmap?): Bitmap? {
+    require(target > 0 && edge in 1..4096)
+    var sample = 1
+    while ((edge + sample - 1) / sample > target) sample *= 2
+    val minimum = target * 3 / 4
+    if (sample > 1 && (edge + sample - 1) / sample < minimum) {
+        // Even rounded up this would be too small. Keep the smaller sample as a decoder fallback.
+        return read(sample / 2) ?: read(sample)
+    }
+    val image = read(sample) ?: return null
+    // A decoder may round down on an odd edge exactly at the threshold.
+    if (sample == 1 || maxOf(image.width, image.height) >= minimum) return image
+    val larger = read(sample / 2) ?: return image
+    image.recycle()
+    return larger
+}
+
+/**
  * Posters pass [opaque] = true: RGB_565 halves memory (twice as many fit in the cache) and they never need mipmaps.
  * [source] maps the catalog's address to the one actually downloaded and saved (a smaller rendition of the same image).
  * Callers that draw the same image at different sizes pass a decode size below [maxDimension]; each size is cached on its own.
@@ -69,6 +90,8 @@ class LogoLoader(private val maxDimension: Int = 256, cacheBytes: Int = 4 * 1024
     @Volatile private var closed = false
     @Volatile private var paused = false
     @Volatile private var generation = 0
+    /** A retained Library tile can outlive the callbacks cancelled by pause(). */
+    internal val bindingSession: Int? get() = if (paused || closed) null else generation
     private var retryPosted = false
     private var retryWhen = 0L
     private val visibleBounds = android.graphics.Rect()
@@ -261,32 +284,23 @@ class LogoLoader(private val maxDimension: Int = 256, cacheBytes: Int = 4 * 1024
         })
         return null
     }
-    private fun decode(bytes: ByteArray, dimension: Int): Bitmap? {
+    internal fun decode(bytes: ByteArray, dimension: Int): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }; BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         require(bounds.outWidth in 1..4096 && bounds.outHeight in 1..4096)
-        // Round sampling up: rounding down can decode an image larger than its
-        // entire LRU budget and create an endless decode/evict/redraw cycle.
-        val options = BitmapFactory.Options().apply {
-            if (opaque) inPreferredConfig = Bitmap.Config.RGB_565
-            inSampleSize = 1
-            while ((maxOf(bounds.outWidth, bounds.outHeight) + inSampleSize - 1) / inSampleSize > dimension) inSampleSize *= 2
+        val decoded = sampleArtwork(maxOf(bounds.outWidth, bounds.outHeight), dimension) { sample ->
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply {
+                inSampleSize = sample
+                if (opaque) inPreferredConfig = Bitmap.Config.RGB_565
+            })
+        } ?: return null
+        // A small overshoot keeps artwork sharp. Bound larger results to the tile's cache budget.
+        val edge = maxOf(decoded.width, decoded.height)
+        val sized = if (edge <= dimension + dimension / 8) decoded else {
+            val scale = dimension.toFloat() / edge
+            decoded.scale(maxOf(1, (decoded.width * scale).toInt()), maxOf(1, (decoded.height * scale).toInt()), filter = true)
+                .also { if (it !== decoded) decoded.recycle() }
         }
-        val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
-        // Power-of-two sampling can land far below the target (700 px -> 44 px). Decode
-        // one step larger and scale smoothly instead, so small logos stay crisp.
-        val sized = if (decoded != null && options.inSampleSize > 1 && maxOf(decoded.width, decoded.height) < dimension * 3 / 4) {
-            val larger = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = options.inSampleSize / 2; if (opaque) inPreferredConfig = Bitmap.Config.RGB_565 })
-            if (larger == null) decoded
-            // Within an eighth of the target (a 342 px poster halved for a 256 px tile): a second scaling pass buys nothing.
-            else if (maxOf(larger.width, larger.height) <= dimension + dimension / 8) { decoded.recycle(); larger }
-            else {
-                decoded.recycle()
-                val scale = dimension.toFloat() / maxOf(larger.width, larger.height)
-                larger.scale(maxOf(1, (larger.width * scale).toInt()), maxOf(1, (larger.height * scale).toInt()), filter = true)
-                    .also { if (it !== larger) larger.recycle() }
-            }
-        } else decoded
-        return sized?.apply { if (!opaque) setHasMipMap(true) }
+        return sized.apply { if (!opaque) setHasMipMap(true) }
     }
     fun unavailable(url: String): Boolean = failed[url]?.let { SystemClock.uptimeMillis() < it.until } ?: false
     fun prefetch(url: String, http: Boolean = false, dimension: Int = 0) { if (SystemClock.uptimeMillis() >= quietUntil) get(url, http, dimension) {} }

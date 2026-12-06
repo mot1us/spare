@@ -47,7 +47,12 @@ data class RowStatus(val label: String, val tone: Tone, val progress: Float = -1
     }
 }
 
-internal class LibraryPosterTile(context: Context, private val artworkOnly: Boolean, private val wide: Boolean = false) : LinearLayout(context) {
+internal class LibraryPosterTile(
+    context: Context,
+    private val artworkOnly: Boolean,
+    private val wide: Boolean = false,
+    private val allowHttpOnReturn: () -> Boolean = { false },
+) : LinearLayout(context) {
     constructor(context: Context) : this(context, artworkOnly = false)
 
     enum class Layout { GRID, SHELF, LIST, ROW }
@@ -118,6 +123,9 @@ internal class LibraryPosterTile(context: Context, private val artworkOnly: Bool
     private var bound: Content? = null
     private var boundHttp = false
     private var boundDecode = 0
+    private var awaiting: LogoLoader? = null
+    private var pendingFallback: (((String) -> Unit) -> Unit)? = null
+    private var boundSession: Int? = null
     private var appearanceKey: Any? = null
     private val hidePlaceholder = Runnable { if (image.drawable != null) placeholder.visibility = INVISIBLE }
     private val posterFill = PosterFill()
@@ -199,11 +207,35 @@ internal class LibraryPosterTile(context: Context, private val artworkOnly: Bool
         tint()
     }
 
+    // Returning from playback can reveal unchanged holders without another adapter bind.
+    // Only restore unfinished artwork whose loader cancelled its callbacks while this page was away.
+    private fun interrupted() = image.drawable == null && awaiting?.let { boundSession == null || boundSession != it.bindingSession } == true
+
+    override fun onVisibilityAggregated(isVisible: Boolean) {
+        super.onVisibilityAggregated(isVisible)
+        if (!isVisible || !interrupted()) return
+        // Some entry paths make the panel visible just before resuming its loader. A recycled tile
+        // may already belong to another title by the next frame, so read its current binding then.
+        postOnAnimation {
+            val loader = awaiting ?: return@postOnAnimation
+            val item = bound ?: return@postOnAnimation
+            if (isShown && loader.bindingSession != null && interrupted()) {
+                // A return can follow a playlist settings change. Never widen the original permission.
+                bind(identity, item, loader, boundHttp && allowHttpOnReturn(), pendingFallback, boundDecode)
+            }
+        }
+    }
+
+    private fun posterReady(loaded: Boolean) {
+        if (loaded) { awaiting = null; pendingFallback = null }
+        showPlaceholder(!loaded)
+    }
+
     /** [decode] is the size the artwork is decoded at (see [posterDecodeSize]); 0 leaves it to the loader. */
     fun bind(key: String, content: Content, images: LogoLoader, http: Boolean, requestPoster: (((String) -> Unit) -> Unit)? = null, decode: Int = 0) {
         val previous = bound
         art.visibility = if (layout == Layout.LIST && content.poster.isBlank()) GONE else VISIBLE
-        if (key == identity && content == previous && http == boundHttp && decode == boundDecode) return
+        if (key == identity && content == previous && http == boundHttp && decode == boundDecode && !interrupted()) return
         if (content.title != previous?.title) {
             title?.text = content.title
             if (!wide && (artworkOnly || !captioned)) placeholder.text = content.title
@@ -240,18 +272,21 @@ internal class LibraryPosterTile(context: Context, private val artworkOnly: Bool
         if (content.status != previous?.status) showStatus(content.status)
         if (sameArt && image.drawable != null) return
         val request = ++generation
+        awaiting = if (content.poster.isNotBlank() || requestPoster != null) images else null
+        boundSession = images.bindingSession
+        pendingFallback = requestPoster
         posterFill.seed = key.hashCode()
         showPlaceholder(image.drawable == null)
         var requested = false
         images.bind(image, content.poster, http, decode) { bitmap ->
             if (generation == request) {
-                showPlaceholder(bitmap == null)
+                posterReady(bitmap != null)
                 if (bitmap == null && !requested && requestPoster != null && (content.poster.isBlank() || images.unavailable(content.poster))) {
                     requested = true
                     requestPoster { fallback ->
                         if (generation == request && fallback.isNotBlank() && fallback != content.poster) {
                             images.bind(image, fallback, http, decode) { found ->
-                                if (generation == request) showPlaceholder(found == null)
+                                if (generation == request) posterReady(found != null)
                             }
                         }
                     }

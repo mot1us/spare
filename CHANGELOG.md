@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.76.4 — 2026-12-06
+
+- Library restores interrupted artwork when returning to unchanged rows, leaving loaded cards and the remote selection in place.
+- Posters and logos choose their decode size from the image dimensions to avoid discarding an undersized first copy.
+
 ## 0.76.3 — 2026-12-06
 
 - Live audio warnings sit above the remote actions and stay with the picture. Sports stream changes use the existing channel banner and Sports status area.

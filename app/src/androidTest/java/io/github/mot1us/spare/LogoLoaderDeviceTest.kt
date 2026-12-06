@@ -190,6 +190,128 @@ class LogoLoaderDeviceTest {
         }
     }
 
+    @Test fun returningToAnUnchangedShelfRestoresOnlyInterruptedPosters() = withActivity { scenario ->
+        val bytes = png()
+        val reads = AtomicInteger()
+        val running = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val url = "https://images.example/return.png"
+        val loader = LogoLoader(opaque = true, files = object : ImageFiles {
+            override fun bytes(url: String, fetch: () -> ByteArray): ByteArray {
+                reads.incrementAndGet()
+                running.countDown()
+                check(release.await(8, TimeUnit.SECONDS))
+                return bytes
+            }
+        })
+        val content = LibraryPosterTile.Content("Slow poster", "", url)
+        lateinit var shelf: android.widget.LinearLayout
+        lateinit var tiles: List<LibraryPosterTile>
+        fun image(tile: LibraryPosterTile) = tile.findViewWithTag<ImageView>("poster-artwork")
+        try {
+            scenario.onActivity { activity ->
+                shelf = android.widget.LinearLayout(activity)
+                activity.addContentView(shelf, FrameLayout.LayoutParams(640, 240))
+                tiles = List(3) { index ->
+                    val tile = LibraryPosterTile(activity, artworkOnly = true)
+                    shelf.addView(tile, android.widget.LinearLayout.LayoutParams(160, 240))
+                    tile.bind("title$index", content, loader, false)
+                    tile
+                }
+                tiles.first().requestFocus()
+            }
+            assertTrue("The shared artwork started loading", running.await(3, TimeUnit.SECONDS))
+            scenario.onActivity { loader.pause(); shelf.visibility = android.view.View.GONE }
+            release.countDown()
+            await("An in-flight read may populate memory while the Library is closed") { loader.peek(url) != null }
+            val began = android.os.SystemClock.elapsedRealtime()
+            scenario.onActivity {
+                assertTrue("A paused loader never paints over another page", tiles.none { image(it).drawable != null })
+                // The same shelf returns without a list refresh. One tile is rebound, another is recycled.
+                shelf.visibility = android.view.View.VISIBLE
+                loader.resume()
+                tiles[1].bind("title1", content, loader, false)
+                tiles[2].bind("new", LibraryPosterTile.Content("No poster", "", ""), loader, false)
+                tiles.first().requestFocus()
+            }
+            await("Both unchanged titles should regain their cached posters", 2000) {
+                var count = 0
+                instrumentation.runOnMainSync { count = tiles.take(2).count { image(it).drawable != null } }
+                count == 2
+            }
+            android.util.Log.i("SpareTest", "Interrupted posters recovered in ${android.os.SystemClock.elapsedRealtime() - began} ms, reads=${reads.get()}")
+            scenario.onActivity {
+                assertNull("Recycled tiles must ignore late artwork", image(tiles.last()).drawable)
+                assertTrue("Restoring artwork preserves focus", tiles.first().hasFocus())
+                assertEquals("One read across all bindings and the return", 1, reads.get())
+            }
+        } finally {
+            release.countDown()
+            instrumentation.runOnMainSync { loader.close() }
+        }
+    }
+
+    @Test fun heldScrollReturnsToColdPostersWithoutRefetchingCompleteTiles() = withActivity { scenario ->
+        val bytes = png()
+        val readyReads = AtomicInteger()
+        val coldReads = AtomicInteger()
+        val earlyReads = AtomicInteger()
+        val readyUrl = "https://images.example/already-drawn.png"
+        val coldUrl = "http://images.example/held.png"
+        val revokedUrl = "http://images.example/revoked.png"
+        val revokedReads = AtomicInteger()
+        var allowed = true
+        lateinit var loader: LogoLoader
+        loader = LogoLoader(opaque = true, files = object : ImageFiles {
+            override fun bytes(url: String, fetch: () -> ByteArray): ByteArray {
+                if (url == revokedUrl) revokedReads.incrementAndGet()
+                else if (url == readyUrl) readyReads.incrementAndGet() else {
+                    if (loader.quietFor() > 0) earlyReads.incrementAndGet()
+                    if (coldReads.incrementAndGet() == 1) throw IOException("Temporary image failure")
+                }
+                return bytes
+            }
+        })
+        lateinit var shelf: android.widget.LinearLayout
+        lateinit var ready: LibraryPosterTile
+        lateinit var cold: LibraryPosterTile
+        lateinit var revoked: LibraryPosterTile
+        lateinit var readyImage: ImageView
+        lateinit var coldImage: ImageView
+        try {
+            scenario.onActivity { activity ->
+                shelf = android.widget.LinearLayout(activity)
+                activity.addContentView(shelf, FrameLayout.LayoutParams(480, 240))
+                ready = LibraryPosterTile(activity, artworkOnly = true)
+                cold = LibraryPosterTile(activity, artworkOnly = true, allowHttpOnReturn = { true })
+                revoked = LibraryPosterTile(activity, artworkOnly = true, allowHttpOnReturn = { allowed })
+                for (tile in listOf(ready, cold, revoked)) shelf.addView(tile, android.widget.LinearLayout.LayoutParams(160, 240))
+                readyImage = ready.findViewWithTag("poster-artwork")
+                coldImage = cold.findViewWithTag("poster-artwork")
+                ready.bind("ready", LibraryPosterTile.Content("Visible", "", readyUrl), loader, false)
+            }
+            await("The first poster was shown") { hasImage(readyImage) }
+            scenario.onActivity {
+                loader.quiet(10000)
+                cold.bind("held", LibraryPosterTile.Content("On return", "", coldUrl), loader, true)
+                revoked.bind("revoked", LibraryPosterTile.Content("Permission changed", "", revokedUrl), loader, true)
+                loader.pause()
+                allowed = false
+                shelf.visibility = android.view.View.GONE
+                loader.trim()
+                loader.resume()
+                loader.quiet(300)
+                shelf.visibility = android.view.View.VISIBLE
+            }
+            await("Deferred poster retries one temporary failure after the remote rests", 6000) { hasImage(coldImage) }
+            assertEquals(0, earlyReads.get())
+            assertEquals("Revoked HTTP permission applies before any resumed image read", 0, revokedReads.get())
+            assertEquals(2, coldReads.get())
+            assertTrue(hasImage(readyImage))
+            assertEquals("An already displayed image survives cache eviction", 1, readyReads.get())
+        } finally { instrumentation.runOnMainSync { loader.close() } }
+    }
+
     @Test fun visibleFailedLogoRetriesWithoutRebindingAndPauseCancelsRetry() = withActivity { scenario ->
         val bytes = png(); val attempts = AtomicInteger()
         val loader = LogoLoader(files = object : ImageFiles {
@@ -271,6 +393,65 @@ class LogoLoaderDeviceTest {
             }
             await("The warmed poster binds from memory") { hasImage(image) }
             assertEquals("Opening Library must not fetch the warmed poster again", 1, reads.get())
+        } finally { instrumentation.runOnMainSync { loader.close() } }
+    }
+
+    @Test fun posterSamplingAvoidsDiscardedDecodesAndPreservesFallbacks() {
+        fun verify(edge: Int, target: Int, expected: List<Int>, failFirst: Boolean = false) {
+            val calls = mutableListOf<Int>()
+            val result = sampleArtwork(edge, target) { sample ->
+                calls.add(sample)
+                if (failFirst && calls.size == 1) null
+                else Bitmap.createBitmap(1, edge / sample, Bitmap.Config.RGB_565)
+            }
+            try {
+                assertNotNull(result)
+                assertEquals("Source $edge, target $target", expected, calls)
+            } finally { result?.recycle() }
+        }
+        verify(513, 256, listOf(2))
+        verify(513, 384, listOf(1))
+        verify(513, 480, listOf(1))
+        verify(900, 256, listOf(4))
+        verify(96, 256, listOf(1))
+        verify(4096, 64, listOf(64))
+        verify(513, 256, listOf(2, 4), failFirst = true)
+        verify(383, 256, listOf(2, 1)) // A decoder that rounds 191.5 down needs one larger sample.
+    }
+
+    @Test fun commonPosterSizesKeepTheirQualityOnColdDecode() {
+        // Same aspect ratio and odd edge length as a typical w342 poster.
+        val bytes = ByteArrayOutputStream().also { output ->
+            Bitmap.createBitmap(342, 513, Bitmap.Config.ARGB_8888).apply {
+                val pixels = IntArray(width * height) { i ->
+                    val x = i % width; val y = i / width
+                    Color.rgb((x + y) % 256, x * 3 % 256, y * 7 % 256)
+                }
+                setPixels(pixels, 0, width, 0, 0, width, height)
+                compress(Bitmap.CompressFormat.JPEG, 86, output)
+                recycle()
+            }
+        }.toByteArray()
+        val loader = LogoLoader(maxDimension = 480, opaque = true)
+        val sizes = intArrayOf(256, 384, 480)
+        fun runBatch() {
+            for (target in sizes) {
+                val poster = requireNotNull(loader.decode(bytes, target))
+                try {
+                    assertTrue("Unexpected size ${poster.width}x${poster.height} for $target", poster.height in target * 3 / 4..target + target / 8)
+                    assertTrue(kotlin.math.abs(poster.width * 3 - poster.height * 2) <= 2)
+                    assertEquals(Bitmap.Config.RGB_565, poster.config)
+                } finally { poster.recycle() }
+            }
+        }
+        try {
+            runBatch()
+            val samples = List(5) {
+                val start = android.os.Debug.threadCpuTimeNanos()
+                repeat(5) { runBatch() }
+                (android.os.Debug.threadCpuTimeNanos() - start) / 1000
+            }.sorted()
+            android.util.Log.i("SpareTest", "15 uncached w342 decodes: $samples us CPU, median ${samples[2]}")
         } finally { instrumentation.runOnMainSync { loader.close() } }
     }
 

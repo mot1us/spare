@@ -36,6 +36,7 @@ internal class CatalogShelves(context: Context, private val images: LogoLoader) 
     var exitLeft: (() -> Unit)? = null
     var focused: ((BrowserRow) -> Unit)? = null
     var http = false
+    private val allowHttpOnReturn = { http }
     /** Decode size for tile artwork; the panel sets the size its grid uses so both share decoded posters. */
     var decode = 0
     var favoriteIds = emptySet<String>()
@@ -267,7 +268,7 @@ internal class CatalogShelves(context: Context, private val images: LogoLoader) 
             override fun getItemCount() = count()
             override fun getItemViewType(position: Int) = when { position >= items.size -> 1; wide -> 2; else -> 0 }
             override fun onCreateViewHolder(parent: ViewGroup, type: Int): ViewHolder =
-                if (type != 1) PosterHolder(LibraryPosterTile(context, artworkOnly = true, wide = type == 2)) else object : ViewHolder(TextView(context).apply {
+                if (type != 1) PosterHolder(LibraryPosterTile(context, artworkOnly = true, wide = type == 2, allowHttpOnReturn = allowHttpOnReturn)) else object : ViewHolder(TextView(context).apply {
                     gravity = Gravity.CENTER; isFocusableInTouchMode = true; isClickable = true; maxLines = 3
                     setPadding(dp(8), dp(8), dp(8), dp(8))
                 }) {}
