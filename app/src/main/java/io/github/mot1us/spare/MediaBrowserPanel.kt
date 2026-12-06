@@ -625,8 +625,9 @@ class MediaBrowserPanel(context: Context, private val button: (String, () -> Uni
         sectionControls.filter { it !== archiveHome }.forEach { it.isVisible = !value }
         showSearchBox()
     }
-    fun focusToolbar() {
+    fun focusToolbar(calendar: Boolean = false) {
         ++focusEpoch; pending = null; catalogFocusRequested = false; contentWantedAt = 0; hideKeyboard()
+        if (calendar && calendarButton.isShown && calendarButton.requestFocus()) return
         (if (archive) archiveHome else sectionControls.firstOrNull { it.tag == "library-tab:$selectedTab" })?.requestFocus()
     }
     /** Back from the titles goes to the tab line first; Back again leaves Library. */

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.76.7 — 2026-12-06
+
+- Sports and episode calendars mark the day shown in the list, keep today distinct and stop at the last week when holding Down. Switching months updates the list immediately.
+- Back from a show restores its episode and air date. Late arrivals keep the focused episode in place. A failed list or schedule can be retried without reloading successful shows.
+- Both calendars reuse their day buttons. Episode loading groups each new show's dates off the UI thread and updates only the affected days.
+
 ## 0.76.6 — 2026-12-06
 
 - Multiview marks the audio source on its pane. Long or identical channel names leave room for the remote hints.

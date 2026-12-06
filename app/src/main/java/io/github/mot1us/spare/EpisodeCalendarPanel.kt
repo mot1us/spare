@@ -56,19 +56,32 @@ class EpisodeCalendarPanel(context: Context, button: (String, () -> Unit) -> But
     private var month = YearMonth.now()
     var activeDate: LocalDate = LocalDate.now()
         private set
-    private var entries = emptyMap<LocalDate, List<Entry>>()
+    private val entries = mutableMapOf<LocalDate, List<Entry>>()
+    private val order = compareBy<Entry>({ it.airs }, { it.series }, { it.episode.season }, { it.episode.episode })
+    val episodeCount get() = entries.values.sumOf { it.size }
+    private var focusEpoch = 0
+    private var returnId: String? = null
     private var shown = emptyList<Entry>()
     private var http = false
-    private var dates = emptyList<LocalDate>()
-    private val days = mutableListOf<Button>()
     private val heading = label(13f).apply { tag = "episode-calendar-heading"; setTextColor(Color.LTGRAY) }
     private val fillStatus = label(12f).apply { tag = "episode-calendar-status"; setTextColor(Color.LTGRAY); gravity = Gravity.CENTER_VERTICAL or Gravity.END; maxLines = 1 }
     private val monthTitle = label(23f).apply { tag = "episode-calendar-month"; gravity = Gravity.CENTER; typeface = AppFont.face(true) }
     private val previous = button("‹") { changeMonth(-1) }.apply { tag = "episode-calendar-previous"; contentDescription = "Previous month" }
     private val next = button("›") { changeMonth(1) }.apply { tag = "episode-calendar-next"; contentDescription = "Next month" }
-    private val today = button("Today") { month = YearMonth.now(); render(); choose(LocalDate.now()); focusDate(LocalDate.now()) }.apply { tag = "episode-calendar-today" }
+    private val today = button("Today") { showMonth(LocalDate.now(), focus = true) }.apply { tag = "episode-calendar-today" }
     private val close = button("Close", cancel).apply { tag = "episode-calendar-close" }
-    private val grid = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+    private val grid = CalendarMonthGrid(context, "episode-calendar", "episode", ::choose, ::openEpisodes) { previous.requestFocus() }
+    var retryAction: () -> Unit = {}
+    private val retry = button("Retry missing shows") { grid.focusDay(); retryAction() }.apply {
+        tag = "episode-calendar-retry"; visibility = GONE
+        setOnKeyListener { _, key, event ->
+            when (key) {
+                KeyEvent.KEYCODE_DPAD_LEFT -> { if (event.action == KeyEvent.ACTION_DOWN) grid.focusDay(); true }
+                KeyEvent.KEYCODE_DPAD_DOWN -> { if (event.action == KeyEvent.ACTION_DOWN) focusRow(0); true }
+                else -> false
+            }
+        }
+    }
     private val dayTitle = label(17f).apply { typeface = AppFont.face(true); tag = "episode-calendar-date" }
     private val dayStatus = label(11f).apply { setTextColor(Color.LTGRAY); maxLines = 2; tag = "episode-calendar-day-status" }
     private val progress = ProgressBar(context, null, android.R.attr.progressBarStyleHorizontal).apply { isIndeterminate = true; visibility = INVISIBLE }
@@ -76,7 +89,9 @@ class EpisodeCalendarPanel(context: Context, button: (String, () -> Unit) -> But
     private val posters = LogoLoader(180, 3 * 1024 * 1024)
     private class Row(val box: LinearLayout, val poster: ImageView, val title: TextView, val detail: TextView) : RecyclerView.ViewHolder(box)
     private val adapter = object : RecyclerView.Adapter<Row>() {
+        init { setHasStableIds(true) }
         override fun getItemCount() = shown.size
+        override fun getItemId(position: Int) = Channel.stableLongId(shown[position].episode.id)
         override fun onCreateViewHolder(parent: android.view.ViewGroup, type: Int): Row {
             val box = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL; isFocusableInTouchMode = true; isClickable = true; setPadding(dp(8), dp(6), dp(12), dp(6))
                 background = GuideTheme.background(resources.displayMetrics.density, 0x66323D4B); layoutParams = RecyclerView.LayoutParams(-1, -2).apply { bottomMargin = dp(6) } }
@@ -97,14 +112,14 @@ class EpisodeCalendarPanel(context: Context, button: (String, () -> Unit) -> But
             holder.detail.text = listOf(code, episode.title, EpisodeAirs.time(entry.airs), if (entry.watched) "Watched" else "").filter { it.isNotBlank() }.joinToString(" · ")
             holder.box.contentDescription = "${holder.title.text}. ${holder.detail.text}"
             posters.bind(holder.poster, episode.poster, http)
-            fun ink(active: Boolean) { holder.title.setTextColor(if (active) Color.BLACK else Color.WHITE); holder.detail.setTextColor(if (active) Color.BLACK else Color.LTGRAY) }
+            fun ink(active: Boolean) { holder.title.setTextColor(if (active) GuideTheme.focusText else Color.WHITE); holder.detail.setTextColor(if (active) GuideTheme.focusText else Color.LTGRAY) }
             ink(holder.box.hasFocus()); holder.box.setOnFocusChangeListener { _, active -> ink(active); if (active) TvFocus.center(list, holder.box) }
             holder.box.setOnClickListener { shown.getOrNull(holder.bindingAdapterPosition)?.let(chosen) }
             holder.box.setOnKeyListener { _, key, event ->
                 if (key !in listOf(KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN)) false else {
                     if (event.action == KeyEvent.ACTION_DOWN) when (key) {
-                        KeyEvent.KEYCODE_DPAD_LEFT -> focusDate(activeDate)
-                        KeyEvent.KEYCODE_DPAD_UP -> if (holder.bindingAdapterPosition > 0) focusRow(holder.bindingAdapterPosition - 1)
+                        KeyEvent.KEYCODE_DPAD_LEFT -> grid.focusDay()
+                        KeyEvent.KEYCODE_DPAD_UP -> if (holder.bindingAdapterPosition > 0) focusRow(holder.bindingAdapterPosition - 1) else if (retry.isVisible) retry.requestFocus()
                         else -> focusRow((holder.bindingAdapterPosition + 1).coerceAtMost(shown.lastIndex))
                     }; true
                 }
@@ -113,7 +128,6 @@ class EpisodeCalendarPanel(context: Context, button: (String, () -> Unit) -> But
     }
     val opened get() = isVisible
     private var loading = false
-    private var serverName = ""
     init {
         // Solid underneath the theme's (translucent) surface: Library's rows must not show through the grid.
         tag = "episode-calendar"; visibility = GONE; isClickable = true
@@ -136,6 +150,7 @@ class EpisodeCalendarPanel(context: Context, button: (String, () -> Unit) -> But
         dayArea.addView(dayTitle, LinearLayout.LayoutParams(-1, dp(30)))
         dayArea.addView(dayStatus, LinearLayout.LayoutParams(-1, dp(34)))
         dayArea.addView(progress, LinearLayout.LayoutParams(-1, dp(3)).apply { bottomMargin = dp(7) })
+        dayArea.addView(retry, LinearLayout.LayoutParams(-1, dp(36)).apply { bottomMargin = dp(8) })
         list.adapter = adapter; dayArea.addView(list, LinearLayout.LayoutParams(-1, 0, 1f))
         val body = LinearLayout(context)
         body.addView(monthArea, LinearLayout.LayoutParams(0, -1, 3f)); body.addView(dayArea, LinearLayout.LayoutParams(0, -1, 2f))
@@ -143,94 +158,93 @@ class EpisodeCalendarPanel(context: Context, button: (String, () -> Unit) -> But
         content.addView(label(10f).apply { text = "OK  Episodes     ·  Right at edge  Episodes     ·  Left  Calendar     ·  OK on an episode  Open show     ·  Back  Close"; setTextColor(Color.LTGRAY) }, LinearLayout.LayoutParams(-1, dp(20)))
         addView(content, LayoutParams(-1, -1))
         listOf(previous, next, today, close).forEach { control -> control.setOnKeyListener { _, key, event ->
-            if (key == KeyEvent.KEYCODE_DPAD_DOWN) { if (event.action == KeyEvent.ACTION_DOWN) focusDate(if (YearMonth.from(activeDate) == month) activeDate else month.atDay(1)); true } else false
+            if (key == KeyEvent.KEYCODE_DPAD_DOWN) { if (event.action == KeyEvent.ACTION_DOWN) grid.focusDay(); true } else false
         } }
     }
-    fun open(server: String, allowHttp: Boolean, date: LocalDate = activeDate.takeIf { opened } ?: LocalDate.now()) {
-        serverName = server; http = allowHttp; activeDate = date; month = YearMonth.from(date); visibility = VISIBLE; posters.resume()
-        render(); choose(date); focusDate(date)
+    fun open(server: String, allowHttp: Boolean, restore: Entry? = null) {
+        http = allowHttp; visibility = VISIBLE; posters.resume()
+        heading.text = "EPISODES · ${server.uppercase()}"
+        // A spillover day can belong to either month's grid. Preserve the month the viewer was browsing.
+        val date = restore?.let { EpisodeAirs.day(it.airs) } ?: LocalDate.now()
+        showMonth(date, focus = true, keepMonth = restore != null && date == activeDate)
+        returnId = restore?.episode?.id
+        restoreRow()
     }
-    fun close() { visibility = GONE; posters.pause() }
+    fun close() { cancelFocus(); visibility = GONE; posters.pause() }
     fun closeImages() = posters.close()
-    /** Every episode read so far; [done] of [total] shows have answered. */
-    fun submit(values: List<Entry>, done: Int, total: Int, failed: Int) {
-        entries = values.groupBy { EpisodeAirs.day(it.airs) }.mapValues { (_, day) -> day.sortedWith(compareBy({ it.airs }, { it.series }, { it.episode.season }, { it.episode.episode })) }
+    fun clearEntries() {
+        cancelFocus(); entries.clear()
+        val count = shown.size
+        shown = emptyList()
+        if (count > 0) adapter.notifyItemRangeRemoved(0, count)
+    }
+    /** A worker grouped just the newly fetched show. Only its air dates need sorting and new labels. */
+    fun submit(added: Map<LocalDate, List<Entry>>, done: Int, total: Int, failed: Int, missingLists: Boolean = false) {
+        for ((date, batch) in added) {
+            val combined = (entries[date].orEmpty() + batch).distinctBy { it.episode.id }.sortedWith(order)
+            entries[date] = combined
+            if (opened) grid.setCount(date, combined.size)
+        }
+        val wasLoading = loading
         loading = done < total
-        heading.text = "EPISODES · ${serverName.uppercase()}"
-        fillStatus.text = when { loading -> "Reading your shows… $done of $total"; failed > 0 -> "$failed ${if (failed == 1) "show" else "shows"} couldn't load"; total == 0 -> "No shows yet: add some to Favorites"; else -> "$total ${if (total == 1) "show" else "shows"}" }
-        if (!opened) return
-        days.forEachIndexed { index, day -> day.text = dayText(dates[index]) }
-        showDay()
+        retry.isVisible = !loading && (failed > 0 || missingLists)
+        fillStatus.text = when {
+            loading -> "Reading your shows… $done of $total"
+            failed > 0 -> "$failed ${if (failed == 1) "show" else "shows"} couldn't load"
+            missingLists -> if (total == 0) "Show lists unavailable" else "Some lists unavailable"
+            total == 0 -> "No shows yet · Add some to Favorites"
+            else -> "$total ${if (total == 1) "show" else "shows"}"
+        }
+        if (opened && (activeDate in added || !loading || !wasLoading)) { showDay(); restoreRow() }
     }
-    private fun changeMonth(amount: Long) { month = month.plusMonths(amount); render() }
-    private fun render() {
+    private fun changeMonth(amount: Long) = showMonth(month.plusMonths(amount).atDay(1), focus = false)
+    private fun showMonth(date: LocalDate, focus: Boolean, keepMonth: Boolean = false) {
+        if (!keepMonth) month = YearMonth.from(date)
         monthTitle.text = month.format(DateTimeFormatter.ofPattern("MMMM yyyy"))
-        dates = SportsCalendar.days(month); grid.removeAllViews(); days.clear()
-        val now = LocalDate.now()
-        dates.chunked(7).forEachIndexed { week, values ->
-            val row = LinearLayout(context)
-            values.forEachIndexed { column, date ->
-                val index = week * 7 + column
-                val day = Button(context).apply {
-                    tag = "episode-calendar-day:$date"; isAllCaps = false; text = dayText(date, now)
-                    typeface = AppFont.face(date == now); textSize = 16f
-                    isFocusableInTouchMode = true; minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
-                    setPadding(0, 0, 0, 0); stateListAnimator = null
-                    background = GuideTheme.background(resources.displayMetrics.density, 0x44323D4B)
-                    val resting = if (YearMonth.from(date) == month) Color.WHITE else Color.GRAY
-                    setTextColor(resting)
-                    contentDescription = date.format(DateTimeFormatter.ofPattern("EEEE, MMMM d, yyyy")) + if (date == now) ", today" else ""
-                    setOnFocusChangeListener { _, active -> setTextColor(if (active) Color.BLACK else resting); if (active && date != activeDate) choose(date) }
-                    setOnClickListener { if (date != activeDate) choose(date); focusRow(0) }
-                    setOnKeyListener { _, key, event ->
-                        val shift = when (key) { KeyEvent.KEYCODE_DPAD_LEFT -> -1; KeyEvent.KEYCODE_DPAD_RIGHT -> 1; KeyEvent.KEYCODE_DPAD_UP -> -7; KeyEvent.KEYCODE_DPAD_DOWN -> 7; else -> 0 }
-                        if (shift == 0) false else {
-                            if (event.action == KeyEvent.ACTION_DOWN) {
-                                val target = index + shift
-                                when {
-                                    key == KeyEvent.KEYCODE_DPAD_RIGHT && column == 6 -> focusRow(0)
-                                    target < 0 -> previous.requestFocus()
-                                    target >= days.size -> today.requestFocus()
-                                    else -> days[target].requestFocus()
-                                }
-                            }; true
-                        }
-                    }
-                }
-                days.add(day); row.addView(day, LinearLayout.LayoutParams(0, -1, 1f).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) })
-            }
-            grid.addView(row, LinearLayout.LayoutParams(-1, 0, 1f))
-        }
+        grid.show(month, date) { entries[it]?.size }
+        choose(date)
+        if (focus) grid.focusDay()
     }
-    /** Day number at full size; "Today" or the episode count on a smaller second line, always present so tiles keep their height. */
-    private fun dayText(day: LocalDate, today: LocalDate = LocalDate.now()): CharSequence {
-        val count = entries[day]?.size ?: 0
-        // "Today · 1 episode" does not fit a tile on one line: today keeps just the number.
-        val note = when { day == today && count > 0 -> "Today · $count"; day == today -> "Today"; count > 0 -> "$count ${if (count == 1) "episode" else "episodes"}"; else -> "" }
-        val number = day.dayOfMonth.toString()
-        return android.text.SpannableString("$number\n${note.ifEmpty { " " }}").apply {
-            setSpan(android.text.style.RelativeSizeSpan(.62f), number.length + 1, length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-        }
-    }
-    private fun choose(day: LocalDate) { activeDate = day; showDay() }
+    private fun choose(day: LocalDate) { cancelFocus(); activeDate = day; showDay() }
+    private fun openEpisodes() { if (shown.isEmpty() && retry.isVisible) retry.requestFocus() else focusRow(0) }
     @SuppressLint("NotifyDataSetChanged")
     private fun showDay() {
         val next = entries[activeDate].orEmpty()
-        if (next != shown) { shown = next; adapter.notifyDataSetChanged() }
+        if (next !== shown) { shown = next; adapter.notifyDataSetChanged() }
         dayTitle.text = activeDate.format(DateTimeFormatter.ofPattern("EEE, MMM d"))
         progress.visibility = if (loading) VISIBLE else INVISIBLE
         val noun = if (shown.size == 1) "episode" else "episodes"
-        dayStatus.text = when { shown.isNotEmpty() -> "${shown.size} $noun · OK opens the show"; loading -> "Looking for episodes…"; else -> "No episodes of your shows this day." }
+        dayStatus.text = when {
+            shown.isNotEmpty() -> "${shown.size} $noun · OK opens the show"
+            loading -> "Looking for episodes…"
+            retry.isVisible -> "Schedule incomplete · OK for Retry"
+            else -> "No episodes of your shows this day."
+        }
+    }
+    /** A warm return can focus the episode immediately. After a refresh, wait for that show only until the next key. */
+    private fun restoreRow() {
+        val id = returnId ?: return
+        val position = shown.indexOfFirst { it.episode.id == id }
+        if (position >= 0 || !loading) returnId = null
+        if (position >= 0) focusRow(position)
+    }
+    private fun cancelFocus() { ++focusEpoch; returnId = null }
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN) cancelFocus()
+        return super.dispatchKeyEvent(event)
     }
     private fun focusRow(position: Int) {
-        if (position !in shown.indices) return
+        val id = shown.getOrNull(position)?.episode?.id ?: return
+        val token = ++focusEpoch
         list.scrollToPosition(position)
         fun attempt(left: Int) {
-            if (!opened) return
-            val row = list.findViewHolderForAdapterPosition(position)?.itemView
-            if (row != null) row.requestFocus() else if (left > 0) list.postOnAnimation { attempt(left - 1) }
-        }; attempt(12)
+            if (!opened || token != focusEpoch || !hasFocus()) return
+            val current = if (shown.getOrNull(position)?.episode?.id == id) position else shown.indexOfFirst { it.episode.id == id }
+            if (current < 0) return
+            val row = list.findViewHolderForAdapterPosition(current)?.itemView
+            if (row?.tag == "episode-calendar-item:$id") row.requestFocus()
+            else if (left > 0) { if (current != position) list.scrollToPosition(current); list.postOnAnimation { attempt(left - 1) } }
+        }
+        attempt(12)
     }
-    private fun focusDate(date: LocalDate) { dates.indexOf(date).takeIf { it >= 0 }?.let { days[it].requestFocus() } }
-    fun focusDay() = focusDate(activeDate)
 }

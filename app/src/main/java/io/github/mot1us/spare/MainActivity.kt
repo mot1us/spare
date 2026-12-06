@@ -2899,6 +2899,7 @@ class MainActivity : Activity() {
         times.isVisible = !sportsVisible
         list.isVisible = !sportsVisible
         guideTabs.isVisible = !sportsVisible
+        remoteHint.isVisible = !sportsVisible || sportsCalendar?.opened != true
         remoteHint.text = if (sportsVisible) "OK Watch    Hold OK More options (on a league: add it)    ↑ Filters    Hold Back Full screen"
             else "OK Watch    Hold OK Favorite    ← Categories    → Later    Hold Back Full screen"
         if (sportsVisible) {
@@ -3684,6 +3685,7 @@ class MainActivity : Activity() {
         if (panel.opened) { panel.focusDay(); return }
         val leagues = calendarLeagues()
         panel.setLeague(SportsLeagues.names(leagues)); sportsPanel.showCalendar(panel, leagues)
+        remoteHint.isVisible = false // The calendar provides its own key hints in place of the card actions.
         panel.open(SportsSchedule.selectedDate(sportsTeam) ?: java.time.LocalDate.now()); syncScoreStrip(); keepCalendarClear()
     }
     private fun calendarLeagues(): Set<String> { ensureSportsLeague(); return sportsLeagueFilter() ?: setOf(store.sportsLastLeague) }
@@ -3732,9 +3734,9 @@ class MainActivity : Activity() {
     private fun closeSportsCalendar() {
         dropSportsCalendar()
         if (!guideVisible) showGuide(true)
-        sportsPanel.focusCalendar()
+        sportsPanel.focusDateButton()
     }
-    private fun dropSportsCalendar() { calendarSchedule?.cancel(); calendarSchedule?.stopPrefetch(); sportsCalendar?.visibility = View.GONE; sportsPanel.hideCalendar() }
+    private fun dropSportsCalendar() { calendarSchedule?.cancel(); calendarSchedule?.stopPrefetch(); sportsCalendar?.visibility = View.GONE; sportsPanel.hideCalendar(); remoteHint.isVisible = true }
     /** The cog in Sports: Settings at its Sports page. Closing it returns to Sports, with the cursor on the cog. */
     private fun sportsSettings() {
         closeDetails(); openSettings(); settingsFromSports = settingsReturnGuide && sportsVisible

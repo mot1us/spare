@@ -3,6 +3,11 @@
 # "New: …" for something added, "Fixed: …" for a bug fix. Plain words, no technical detail.
 # scripts/version.py fails if the current version has no entry here.
 
+## 0.76.7
+Fixed: Sports and episode calendars keep the date marked while you browse the list.
+Fixed: Back from a show returns to the same episode and day.
+New: Retry missing shows in the episode calendar without losing your place.
+
 ## 0.76.6
 New: A speaker shows which multiview pane has audio, even while you use the buttons.
 Fixed: Pressing Up at the top and errors in another pane keep your selection in place.

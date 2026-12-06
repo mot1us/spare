@@ -4,6 +4,7 @@ import android.app.Activity
 import android.os.Handler
 import android.os.Looper
 import android.view.View
+import android.view.ViewGroup
 import android.widget.Button
 import androidx.core.view.isVisible
 import java.util.concurrent.Executors
@@ -113,14 +114,14 @@ class LibraryController(private val activity: Activity, private val store: Secur
     private val calendarReaders = Executors.newFixedThreadPool(3, namedThreads("library-calendar-shows"))
     /** The server's Home lists, read side by side. */
     private val serverReaders = Executors.newFixedThreadPool(5, namedThreads("library-server-home"))
-    private var calendarEntries = emptyList<EpisodeCalendarPanel.Entry>()
     private val calendarSeries = mutableMapOf<String, OnDemand>()
-    private var calendarState = Triple(0, 0, 0)
+    private val calendarLoaded = mutableSetOf<String>()
+    private var calendarNeedsLists = true
     private var calendarFor = ""
     private var calendarRead = 0L
     private var calendarToken = 0
     /** A show opened from the calendar: Back returns to the calendar. */
-    private var fromCalendar = false
+    private var fromCalendar: EpisodeCalendarPanel.Entry? = null
     init {
         panel.cachedSpotlight = { row ->
             selectedSource()?.let { selected ->
@@ -130,6 +131,7 @@ class LibraryController(private val activity: Activity, private val store: Secur
         }
         panel.favoriteAction = { (detailItem ?: parentSeries)?.let(::toggleLibraryFavorite) }
         panel.calendarAction = { openCalendar() }
+        calendar.retryAction = { jellyfin()?.takeIf { calendar.opened && it.id == calendarFor }?.let(::readCalendar) }
         panel.sortLabel(store.librarySort)
         panel.sortAction = {
             val sorts = LibraryCatalog.SORTS
@@ -940,7 +942,7 @@ class LibraryController(private val activity: Activity, private val store: Secur
     private fun jellyfinHome(focus: Boolean) {
         stopDirectory(); directoryOrigin = null
         val server = jellyfin() ?: run { panel.submit(emptyList()); panel.page("Home", "Add a media server in Settings › Servers.", false); return }
-        kind = Jellyfin.KIND; jellyfinLibrary = null; parentSeries = null; detailItem = null; fromCalendar = false
+        kind = Jellyfin.KIND; jellyfinLibrary = null; parentSeries = null; detailItem = null; fromCalendar = null
         panel.calendarShown(true)
         panel.selectTab(Jellyfin.KIND); panel.allowArtworkHttp(server.allowHttp); panel.seriesArtwork(null); presentFavorites()
         val token = ++jellyfinHomeToken
@@ -1064,48 +1066,81 @@ class LibraryController(private val activity: Activity, private val store: Secur
      * shows in Next up and Continue watching; up to [CALENDAR_SHOWS]), read three shows at a time and shown as they arrive.
      * Read again after [CALENDAR_KEPT_MS] or when the server changes.
      */
-    fun openCalendar() {
+    private fun openCalendar(restore: EpisodeCalendarPanel.Entry? = null) {
         val server = jellyfin() ?: return
-        fromCalendar = false
-        calendar.open(server.name, server.allowHttp); calendar.bringToFront()
-        val (done, total, failed) = calendarState
-        if (calendarFor == server.id && System.currentTimeMillis() - calendarRead in 0 until CALENDAR_KEPT_MS) { calendar.submit(calendarEntries, done, total, failed); return }
-        val token = ++calendarToken; calendarFor = server.id; calendarRead = System.currentTimeMillis()
-        calendarEntries = emptyList(); calendarState = Triple(0, 1, 0); calendar.submit(emptyList(), 0, 1, 0)
+        fromCalendar = null
+        val warm = calendarFor == server.id && System.currentTimeMillis() - calendarRead in 0 until CALENDAR_KEPT_MS
+        if (!warm) {
+            calendarSeries.clear(); calendarLoaded.clear(); calendar.clearEntries()
+            calendarNeedsLists = true; calendarFor = server.id; calendarRead = System.currentTimeMillis()
+            readCalendar(server)
+        }
+        // Home may still be placing its first shelf after a network response. It is behind the calendar.
+        panel.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        panel.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        calendar.open(server.name, server.allowHttp, restore); calendar.bringToFront()
+    }
+    /** Keep completed shows and their dates while a missing list or schedule is retried. */
+    private fun readCalendar(server: Source) {
+        val token = ++calendarToken
+        if (!calendarNeedsLists) { readCalendarShows(server, token); return }
+        calendar.submit(emptyMap(), 0, 1, 0)
         Diagnostics.library("Calendar: reading ${server.name}'s shows")
         calendarLister.submit {
-            val shows = runCatching {
-                val favorites = runCatching { Jellyfin.favorites(server) }.getOrDefault(emptyList()).filter { it.kind == "series" }
-                val watching = (runCatching { Jellyfin.nextUp(server) }.getOrDefault(emptyList()) + runCatching { Jellyfin.resume(server) }.getOrDefault(emptyList()))
-                    .filter { it.kind == "episode" && it.seriesId.isNotBlank() }.map { Jellyfin.seriesOf(it, server) }
-                (favorites + watching).distinctBy { it.id }.take(CALENDAR_SHOWS)
-            }.getOrDefault(emptyList())
-            handler.post { if (!destroyed && token == calendarToken) { shows.forEach { calendarSeries[it.id] = it }; calendarState = Triple(0, shows.size, 0); calendar.submit(calendarEntries, 0, shows.size, 0) } }
-            shows.forEach { show -> calendarReaders.submit {
-                val found = runCatching { Jellyfin.episodes(server, show).filter { it.season > 0 && Jellyfin.airDate(it.id) > 0 }
-                    .map { EpisodeCalendarPanel.Entry(it, show.title, Jellyfin.airDate(it.id), Jellyfin.played(it.id)) } }
+            val favorites = runCatching { Jellyfin.favorites(server).filter { it.kind == "series" } }
+            fun watching(read: () -> List<OnDemand>) = runCatching {
+                read().filter { it.kind == "episode" && it.seriesId.isNotBlank() }.map { Jellyfin.seriesOf(it, server) }
+            }
+            val lists = listOf(favorites, watching { Jellyfin.nextUp(server) }, watching { Jellyfin.resume(server) })
+            val shows = lists.flatMap { it.getOrDefault(emptyList()) }.distinctBy { it.id }.take(CALENDAR_SHOWS)
+            handler.post {
+                if (destroyed || token != calendarToken) return@post
+                calendarNeedsLists = lists.any { it.isFailure }
+                for (show in shows) if (calendarSeries.size < CALENDAR_SHOWS) calendarSeries[show.id] = show
+                readCalendarShows(server, token)
+            }
+        }
+    }
+    private fun readCalendarShows(server: Source, token: Int) {
+        val total = calendarSeries.size
+        var done = calendarLoaded.size
+        var failed = 0
+        calendar.submit(emptyMap(), done, total, failed, calendarNeedsLists)
+        for (show in calendarSeries.values) {
+            if (show.id in calendarLoaded) continue
+            calendarReaders.submit {
+                val found = runCatching {
+                    Jellyfin.episodes(server, show).filter { it.season > 0 && Jellyfin.airDate(it.id) > 0 }
+                        .map { EpisodeCalendarPanel.Entry(it, show.title, Jellyfin.airDate(it.id), Jellyfin.played(it.id)) }
+                        .groupBy { EpisodeAirs.day(it.airs) }
+                }
                 handler.post {
                     if (destroyed || token != calendarToken) return@post
-                    val (read, total, failed) = calendarState
-                    calendarEntries = calendarEntries + found.getOrDefault(emptyList())
-                    calendarState = Triple(read + 1, total, failed + if (found.isFailure) 1 else 0)
-                    calendar.submit(calendarEntries, calendarState.first, total, calendarState.third)
-                    if (calendarState.first == total) Diagnostics.library("Calendar: ${calendarEntries.size} episodes from $total shows")
+                    if (found.isSuccess) calendarLoaded.add(show.id) else failed++
+                    done++
+                    calendar.submit(found.getOrDefault(emptyMap()), done, total, failed, calendarNeedsLists)
+                    if (done == total) Diagnostics.library("Calendar: ${calendar.episodeCount} episodes from $total shows")
                 }
-            } }
+            }
         }
+    }
+    private fun hideCalendar() {
+        if (!calendar.opened) return
+        panel.descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS
+        panel.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        calendar.close()
     }
     private fun closeCalendar() {
         if (!calendar.opened) return
-        calendar.close()
-        if (opened) panel.findViewWithTag<View>("library-calendar")?.takeIf { it.isShown }?.requestFocus() ?: panel.focusToolbar()
+        hideCalendar()
+        if (opened) panel.focusToolbar(calendar = true)
     }
     /** OK on an episode opens its show; Back from the show returns to the same day. */
     private fun calendarChosen(entry: EpisodeCalendarPanel.Entry) {
         val server = jellyfin() ?: return
         val series = calendarSeries[entry.episode.seriesId] ?: Jellyfin.seriesOf(entry.episode, server)
-        calendar.close(); task?.cancel(true); ++epoch; detailItem = null; jellyfinLibrary = null
-        kind = Jellyfin.KIND; panel.calendarShown(false); jellyfinEpisodes(server, series); fromCalendar = true
+        hideCalendar(); task?.cancel(true); ++epoch; detailItem = null; jellyfinLibrary = null
+        kind = Jellyfin.KIND; panel.calendarShown(false); jellyfinEpisodes(server, series); fromCalendar = entry
     }
     /** An episode that has not aired: its series, the episode code and the day it airs; OK opens the series. */
     private fun upcomingRow(server: Source, item: OnDemand): BrowserRow {
@@ -1640,7 +1675,7 @@ class LibraryController(private val activity: Activity, private val store: Secur
         stopDirectory(); directory = null; directoryOrigin = null; browseFilter = null; backupsFor.clear(); confirmedCopies.clear()
         nextEpisodes = emptyMap(); shelfListings.clear()
         serverShown = false; ++jellyfinHomeToken; jellyfinShelves.clear(); jellyfinLibraries = emptyList(); jellyfinLibrary = null; synchronized(jellyfinVersions) { jellyfinVersions.clear(); jellyfinVersionsAt.clear() }
-        jellyfinTvRows = emptyMap(); ++calendarToken; calendarFor = ""; calendarEntries = emptyList(); calendarSeries.clear(); calendar.close()
+        jellyfinTvRows = emptyMap(); ++calendarToken; calendarFor = ""; calendarSeries.clear(); calendarLoaded.clear(); hideCalendar(); calendar.clearEntries(); fromCalendar = null
         if (kind == Jellyfin.KIND) { kind = "home"; parentSeries = null; detailItem = null; episodeList = emptyList() }
     }
     private fun jellyfinBackToList(server: Source) { directoryOrigin?.let { restoreDirectory(it); return }; val library = jellyfinLibrary; if (library != null) jellyfinGrid(server, library) else jellyfinHome(focus = true) }
@@ -2167,11 +2202,12 @@ class LibraryController(private val activity: Activity, private val store: Secur
         if (kind == Jellyfin.KIND) { jellyfinRefresh(); return }; val selected = selectedSource() ?: return; when { archive != null -> { val shown = archive!!; if (directCatchup && historySection != null) { historyLoaded.remove(shown.id); historyReading.remove(shown.id)?.cancel(true); historyPage(shown, focus = true) } else openCatchup(shown, directCatchup) } parentSeries != null -> episodes(selected, parentSeries!!, force = true); kind == "favorites" -> { displayFavorites(); checkFavoriteEpisodes(selected, true) }; kind == "upnext" && parentSeries == null -> upNext(selected, force = true); kind in setOf("movie", "series") && selected.kind == "xtream" -> catalog(selected, kind, true); else -> open(kind) } }
     fun back() {
         if (calendar.opened) { closeCalendar(); return }
+        val calendarEntry = fromCalendar
         if (panel.closeVersions()) return
         if (directoryShowing && jellyfinLibrary != null) { stopDirectory(); jellyfinHome(focus = true); return }
         when {
             // Home goes back under the calendar, so closing the calendar lands there.
-            fromCalendar && kind == Jellyfin.KIND && parentSeries != null && detailItem == null -> { parentSeries = null; episodeList = emptyList(); jellyfinHome(focus = false); openCalendar() }
+            calendarEntry != null && kind == Jellyfin.KIND && parentSeries != null && detailItem == null -> { parentSeries = null; episodeList = emptyList(); jellyfinHome(focus = false); openCalendar(calendarEntry) }
             directCatchup -> { directCatchup = false; dismiss(); (catchupClosed ?: closed).invoke() }
             detailItem != null -> closeDetails()
             kind == Jellyfin.KIND && (parentSeries != null || jellyfinLibrary != null) -> jellyfinBack()
@@ -2186,7 +2222,7 @@ class LibraryController(private val activity: Activity, private val store: Secur
     }
     fun dismiss() {
         if (directoryShowing) { directory?.anchor = panel.gridCursor; ++directoryToken; directory?.pause() }
-        calendar.close(); fromCalendar = false
+        hideCalendar(); fromCalendar = null
         keptWhole?.cancel(true); keptWhole = null
         leaveHistory()
         favoriteTask?.cancel(true); ++favoriteEpoch; checkingFavorites = false

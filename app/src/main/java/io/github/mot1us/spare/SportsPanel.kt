@@ -1048,7 +1048,6 @@ class SportsPanel(context: Context, private val button: (String, () -> Unit) -> 
         }
         return false
     }
-    fun focusCalendar() { gridFocus.cancel(); ++focusEpoch; (scheduleOptions.firstOrNull { it.isSelected } ?: todayButton).requestFocus() }
     fun focusHero() = focusGames()
     /**
      * The focused card gets a border in the theme's accent colour. It no longer grows: a grown card in the first

@@ -18,6 +18,7 @@ import android.view.View
 import android.view.KeyEvent
 import android.view.ViewGroup
 import android.view.ViewConfiguration
+import androidx.core.widget.doAfterTextChanged
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
@@ -1225,6 +1226,190 @@ class SpareDeviceTest {
                 device.pressBack()
                 waitFor(scenario) { a -> shelf(a, "movies")?.findViewWithTag<View>("library-item:jf:drama")?.isShown == true }
             } } finally { store.saveSources(emptyList()); store.saveJellyfinServers(emptyList()); store.removeCache(source) }
+        }
+    }
+
+    private fun withEpisodeCalendar(partial: Boolean = false, offline: Boolean = false, check: (ActivityScenario<MainActivity>) -> Unit) {
+        FixtureServer(jellyfin = true, parallelClients = true, longVideo = true).use { server ->
+            val source = Source(name = "Test playlist", kind = "m3u", url = "${server.base}/playlist.m3u", allowHttp = true)
+            val media = Source(name = "Calendar fixture", kind = Jellyfin.KIND, url = "${server.base}/jf", username = "u1", password = "fixture-token", allowHttp = true)
+            store.saveSources(listOf(source)); store.active = source.id; store.saveJellyfinServers(listOf(media))
+            try { ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.isPlaying == true }
+                device.pressBack(); waitFor(scenario) { channelList(it)?.hasFocus() == true }
+                scenario.onActivity { it.window.decorView.findViewWithTag<View>("library").performClick() }
+                waitFor(scenario) { it.window.decorView.findViewWithTag<View>("library-calendar")?.isShown == true }
+                server.extraCalendarShow = partial
+                server.calendarOffline.set(offline)
+                scenario.onActivity { it.window.decorView.findViewWithTag<View>("library-calendar").performClick() }
+                if (offline) {
+                    waitFor(scenario) { it.window.decorView.findViewWithTag<TextView>("episode-calendar-status")?.text?.startsWith("Reading") == false }
+                    server.calendarOffline.set(false)
+                } else waitFor(scenario) { it.window.decorView.findViewWithTag<View>("episode-calendar-item:jf:e2")?.isShown == true }
+                check(scenario)
+                if (partial) {
+                    assertEquals(1, server.jellyfinCalls.count { it.first == "GET /Shows/s1/Episodes" })
+                    assertEquals(2, server.jellyfinCalls.count { it.first == "GET /Shows/s2/Episodes" })
+                }
+            } } finally { store.saveSources(emptyList()); store.removeCache(source); store.saveJellyfinServers(emptyList()) }
+        }
+    }
+
+    @Test fun episodeCalendarRetriesOnlyMissingShowsAndKeepsTheCurrentDay() =
+        withEpisodeCalendar(partial = true) { scenario ->
+            val day = java.time.LocalDate.now()
+            val tag = "episode-calendar-day:$day"
+            waitFor(scenario) { it.window.decorView.findViewWithTag<TextView>("episode-calendar-status")?.text?.contains("couldn't load") == true }
+            scenario.onActivity { a ->
+                val root = a.window.decorView
+                assertTrue("A missing show needs a local retry", root.findViewWithTag<View>("episode-calendar-retry")?.isShown == true)
+                assertTrue(root.findViewWithTag<View>(tag).requestFocus())
+            }
+            device.pressDPadCenter()
+            waitFor(scenario) { it.currentFocus?.tag == "episode-calendar-item:jf:e2" }
+            device.pressDPadUp()
+            waitFor(scenario) { it.currentFocus?.tag == "episode-calendar-retry" }
+            device.pressDPadCenter()
+            waitFor(scenario) { it.window.decorView.findViewWithTag<TextView>("episode-calendar-status")?.text?.toString() == "2 shows" }
+            scenario.onActivity { a ->
+                assertEquals(tag, a.currentFocus?.tag)
+                assertTrue(a.window.decorView.findViewWithTag<TextView>(tag).contentDescription.contains("2 episodes"))
+                assertTrue(a.window.decorView.findViewWithTag<View>("episode-calendar-item:jf:e2").isShown)
+                assertFalse(a.window.decorView.findViewWithTag<View>("episode-calendar-retry").isShown)
+            }
+        }
+
+    @Test fun episodeCalendarDoesNotMistakeOfflineListsForAnEmptyLibrary() =
+        withEpisodeCalendar(offline = true) { scenario ->
+            waitFor(scenario) { it.window.decorView.findViewWithTag<TextView>("episode-calendar-status")?.text?.startsWith("Reading") == false }
+            scenario.onActivity { a ->
+                val root = a.window.decorView
+                val status = root.findViewWithTag<TextView>("episode-calendar-status").text.toString()
+                assertTrue(status, status.contains("unavailable"))
+                assertTrue(root.findViewWithTag<TextView>("episode-calendar-day-status").text.contains("Retry"))
+                root.findViewWithTag<View>("episode-calendar-next").apply { requestFocus(); performClick() }
+            }
+            device.pressDPadDown(); device.pressDPadCenter()
+            waitFor(scenario) { it.currentFocus?.tag == "episode-calendar-retry" }
+            device.pressDPadCenter()
+            waitFor(scenario) { it.window.decorView.findViewWithTag<TextView>("episode-calendar-status")?.text?.toString() == "1 show" }
+            scenario.onActivity { a ->
+                assertEquals("episode-calendar-day:${java.time.YearMonth.now().plusMonths(1).atDay(1)}", a.currentFocus?.tag)
+                assertTrue(a.window.decorView.findViewWithTag<TextView>("episode-calendar-day-status").text.startsWith("No episodes"))
+            }
+        }
+
+    @Test fun backFromAShowRestoresTheCalendarEpisodeAndItsDay() = withEpisodeCalendar { scenario ->
+        val day = java.time.LocalDate.now().minusDays(7)
+        val tag = "episode-calendar-day:$day"
+        var originalMonth = ""
+        scenario.onActivity { a ->
+            val root = a.window.decorView
+            if (root.findViewWithTag<View>(tag) == null) root.findViewWithTag<View>("episode-calendar-previous").apply { requestFocus(); performClick() }
+            assertTrue(root.findViewWithTag<View>(tag).requestFocus())
+            originalMonth = root.findViewWithTag<TextView>("episode-calendar-month").text.toString()
+        }
+        device.pressDPadCenter()
+        waitFor(scenario) { it.currentFocus?.tag == "episode-calendar-item:jf:e1" }
+        device.waitForIdle(); device.takeScreenshot(File(context.getExternalFilesDir(null), "episodes-agenda.png"))
+        device.pressDPadCenter()
+        waitFor(scenario) { it.window.decorView.findViewWithTag<View>("library-item:jf:e1")?.isShown == true }
+        device.pressBack()
+        waitFor(scenario) { it.window.decorView.findViewWithTag<View>("episode-calendar")?.isShown == true }
+        device.waitForIdle()
+        scenario.onActivity { a ->
+            val panel = a.window.decorView.findViewWithTag<EpisodeCalendarPanel>("episode-calendar")
+            assertEquals("Back from a show should keep its air date", day, panel.activeDate)
+            assertEquals(originalMonth, panel.findViewWithTag<TextView>("episode-calendar-month").text.toString())
+            assertEquals("episode-calendar-item:jf:e1", a.currentFocus?.tag)
+            assertTrue(panel.findViewWithTag<View>(tag).isSelected)
+        }
+        device.pressDPadLeft()
+        waitFor(scenario) { it.currentFocus?.tag == tag }
+        device.pressBack()
+        waitFor(scenario) { it.currentFocus?.tag == "library-calendar" }
+        device.pressDPadCenter()
+        waitFor(scenario) { it.currentFocus?.tag == "episode-calendar-day:${java.time.LocalDate.now()}" }
+    }
+
+    @Test fun episodeCalendarReusesItsDatesAndStopsAtTheLastWeek() = withEpisodeCalendar { scenario ->
+        scenario.onActivity { a ->
+            val panel = a.window.decorView.findViewWithTag<EpisodeCalendarPanel>("episode-calendar")
+            fun tiles(month: java.time.YearMonth) = SportsCalendar.days(month).map { panel.findViewWithTag<View>("episode-calendar-day:$it") }
+            val month = java.time.YearMonth.now()
+            var previous = tiles(month)
+            var replaced = 0
+            val next = panel.findViewWithTag<View>("episode-calendar-next")
+            next.requestFocus()
+            repeat(3) { step ->
+                next.performClick()
+                val current = month.plusMonths(step + 1L)
+                assertEquals(current.atDay(1), panel.activeDate)
+                val cells = tiles(current)
+                replaced += cells.indices.count { cells[it] !== previous[it] }
+                previous = cells
+            }
+            assertEquals("Every month has the same 42 slots", 0, replaced)
+            repeat(14) { a.dispatchKeyEvent(KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN, it)) }
+            a.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_DOWN))
+            assertEquals(month.plusMonths(3).atDay(1).plusWeeks(5), panel.activeDate)
+            assertEquals("episode-calendar-day:${panel.activeDate}", a.currentFocus?.tag)
+            panel.findViewWithTag<View>("episode-calendar-today").apply { requestFocus(); performClick() }
+            assertEquals("episode-calendar-day:${java.time.LocalDate.now()}", a.currentFocus?.tag)
+        }
+    }
+
+    @Test fun lateEpisodeResultsRespectANewerRemoteMove() = withEpisodeCalendar { scenario ->
+        val date = java.time.YearMonth.now().atDay(12)
+        val at = date.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        val entry = EpisodeCalendarPanel.Entry(OnDemand("late", "Pilot", "", kind = "episode"), "A late show", at, false)
+        fun panel(a: MainActivity) = a.window.decorView.findViewWithTag<EpisodeCalendarPanel>("episode-calendar")
+        scenario.onActivity { a ->
+            panel(a).apply {
+                close(); clearEntries(); submit(emptyMap(), 0, 1, 0)
+                open("Calendar fixture", false, entry)
+            }
+        }
+        device.pressDPadDown()
+        scenario.onActivity { a ->
+            assertEquals(date.plusWeeks(1), panel(a).activeDate)
+            panel(a).submit(mapOf(date to listOf(entry)), 1, 1, 0)
+        }
+        device.waitForIdle()
+        scenario.onActivity { a ->
+            assertEquals("episode-calendar-day:${date.plusWeeks(1)}", a.currentFocus?.tag)
+            assertTrue(panel(a).findViewWithTag<View>("episode-calendar-day:$date").contentDescription.contains("1 episode"))
+        }
+    }
+
+    @Test fun episodeCalendarOnlyUpdatesChangedDaysAndKeepsTheFocusedEpisode() = withEpisodeCalendar { scenario ->
+        val today = java.time.LocalDate.now()
+        val at = today.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        fun entry(id: String, title: String) = EpisodeCalendarPanel.Entry(
+            OnDemand(id, "Pilot", "", kind = "episode", season = 1, episode = 1), title, at, false)
+        val last = entry("l", "Late show")
+        var changes = 0
+        scenario.onActivity { a ->
+            val panel = a.window.decorView.findViewWithTag<EpisodeCalendarPanel>("episode-calendar")
+            panel.clearEntries()
+            panel.submit(mapOf(today to listOf(last)), 1, 2, 0)
+            SportsCalendar.days(java.time.YearMonth.now()).forEach { day ->
+                panel.findViewWithTag<TextView>("episode-calendar-day:$day").doAfterTextChanged { changes++ }
+            }
+        }
+        waitFor(scenario) { it.window.decorView.findViewWithTag<View>("episode-calendar-item:l")?.isShown == true }
+        scenario.onActivity { a ->
+            val panel = a.window.decorView.findViewWithTag<EpisodeCalendarPanel>("episode-calendar")
+            panel.findViewWithTag<View>("episode-calendar-item:l").requestFocus()
+            panel.submit(mapOf(today to listOf(entry("a", "Early show"))), 2, 2, 0)
+        }
+        waitFor(scenario) { it.window.decorView.findViewWithTag<View>("episode-calendar-item:a")?.isShown == true }
+        scenario.onActivity { a ->
+            assertEquals("A single show should only redraw its air dates (focus=${a.currentFocus?.tag})", 1, changes)
+            assertEquals("episode-calendar-item:l", a.currentFocus?.tag)
+            val day = a.window.decorView.findViewWithTag<TextView>("episode-calendar-day:$today")
+            assertTrue(day.isSelected)
+            assertTrue(day.contentDescription.toString(), day.contentDescription.contains("2 episodes"))
         }
     }
 
@@ -5660,6 +5845,12 @@ class SpareDeviceTest {
         }
     }
 
+    private fun showsOneGame(activity: MainActivity, date: java.time.LocalDate): Boolean {
+        val tile = activity.window.decorView.findViewWithTag<TextView>("calendar-day:$date") ?: return false
+        val caption = if (date == java.time.LocalDate.now()) "Today · 1" else "1 game"
+        return tile.text.toString().endsWith(caption) && tile.contentDescription.contains("1 game")
+    }
+
     /** Issue #16: the calendar fills the whole month in the background; no day has to be visited to show its games. */
     @Test fun theCalendarLoadsEveryDayOfTheMonthWithoutVisitingIt() {
         FixtureServer().use { server ->
@@ -5684,8 +5875,7 @@ class SpareDeviceTest {
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("sports-league:NBA")?.isShown == true }
                 scenario.onActivity { MainActivity::class.java.getDeclaredMethod("openSportsCalendar").apply { isAccessible = true }.invoke(it) }
                 val month = java.time.YearMonth.from(java.time.LocalDate.now())
-                fun day(activity: MainActivity, d: Int) = activity.window.decorView.findViewWithTag<android.widget.Button>("calendar-day:${month.atDay(d)}")
-                fun counted(activity: MainActivity) = (1..month.lengthOfMonth()).count { d -> day(activity, d)?.text?.contains("1 game") == true }
+                fun counted(activity: MainActivity) = (1..month.lengthOfMonth()).count { d -> showsOneGame(activity, month.atDay(d)) }
                 fun status(activity: MainActivity) = activity.window.decorView.findViewWithTag<TextView>("calendar-fill-status")?.text?.toString().orEmpty()
                 // While the month fills, the calendar says so.
                 waitFor(scenario) { status(it).startsWith("Finding each day's games…") && counted(it) < month.lengthOfMonth() }
@@ -5731,7 +5921,7 @@ class SpareDeviceTest {
                 scenario.onActivity { it.window.decorView.findViewWithTag<View>("sports-mode").performClick() }
                 waitFor(scenario) { it.window.decorView.findViewWithTag<View>("sports-league:NBA")?.isShown == true }
                 scenario.onActivity { MainActivity::class.java.getDeclaredMethod("openSportsCalendar").apply { isAccessible = true }.invoke(it) }
-                check(scenario, { activity, day -> activity.window.decorView.findViewWithTag<android.widget.Button>("calendar-day:$day")?.text?.contains("1 game") == true },
+                check(scenario, { activity, day -> showsOneGame(activity, day) },
                     { activity -> activity.window.decorView.findViewWithTag<TextView>("calendar-fill-status")?.text?.toString().orEmpty() })
             } } finally { lifecycle.removeLifecycleCallback(fixture); store.saveSources(emptyList()); store.removeCache(source) }
         }
@@ -5739,6 +5929,56 @@ class SpareDeviceTest {
     private fun calendarFixtureDay(day: java.time.LocalDate) = LiveSportsSnapshot(listOf(LiveEvent("fill-$day", setOf("nba:POR", "nba:LAL"),
         day.atTime(12, 0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli(), "pre", league = "NBA")), System.currentTimeMillis(), setOf("NBA"))
     private fun monthDays() = java.time.YearMonth.now().let { month -> (1..month.lengthOfMonth()).map(month::atDay) }
+
+    @Test fun sportsCalendarMarksTheDayInTheGamesPaneAndReturnsToIt() {
+        val today = java.time.LocalDate.now()
+        val day = today.withDayOfMonth(if (today.dayOfMonth == 10) 11 else 10)
+        withFixtureCalendar({ date -> Thread.sleep(80); calendarFixtureDay(date) }) { scenario, _, _ ->
+            scenario.onActivity { it.window.decorView.findViewWithTag<View>("calendar-day:$day").requestFocus() }
+            device.pressDPadCenter()
+            waitFor(scenario) { it.currentFocus?.tag == "calendar-game:NBA:fill-$day" }
+            device.waitForIdle(); device.takeScreenshot(File(context.getExternalFilesDir(null), "sports-agenda.png"))
+            scenario.onActivity { a ->
+                val root = a.window.decorView
+                val marked = SportsCalendar.days(java.time.YearMonth.now()).filter { root.findViewWithTag<View>("calendar-day:$it").isSelected }
+                assertEquals("The marked date should match the games on the right", listOf(day), marked)
+                val tile = root.findViewWithTag<TextView>("calendar-day:$day")
+                assertTrue(tile.contentDescription.toString(), tile.contentDescription.contains("1 game"))
+                assertTrue(root.findViewWithTag<TextView>("calendar-day:$today").contentDescription.contains("today"))
+                assertEquals("Both game controls align at larger text sizes", root.findViewWithTag<View>("calendar-open-date").top, root.findViewWithTag<View>("calendar-refresh").top)
+            }
+            device.pressDPadLeft()
+            waitFor(scenario) { it.currentFocus?.tag == "calendar-day:$day" }
+            scenario.onActivity { it.window.decorView.findViewWithTag<View>("calendar-today").requestFocus() }
+            device.pressDPadDown()
+            waitFor(scenario) { it.currentFocus?.tag == "calendar-day:$day" }
+            device.pressBack()
+            waitFor(scenario) { it.currentFocus?.tag == "sports-date" }
+        }
+    }
+
+    @Test fun sportsMonthChangeAndHeldDownKeepTheGridAndAgendaTogether() {
+        val month = java.time.YearMonth.now().plusMonths(1)
+        val first = month.atDay(1)
+        withFixtureCalendar({ day -> if (day == first) null else calendarFixtureDay(day) }) { scenario, _, _ ->
+            scenario.onActivity { it.window.decorView.findViewWithTag<View>("calendar-next").apply { requestFocus(); performClick() } }
+            scenario.onActivity { a ->
+                val panel = a.window.decorView.findViewWithTag<SportsCalendarPanel>("sports-calendar")
+                assertEquals("The new month must not show games for the old month", first, panel.activeDate)
+                assertEquals("calendar-next", a.currentFocus?.tag)
+            }
+            device.pressDPadDown(); device.pressDPadCenter()
+            waitFor(scenario) { it.window.decorView.findViewWithTag<TextView>("calendar-games-status")?.text?.contains("unavailable") == true }
+            scenario.onActivity { assertEquals("calendar-open-date", it.currentFocus?.tag) }
+            device.pressDPadLeft()
+            waitFor(scenario) { it.currentFocus?.tag == "calendar-day:$first" }
+            scenario.onActivity { a ->
+                repeat(14) { a.dispatchKeyEvent(KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN, it)) }
+                a.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_DOWN))
+                assertEquals("Held Down stops at the bottom of the grid", "calendar-day:${first.plusWeeks(5)}", a.currentFocus?.tag)
+            }
+        }
+    }
 
     /** Issue #16: counts waiting for the screen thread are not lost when the cursor moves to another day. */
     @Test fun movingBetweenDaysWhileTheCalendarFillsLosesNoCounts() {
@@ -10120,6 +10360,9 @@ class SpareDeviceTest {
         private val unseekableArchive: Boolean = false,
         /** A Jellyfin server under /jf: Quick Connect, libraries, rows, a series, and a movie in three versions. */
         private val jellyfin: Boolean = false, private val genreCatalogs: Boolean = false) : AutoCloseable {
+        @Volatile var extraCalendarShow = false
+        val calendarOffline = AtomicBoolean()
+        private val firstCalendarRead = AtomicBoolean(true)
         val genreReads = java.util.concurrent.atomic.AtomicInteger()
         val emptyReads = java.util.concurrent.atomic.AtomicInteger()
         /** Every Jellyfin request ("POST /Sessions/Playing") with its JSON body, in order. */
@@ -10158,6 +10401,9 @@ class SpareDeviceTest {
             call == "/Users/u1/Views" -> """{"Items":[{"Id":"lib1","Name":"Fixture Movies","CollectionType":"movies"},{"Id":"live","Name":"Live TV","CollectionType":"livetv"}]}"""
             call == "/Users/u1/Items/Resume" -> """{"Items":[$jellyfinMovie]}"""
             call == "/Shows/NextUp" -> """{"Items":[${jellyfinEpisode(2)}]}"""
+            call == "/Users/u1/Items" && target.contains("IsFavorite") && extraCalendarShow ->
+                """{"Items":[$jellyfinSeries,${jellyfinItem("s2", "Series", "Another show")}]}"""
+            call == "/Shows/s2/Episodes" -> """{"Items":[${jellyfinEpisode(2).replace("\"e2\"", "\"other\"").replace("\"s1\"", "\"s2\"")}]}"""
             call == "/Users/u1/Items" && target.contains("IsFavorite") -> """{"Items":[$jellyfinSeries]}"""
             call == "/Users/u1/Items" && target.contains("IsPlayed") -> """{"Items":[${jellyfinEpisode(1)}]}"""
             call == "/Shows/Upcoming" -> """{"Items":[${jellyfinItem("e3", "Episode", "Chapter 3", ""","ParentIndexNumber":1,"IndexNumber":3,"SeriesId":"s1","SeriesName":"Fixture Server Show","PremiereDate":"2031-03-04T20:00:00.000Z"""")}]}"""
@@ -10268,6 +10514,11 @@ class SpareDeviceTest {
                         if (jellyfin && path.startsWith("/jf/")) {
                             val body = CharArray(sent.coerceIn(0, 65536)).also { var read = 0; while (read < it.size) { val n = reader.read(it, read, it.size - read); if (n < 0) break; read += n } }.concatToString()
                             val call = path.removePrefix("/jf"); jellyfinCalls.add("${request.substringBefore(' ')} $call" to body)
+                            if ((calendarOffline.get() && (call == "/Shows/NextUp" || call == "/Users/u1/Items/Resume" || target.contains("IsFavorite"))) ||
+                                (call == "/Shows/s2/Episodes" && firstCalendarRead.getAndSet(false))) {
+                                connection.getOutputStream().write("HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                                return@use
+                            }
                             val answer = jellyfinAnswer(call, target, request.substringBefore(' '))
                             connection.getOutputStream().write((if (answer == null) "HTTP/1.1 204 No Content\r\nConnection: close\r\n\r\n" else
                                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ${answer.toByteArray().size}\r\nConnection: close\r\n\r\n$answer").toByteArray()); return@use
