@@ -1159,6 +1159,7 @@ class MainActivity : Activity() {
             }
             override fun onPlayerError(error: PlaybackException) {
                 if (!started || (current == null && onDemand == null) || player.playerError !== error) return
+                if (guideVisible && !sportsVisible) updateGuideHint()
                 cancelPlaybackCallbacks()
                 // A decoder or audio output that cannot run tunneled fails here: play the stream normally from now on.
                 if (error.errorCode in setOf(PlaybackException.ERROR_CODE_DECODER_INIT_FAILED, PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED, PlaybackException.ERROR_CODE_DECODING_FAILED,
@@ -1247,6 +1248,7 @@ class MainActivity : Activity() {
                 if (eventTime.timeline.isEmpty || eventTime.timeline.getWindow(eventTime.windowIndex, Timeline.Window()).mediaItem.mediaId != expectedMediaId) return
                 performanceOverlay?.sports?.playing?.firstFrame(expectedMediaId)
                 firstFrame = true; hasPlayedChannel = true; startupResumeId = null; backgroundPlaybackReady(); journal(PlaybackJournal.Event.FIRST_FRAME)
+                if (guideVisible && !sportsVisible) updateGuideHint()
                 sportsPlaybackPlan?.takeIf { it.channel?.id == current?.id }?.let { plan ->
                     // A working stream is accepted immediately; quality never triggers another connection.
                     plan.accepted = true
@@ -1304,6 +1306,11 @@ class MainActivity : Activity() {
         var lastSportsFocus: java.lang.ref.WeakReference<View>? = null
         root.viewTreeObserver.addOnGlobalLayoutListener { syncFailure() }
         root.viewTreeObserver.addOnGlobalFocusChangeListener { _, next ->
+            if (next != null && ::remoteHint.isInitialized && guideVisible) {
+                if (fastScrollOwner?.hasFocus() == false) clearFastScroll()
+                // The two lists also update the hint after resolving their new row.
+                if (!list.hasFocus() && !sidebar.hasFocus()) updateGuideHint()
+            }
             val waiting = pendingFocusList
             if (waiting != null && next != null && generateSequence(next) { it.parent as? View }.none { it === waiting }) {
                 ++focusEpoch; pendingFocusList = null
@@ -1369,7 +1376,7 @@ class MainActivity : Activity() {
         searchButton = navigationRail.search; settingsButton = navigationRail.settings; guideMode = navigationRail.guide
         sportsMode = navigationRail.sports; libraryButton = navigationRail.library; updateBadge = navigationRail.badge
         val navigation = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 0, dp(12), 0); tag = "category-column" }; categoryColumn = navigation
-        categoryHeading = text("CATEGORIES", 9f).apply { setTextColor(0xFF929FAF.toInt()); letterSpacing = .12f; setPadding(dp(10), dp(3), 0, dp(7)) }
+        categoryHeading = text("CATEGORIES", 9f).apply { setTextColor(0xFFBAC6D4.toInt()); letterSpacing = .12f; setPadding(dp(10), dp(5), 0, dp(5)) }
         navigation.addView(categoryHeading)
         sidebar = RecyclerView(this).apply { layoutManager = TvFocus.Layout(this@MainActivity); preserveFocusAfterLayout = false; itemAnimator = null; setHasFixedSize(true); overScrollMode = View.OVER_SCROLL_NEVER; tag = "guide-categories" }
         sidebarAdapter = SidebarAdapter(this, { selectGuideCategory(it, enter = true) }, {
@@ -1377,7 +1384,7 @@ class MainActivity : Activity() {
             focusChannel()
         }, { openNavigation() }, { if (localOnly) localTab.requestFocus() else allChannelsTab.requestFocus() }, ::focusCategoryAt, ::highlightGuideCategory)
         sidebarAdapter.fastScroll = { store.guideFastScroll }
-        sidebarAdapter.held = { position, section -> showFastScrollLabel(HeldScroll.position(position, sidebarAdapter.itemCount) + "\n" + section.title) }
+        sidebarAdapter.held = { position, section -> showFastScrollLabel(sidebar, HeldScroll.position(position, sidebarAdapter.itemCount) + "\n" + section.title) }
         sidebar.adapter = sidebarAdapter
         navigation.addView(sidebar, LinearLayout.LayoutParams(-1, 0, 1f))
         body.addView(navigation, LinearLayout.LayoutParams(dp(160), -1))
@@ -1402,7 +1409,10 @@ class MainActivity : Activity() {
         headerSurface.addView(headerInfo, FrameLayout.LayoutParams(-1, -1))
         content.addView(headerSurface, LinearLayout.LayoutParams(-1, dp(188)))
         timeline = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        filterInfo = text("", 11f).apply { setTextColor(Color.LTGRAY); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
+        filterInfo = text("", 11f).apply {
+            setTextColor(Color.LTGRAY); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+            gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8), 0, dp(8), 0)
+        }
         timeline.addView(filterInfo, LinearLayout.LayoutParams(0, dp(30), 1f))
         val earlier = button("‹") { moveTime(focused ?: current, -1) }.apply { contentDescription = "Earlier on this channel"; tag = "guide-earlier" }
         nowButton = button("Now") { resetTime() }.apply { tag = "guide-now"; contentDescription = "Return this channel to live guide" }
@@ -1422,7 +1432,7 @@ class MainActivity : Activity() {
         list = RecyclerView(this).apply { layoutManager = TvFocus.Layout(this@MainActivity); preserveFocusAfterLayout = false; itemAnimator = null; clipToPadding = false; overScrollMode = View.OVER_SCROLL_NEVER; tag = "channel-guide" }
         adapter = GuideAdapter(this, logos, { owner(it) }, { guide }, { favorites }, { guideTimeline.start(it.id) },
             { guideSearch.hideKeyboard(); if (::multiview.isInitialized && multiview.browsing) startMultiview(it) else {
-                val playing = it.id == current?.id && hasPlayedChannel && player.playerError == null
+                val playing = playingInGuide(it)
                 if (!playing) tune(it)
                 if (store.guideOpenFullscreen || playing) showGuide(false)
             } }, { channel ->
@@ -1504,8 +1514,12 @@ class MainActivity : Activity() {
         sportsPanel.watchReplay = ::playSportsReplay
         sportsPanel.presentationChanged = { if (guideVisible && sportsVisible) layoutGuideSurface() }
         content.addView(sportsPanel, LinearLayout.LayoutParams(-1, 0, 1f))
-        remoteHint = text("← Earlier / categories    → Later on this channel    Back Live now    Left categories, then Left main controls    Hold OK Favorite", 10f).apply { setTextColor(Color.LTGRAY); setPadding(0, dp(6), 0, 0) }
-        content.addView(remoteHint)
+        remoteHint = text("", 10f).apply {
+            tag = "guide-remote-hint"; setTextColor(Color.LTGRAY)
+            maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(dp(8), dp(2), dp(8), dp(2))
+        }
+        content.addView(remoteHint, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(2) })
         previewCaption = text("Select a channel", 10f).apply { setBackgroundColor(0xCC0B1018.toInt()); setPadding(dp(6), dp(2), dp(6), dp(2)); tag = "preview-caption"; isFocusableInTouchMode = true; isClickable = true; setOnClickListener { if (current != null) showGuide(false) }; setOnFocusChangeListener { _, focused -> setTextColor(if (focused) GuideTheme.focusText else Color.WHITE); setBackgroundColor(if (focused) GuideTheme.current.accent else 0xCC0B1018.toInt()) }; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
         root.addView(previewCaption, FrameLayout.LayoutParams(dp(320), dp(20), Gravity.TOP or Gravity.END).apply { topMargin = dp(178); marginEnd = dp(18) })
         nowPlaying = NowPlayingBanner(this)
@@ -1863,16 +1877,22 @@ class MainActivity : Activity() {
     private var lastGuideRepeat = -1L
     private var guideHoldStart = 0L
     private var fastScrollLabel: TextView? = null
-    private val hideFastScroll = Runnable { fastScrollLabel?.visibility = View.GONE }
+    private var fastScrollOwner: RecyclerView? = null
+    private val hideFastScroll = Runnable { fastScrollLabel?.visibility = View.GONE; fastScrollOwner = null }
+    private fun clearFastScroll() {
+        handler.removeCallbacks(hideFastScroll)
+        hideFastScroll.run()
+    }
     /**
      * While Up or Down is held in the guide, a large label that stays still says where the cursor is (issue #14): the
      * rows race past faster than a TV can draw text sharply.
      */
     private fun showFastScroll(position: Int) {
         val channel = adapter.channels.getOrNull(position) ?: return
-        showFastScrollLabel(HeldScroll.position(position, adapter.channels.size) + "\n" + channel.name)
+        showFastScrollLabel(list, HeldScroll.position(position, adapter.channels.size) + "\n" + channel.name)
     }
-    private fun showFastScrollLabel(text: String) {
+    private fun showFastScrollLabel(owner: RecyclerView, text: String) {
+        fastScrollOwner = owner
         val label = fastScrollLabel ?: TextView(this).apply {
             tag = "guide-fast-scroll"; textSize = 26f; typeface = AppFont.face(true); setTextColor(Color.WHITE); gravity = Gravity.CENTER
             maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(dp(22), dp(14), dp(22), dp(14))
@@ -1949,6 +1969,7 @@ class MainActivity : Activity() {
     private fun highlightGuideCategory(section: GuideSection, hasFocus: Boolean) {
         if (!hasFocus) { if (pendingCategory?.key == section.key) cancelCategoryPreview(); return }
         cancelCategoryPreview()
+        updateGuideHint()
         // Playlist headers expand/collapse only on OK; browsing never changes playback.
         if (store.guideAutoCategories && !section.header) { pendingCategory = section; handler.postDelayed(previewCategory, 140) }
     }
@@ -2900,8 +2921,7 @@ class MainActivity : Activity() {
         list.isVisible = !sportsVisible
         guideTabs.isVisible = !sportsVisible
         remoteHint.isVisible = !sportsVisible || sportsCalendar?.opened != true
-        remoteHint.text = if (sportsVisible) "OK Watch    Hold OK More options (on a league: add it)    ↑ Filters    Hold Back Full screen"
-            else "OK Watch    Hold OK Favorite    ← Categories    → Later    Hold Back Full screen"
+        updateGuideHint()
         if (sportsVisible) {
             emptyInfo.visibility = View.GONE
             scheduleSports()
@@ -2967,7 +2987,39 @@ class MainActivity : Activity() {
             } }
         }
     }
-    private fun updateTimes() { times.invalidate(); nowButton.isSelected = guideTimeline.ahead((focused ?: current)?.id) }
+    private fun playingInGuide(channel: Channel) =
+        channel.id == current?.id && hasPlayedChannel && player.playerError == null
+
+    private fun updateGuideHint() {
+        if (!::remoteHint.isInitialized || !guideVisible) return
+        val hint = when {
+            sportsVisible -> "OK Watch    Hold OK Options or add league    ↑ Filters    Hold Back Full screen"
+            sidebar.hasFocus() -> {
+                if (sidebarAdapter.focusedSection()?.header == true) "OK Expand or collapse    → Channels    ← Menu    Back Menu"
+                else "OK Open    → Channels    ← Menu    Back Menu"
+            }
+            timeline.hasFocus() -> "OK Change time    ↓ Channels    ↑ Filters    Back Channels"
+            navigationRail.hasFocus() -> if (current == null) "OK Open    → Guide" else "OK Open    → Guide    Back Full screen"
+            guideTabs.hasFocus() -> "OK Open    ↓ Channels    ↑ Menu"
+            adapter.itemCount == 0 -> "← Categories    Back Return"
+            else -> {
+                val action = when {
+                    ::multiview.isInitialized && multiview.browsing -> "Add channel"
+                    store.guideOpenFullscreen -> "Watch live"
+                    (focused ?: current)?.let(::playingInGuide) == true -> "Full screen"
+                    else -> "Preview"
+                }
+                if (nowButton.isSelected) "OK $action    Hold OK Favorite    ← Categories    → Later    Hold Back Full screen"
+                else "OK $action    Hold OK Favorite    ← Earlier    → Later    Back Now"
+            }
+        }
+        if (remoteHint.text != hint) remoteHint.text = hint
+    }
+    private fun updateTimes() {
+        times.invalidate()
+        nowButton.isSelected = !guideTimeline.ahead((focused ?: current)?.id)
+        updateGuideHint()
+    }
     private fun showGuide(show: Boolean) {
         // Anything that brings the guide back ends the way back to an earlier search.
         if (show) { searchReturn = null; quickGameStep = null }
@@ -2980,6 +3032,7 @@ class MainActivity : Activity() {
         if (show && retryPanel.isVisible && !library.opened) { retryPanel.visibility = View.GONE; failedBehindPage = true; retryReturnFocus = null }
         if (!show && ::searchPanel.isInitialized && searchPanel.isVisible) { searchPanel.dismiss(); playlistSearch.pause() }
         if (!show) {
+            clearFastScroll()
             handler.removeCallbacks(settledGuideHeader)
             lastGuideRepeat = -1L
             guideSearch.hideKeyboard(); if (::voiceInput.isInitialized) voiceInput.stop(); voiceSearchPending = false }
@@ -2989,6 +3042,7 @@ class MainActivity : Activity() {
             cancelSportsExtras(names = false)
         }
         guideVisible = show; guidePanel.visibility = if (show) View.VISIBLE else View.GONE
+        if (show) updateTimes()
         // Sports on screen does its own searching; the background pass makes way however Sports was reached.
         if (show && sportsVisible) stopSportsBackground()
         sportsIndexWanted = false
@@ -5332,6 +5386,10 @@ class MainActivity : Activity() {
         configureAppearance()
 
         guidePanel.background = GuideTheme.guideBackground(store.guideOpacity, guideSolid)
+        // Protect small labels over even a white video frame. Keep the viewer's panel opacity.
+        val bar = GuideTheme.panelTint(GuideTheme.current.background, maxLuminance = .025f) or 0xE8000000.toInt()
+        timeline.setBackgroundColor(bar); times.setBackgroundColor(bar)
+        categoryHeading.setBackgroundColor(bar); remoteHint.setBackgroundColor(bar)
         fun visit(view: View) {
             if (view is Button) { view.background = GuideTheme.background(resources.displayMetrics.density, Color.rgb(30, 30, 30), marker = true); view.setTextColor(GuideTheme.ink()) }
             else if (view is ImageButton) view.background = GuideTheme.background(resources.displayMetrics.density)

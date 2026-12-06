@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.76.8 — 2026-12-06
+
+- Guide listings, categories, times and remote hints stay readable over bright video. Short programmes keep their titles, the live marker leaves the text clear and channels without logos show their remote number.
+- Now marks the live window. Remote hints follow the selected channel, time and preview setting. Leaving a list clears its scrolling label immediately.
+- Guide rows reuse visible listings and backgrounds. Moving through long category lists skips repeated scans, and changing the theme updates category focus colors.
+
 ## 0.76.7 — 2026-12-06
 
 - Sports and episode calendars mark the day shown in the list, keep today distinct and stop at the last week when holding Down. Switching months updates the list immediately.

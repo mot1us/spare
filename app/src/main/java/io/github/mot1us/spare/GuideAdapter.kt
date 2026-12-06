@@ -61,9 +61,15 @@ class GuideAdapter(
     override fun getItemCount() = channels.size
     override fun getItemId(position: Int) = channels[position].rowId
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder = Holder(Row(context))
-    override fun onBindViewHolder(holder: Holder, position: Int) { holder.row.channel = channels[position]; holder.row.appearance(); if (holder.row.hasFocus()) focus(channels[position]) }
+    override fun onBindViewHolder(holder: Holder, position: Int) {
+        val channel = channels[position]
+        holder.row.channel = channel
+        holder.row.number = if (rowDetails == null && channel.logo.isBlank()) (position + 1).toString() else ""
+        holder.row.appearance()
+        if (holder.row.hasFocus()) focus(channel)
+    }
     class Holder(val row: Row) : RecyclerView.ViewHolder(row)
-    private data class Span(val x1: Float, val x2: Float, val label: String?)
+    private data class Span(val x1: Float, val x2: Float, val label: String?, val programme: Programme)
     private data class ProgrammeLabels(
         val programmes: List<Programme>, val start: Long, val width: Int, val formats: GuideClock.Formats?,
         val clock24: Boolean, val startLabel: String?, val spans: List<Span>,
@@ -75,7 +81,11 @@ class GuideAdapter(
         private var logoHttp = false
         var channel: Channel? = null
             set(value) { if (field?.logo != value?.logo) logoBitmap = null; field = value }
+        internal var number = ""
         private val rowDensity = resources.displayMetrics.density
+        private var appliedTheme: List<Any>? = null
+        private var appliedFont = ""
+        private val numberPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val logoBounds = RectF()
         private val logoPaint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG or android.graphics.Paint.ANTI_ALIAS_FLAG)
@@ -91,6 +101,7 @@ class GuideAdapter(
         private var labelName = ""
         private var labelBadges = -1
         private var channelLabel = ""
+        private var describedNumber = ""
         private var describedName = ""
         private var describedTitle = ""
         private var describedDetail: String? = null
@@ -108,6 +119,14 @@ class GuideAdapter(
         }
         /** Theme editing redraws the same focused row instead of replacing its holder. */
         fun appearance() {
+            val signature = GuideTheme.signature
+            if (appliedTheme == signature && appliedFont == AppFont.name) {
+                // The channel and programme caches check their own data on draw.
+                invalidate()
+                return
+            }
+            appliedTheme = signature
+            appliedFont = AppFont.name
             val height = (GuideTheme.rowHeightDp * rowDensity).toInt()
             val gap = (GuideTheme.rowGapDp * rowDensity).toInt()
             val params = layoutParams as RecyclerView.LayoutParams
@@ -115,11 +134,12 @@ class GuideAdapter(
                 params.height = height; params.bottomMargin = gap; layoutParams = params
             }
             regularFace = AppFont.face(); titleFace = AppFont.face(true)
+            numberPaint.typeface = titleFace
             textSizePx = 11.5f * rowDensity * GuideTheme.textScale
             smallTextSizePx = 8.5f * rowDensity * GuideTheme.textScale
             text.textSize = textSizePx
             programmeLabels = null; detailLabels = null; labelBadges = -1
-            background = GuideTheme.background(rowDensity, 0x77303943)
+            background = if (rowDetails == null) GuideTheme.guideRow(rowDensity) else GuideTheme.background(rowDensity, 0x77303943)
             invalidate()
         }
         override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
@@ -168,6 +188,11 @@ class GuideAdapter(
                 val w = logo.width * ratio; val h = logo.height * ratio
                 logoBounds.set(6 * rowDensity + (size - w) / 2, (height - h) / 2, 6 * rowDensity + (size + w) / 2, (height + h) / 2)
                 canvas.drawBitmap(logo, null, logoBounds, logoPaint)
+            } else if (number.isNotEmpty()) {
+                // A missing logo leaves room for the same number used by the remote.
+                numberPaint.color = ink
+                numberPaint.textSize = minOf(10f * GuideTheme.textScale, 50f / number.length) * rowDensity
+                canvas.drawText(number, 21 * rowDensity, height / 2f + numberPaint.textSize * .35f, numberPaint)
             }
             val ahead = start > GuideTimeline.live(now)
             val details = rowDetails?.invoke(channel)
@@ -215,22 +240,28 @@ class GuideAdapter(
             val duration = GUIDE_WINDOW_MS
             val available = width - leftWidth
             val grid = GuideTheme.style == "Grid" || GuideTheme.style == "Nostalgia"
-            canvas.withClip(leftWidth, 0f, width.toFloat(), height.toFloat()) {
             val spans = labels!!.spans
-            if (spans.isEmpty()) canvas.drawText("No programme information", leftWidth + 12 * rowDensity, base, text)
-            spans.forEach { (x1, x2, label) ->
+            canvas.withClip(leftWidth, 0f, width.toFloat(), height.toFloat()) {
+                if (spans.isEmpty()) canvas.drawText("No programme information", leftWidth + 12 * rowDensity, base, text)
                 paint.color = if (hasFocus()) Color.LTGRAY else Color.rgb(56, 56, 56)
-                canvas.drawLine(x1, if (grid) 0f else 6 * rowDensity, x1, if (grid) height.toFloat() else height - 6 * rowDensity, paint)
-                if (grid) canvas.drawLine(x1, height - rowDensity, x2, height - rowDensity, paint)
-                if (label != null) canvas.drawText(label, x1 + 8 * rowDensity, base, text)
+                paint.strokeWidth = rowDensity
+                spans.forEach { (x1, x2, label) ->
+                    canvas.drawLine(x1, if (grid) 0f else 6 * rowDensity, x1, if (grid) height.toFloat() else height - 6 * rowDensity, paint)
+                    if (grid) canvas.drawLine(x1, height - rowDensity, x2, height - rowDensity, paint)
+                    if (label != null) canvas.drawText(label, x1 + 8 * rowDensity, base, text)
+                }
+                if (now in start..start + duration) {
+                    val x = leftWidth + (now - start).toFloat() / duration * available
+                    val tick = minOf(6 * rowDensity, (height - 1.35f * textSizePx) / 2)
+                    paint.color = ink; paint.strokeWidth = 1.5f * rowDensity
+                    canvas.drawLine(x, 0f, x, tick, paint)
+                    canvas.drawLine(x, height - tick, x, height.toFloat(), paint)
+                }
             }
-            if (now in start..start + duration) {
-                val x = leftWidth + (now - start).toFloat() / duration * available
-                paint.color = ink; paint.strokeWidth = rowDensity
-                canvas.drawLine(x, 0f, x, height.toFloat(), paint)
-            }
-            }
-            describe(channel.name, snapshot.at(channel, maxOf(now, start))?.title ?: "No programme information",
+            // Keep the full title for accessibility without rescanning days of offscreen listings.
+            val at = maxOf(now, start)
+            val current = spans.firstOrNull { it.programme.start <= at && at < it.programme.end }
+            describe(channel.name, current?.programme?.title ?: "No programme information",
                 favorite = favorite, archiveDays = channel.catchupDays.takeIf { archive })
         }
 
@@ -253,10 +284,15 @@ class GuideAdapter(
                     val x1 = leftWidth + (maxOf(programme.start, start) - start).toFloat() / duration * available
                     val x2 = leftWidth + (minOf(programme.end, start + duration) - start).toFloat() / duration * available
                     val label = if (x2 - x1 > 20 * rowDensity) {
-                        val title = if (formats == null) programme.title else "${formats.time(programme.start, clock24)} · ${programme.title}"
-                        ellipsize(title, x2 - x1 - 16 * rowDensity)
+                        val space = x2 - x1 - 16 * rowDensity
+                        val clock = formats?.let { it.time(programme.start, clock24) + " · " }
+                        // The ruler already gives the time. Never let a repeated clock crowd out the title.
+                        val title = if (clock != null && space >= text.measureText(clock) + minOf(5 * textSizePx, text.measureText(programme.title))) {
+                            clock + programme.title
+                        } else programme.title
+                        ellipsize(title, space)
                     } else null
-                    add(Span(x1, x2, label))
+                    add(Span(x1, x2, label, programme))
                 }
             }
             return ProgrammeLabels(programmes, start, width, formats, clock24, formats?.time(start, clock24), spans).also { programmeLabels = it }
@@ -271,12 +307,12 @@ class GuideAdapter(
         }
 
         private fun describe(name: String, title: String, detail: String? = null, favorite: Boolean = false, archiveDays: Int? = null) {
-            if (describedName == name && describedTitle == title && describedDetail == detail &&
+            if (describedNumber == number && describedName == name && describedTitle == title && describedDetail == detail &&
                 describedFavorite == favorite && describedArchiveDays == archiveDays) return
-            describedName = name; describedTitle = title; describedDetail = detail
+            describedNumber = number; describedName = name; describedTitle = title; describedDetail = detail
             describedFavorite = favorite; describedArchiveDays = archiveDays
             contentDescription = if (detail != null) "$name. $title. $detail" else
-                "$name. $title" + (if (favorite) ". Favorite" else "") + (archiveDays?.let { ". Catch-up: $it days" }.orEmpty())
+                (if (number.isEmpty()) "" else "Channel $number. ") + "$name. $title" + (if (favorite) ". Favorite" else "") + (archiveDays?.let { ". Catch-up: $it days" }.orEmpty())
         }
     }
     companion object {

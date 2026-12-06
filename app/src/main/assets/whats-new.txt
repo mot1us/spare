@@ -3,6 +3,11 @@
 # "New: …" for something added, "Fixed: …" for a bug fix. Plain words, no technical detail.
 # scripts/version.py fails if the current version has no entry here.
 
+## 0.76.8
+Fixed: Guide titles and times are easier to read over bright video.
+Fixed: Remote hints follow your place in the Guide and show when OK opens a preview.
+New: Channels without a logo show the number you can type on the remote.
+
 ## 0.76.7
 Fixed: Sports and episode calendars keep the date marked while you browse the list.
 Fixed: Back from a show returns to the same episode and day.

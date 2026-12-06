@@ -3700,6 +3700,281 @@ class SpareDeviceTest {
         }
     }
 
+    private fun withGuideHints(preview: Boolean = false, check: (ActivityScenario<MainActivity>) -> Unit) {
+        FixtureServer(longVideo = true).use { server ->
+            val source = Source(name = "Remote fixture", kind = "m3u", url = "${server.base}/playlist.m3u", allowHttp = true)
+            val channels = (1..18).map { Channel("key-$it", "International Channel $it HD · North America", "News", "${server.base}/channel1.mp4") }
+            val slot = GuideTimeline.live(System.currentTimeMillis())
+            val listings = channels.associate { channel -> channel.id to List(14) { i ->
+                Programme(channel.id, "Edition $i · Around the world", slot + i * GuideTimeline.SLOT, slot + (i + 1) * GuideTimeline.SLOT, "Headlines and local weather.")
+            } }
+            store.saveSources(listOf(source)); store.active = source.id
+            store.cache(source, Guide(channels, listings)); store.markPlaylistRefreshed(source); store.markFullEpgAttempted(source)
+            store.setLast(source, channels.first()); store.guideTextScale = 120; store.smallPreview = preview
+            store.guideOpenFullscreen = !preview; store.guideOpacity = SecureStore.DEFAULT_GUIDE_OPACITY
+            try { ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+                waitFor(scenario) { find<PlayerView>(it.window.decorView)?.player?.let { player -> player.repeatMode = Player.REPEAT_MODE_ONE; player.isPlaying } == true }
+                device.pressBack()
+                waitFor(scenario) { (channelList(it)?.findFocus() as? GuideAdapter.Row)?.channel?.id == "key-1" }
+                check(scenario)
+            } } finally {
+                store.guideTextScale = 100; store.guideOpacity = -1; store.customAccent = 0; store.customBackground = -1
+                store.smallPreview = false; store.guideOpenFullscreen = true; store.saveSources(emptyList()); store.removeCache(source)
+            }
+        }
+    }
+
+    private fun guideHint(activity: MainActivity) = activity.window.decorView.findViewWithTag<TextView>("guide-remote-hint")
+
+    @Test fun guideHintAndTimeScaleStayLegibleOverWhiteVideo() = withGuideHints { scenario ->
+        device.waitForIdle(); device.takeScreenshot(File(context.getExternalFilesDir(null), "guide-keys.png"))
+        scenario.onActivity { a ->
+            val panel = MainActivity::class.java.getDeclaredField("guidePanel").apply { isAccessible = true }.get(a) as View
+            val ruler = find<TimeRuler>(a.window.decorView)!!
+            val hint = guideHint(a)
+            val white = Bitmap.createBitmap(80, 2, Bitmap.Config.ARGB_8888)
+            try {
+                fun contrast(view: View, ink: Int): Double {
+                    white.eraseColor(Color.WHITE)
+                    for (layer in listOfNotNull(panel.background, view.background)) {
+                        layer.constantState!!.newDrawable().mutate().apply { setBounds(0, 0, white.width, white.height); draw(Canvas(white)) }
+                    }
+                    return listOf(0, white.width - 1).minOf { androidx.core.graphics.ColorUtils.calculateContrast(ink, white.getPixel(it, 0)) }
+                }
+                fun checkSurface() {
+                    val help = contrast(hint, hint.currentTextColor)
+                    val clock = contrast(ruler, Color.LTGRAY)
+                    android.util.Log.i("SpareTest", "Guide keys over white: opacity=${store.guideOpacity}, hint=$help, clock=$clock")
+                    assertTrue("White video at ${store.guideOpacity}%: hint=$help clock=$clock", minOf(help, clock) >= 4.5)
+                    assertTrue(hint.isShown && hint.lineCount == 1 && hint.layout.getEllipsisCount(0) == 0)
+                    val alpha = (panel.background as android.graphics.drawable.GradientDrawable).colors!!.first() ushr 24
+                    assertEquals("The guide keeps the viewer's opacity", store.guideOpacity * 255 / 100, alpha)
+                }
+                checkSurface()
+                store.customBackground = 0xffffff; store.guideOpacity = 0
+                MainActivity::class.java.getDeclaredMethod("applyTheme").apply { isAccessible = true }.invoke(a)
+                checkSurface()
+                assertTrue(find<PlayerView>(a.window.decorView)!!.player!!.isPlaying)
+            } finally { white.recycle() }
+        }
+    }
+
+    @Test fun guideRowsRemainReadableAgainstABrightFrame() = withGuideHints { scenario ->
+        scenario.onActivity { a ->
+            val sidebar = a.window.decorView.findViewWithTag<RecyclerView>("guide-categories")
+            val selected = sidebar.getChildAt(0) as TextView
+            val other = sidebar.getChildAt(1) as TextView
+            val channel = channelList(a)!!.getChildAt(1)
+            assertTrue(selected.isSelected && !other.isSelected && !channel.hasFocus())
+            val frame = Bitmap.createBitmap(240, 70, Bitmap.Config.ARGB_8888)
+            try {
+                for (opacity in listOf(50, 0)) {
+                    fun contrast(view: View, ink: Int): Double {
+                        frame.eraseColor(Color.WHITE)
+                        val canvas = Canvas(frame)
+                        val layer = view.background.constantState!!.newDrawable().mutate()
+                        layer.state = view.drawableState
+                        layer.jumpToCurrentState()
+                        for (background in listOf(GuideTheme.guideBackground(opacity), layer)) {
+                            background.setBounds(0, 0, frame.width, frame.height)
+                            background.draw(canvas)
+                        }
+                        return androidx.core.graphics.ColorUtils.calculateContrast(ink, frame.getPixel(120, 35))
+                    }
+                    val ratios = listOf(contrast(selected, selected.currentTextColor), contrast(other, other.currentTextColor), contrast(channel, Color.WHITE))
+                    android.util.Log.i("SpareTest", "Guide over white: opacity=$opacity, selected, category, channel=$ratios")
+                    assertTrue("White frame, opacity $opacity, selected, category, channel=$ratios", ratios.min() >= 4.5)
+                }
+            } finally { frame.recycle() }
+        }
+    }
+
+    @Test fun guideHintsFollowTheChannelTimeAndCategoryWithoutRetuning() = withGuideHints(preview = true) { scenario ->
+        var player: Player? = null
+        scenario.onActivity { player = find<PlayerView>(it.window.decorView)!!.player }
+        device.pressDPadRight()
+        device.waitForIdle(); device.takeScreenshot(File(context.getExternalFilesDir(null), "guide-keys-later.png"))
+        fun checkHint(vararg words: String) = scenario.onActivity { a ->
+            val hint = guideHint(a)
+            assertTrue("Expected ${words.toList()} in ${hint.text}", words.all { hint.text.contains(it, ignoreCase = true) })
+            assertTrue("Truncated Guide hint: ${hint.text}", hint.lineCount == 1 && hint.layout.getEllipsisCount(0) == 0)
+        }
+        checkHint("Earlier", "Back", "Now")
+        scenario.onActivity { assertFalse("Now is not the selected window", it.window.decorView.findViewWithTag<View>("guide-now").isSelected) }
+        device.pressDPadDown(); checkHint("Preview", "Categories")
+        device.pressDPadUp(); checkHint("Earlier", "Now")
+        device.pressBack(); checkHint("Full screen", "Categories")
+        scenario.onActivity { assertTrue(it.window.decorView.findViewWithTag<View>("guide-now").isSelected) }
+        device.pressDPadLeft(); waitFor(scenario) { it.window.decorView.findViewWithTag<View>("guide-categories").hasFocus() }
+        checkHint("Menu", "Channels")
+        device.pressDPadRight(); waitFor(scenario) { channelList(it)?.hasFocus() == true }
+        scenario.onActivity { a ->
+            assertSame(player, find<PlayerView>(a.window.decorView)!!.player)
+            assertTrue(player!!.isPlaying)
+            assertTrue(a.window.decorView.findViewWithTag<View>("preview-caption").isShown)
+        }
+    }
+
+    @Test fun heldChannelLabelDisappearsAsSoonAsTheViewerLeavesTheList() = withGuideHints { scenario ->
+        scenario.onActivity { a ->
+            val list = channelList(a)!!
+            val down = KeyEvent.KEYCODE_DPAD_DOWN
+            repeat(2) { (list.findFocus() as GuideAdapter.Row).onKeyDown(down, KeyEvent(0, 0, KeyEvent.ACTION_DOWN, down, it)) }
+            val label = a.window.decorView.findViewWithTag<TextView>("guide-fast-scroll")
+            assertTrue(label.isShown)
+            a.window.decorView.findViewWithTag<View>("guide-now").requestFocus()
+            assertFalse("The channel position covered the time controls after leaving the list", label.isShown)
+        }
+    }
+
+    @Test fun changingTheGuideAccentAlsoChangesTheCategoryFocusInk() = withGuideHints { scenario ->
+        device.pressDPadLeft()
+        waitFor(scenario) { it.window.decorView.findViewWithTag<View>("guide-categories").hasFocus() }
+        scenario.onActivity { a ->
+            store.customAccent = Color.rgb(20, 28, 48)
+            MainActivity::class.java.getDeclaredMethod("applyTheme").apply { isAccessible = true }.invoke(a)
+        }
+        device.waitForIdle()
+        scenario.onActivity { a ->
+            val category = a.window.decorView.findViewWithTag<View>("guide-categories").findFocus() as TextView
+            val ratio = androidx.core.graphics.ColorUtils.calculateContrast(category.currentTextColor, GuideTheme.current.accent)
+            assertTrue("Category contrast after a theme change was $ratio", ratio >= 4.5)
+            assertTrue(category.isSelected)
+        }
+    }
+
+    @Test fun movingAtTheEndOfALongCategoryListDoesNotReadEveryCategory() {
+        instrumentation.runOnMainSync {
+            val groups = List(2000) { GuideSection("Group $it", "group:$it") }
+            var reads = 0; var destination = -1
+            val adapter = SidebarAdapter(context, {}, {}, {}, {}, { destination = it })
+            adapter.submit(object : AbstractList<GuideSection>() {
+                override val size get() = groups.size
+                override fun get(index: Int): GuideSection { reads++; return groups[index] }
+            })
+            val holder = adapter.createViewHolder(RecyclerView(context), 0)
+            adapter.onBindViewHolder(holder, groups.lastIndex)
+            reads = 0
+            repeat(10) { holder.label.onKeyDown(KeyEvent.KEYCODE_DPAD_UP, KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_UP)) }
+            assertEquals(groups.lastIndex - 1, destination)
+            android.util.Log.i("SpareTest", "Guide sidebar: ten Up events read $reads category items")
+            assertTrue("Ten Up events read $reads categories", reads <= 10)
+        }
+    }
+
+    @Test fun warmGuideRowsReuseVisibleProgrammeLabelsAndTheirBackground() {
+        instrumentation.runOnMainSync {
+            val channel = Channel("fixture", "Guide fixture", "News", "")
+            val start = System.currentTimeMillis() - 60_000L
+            val schedule = (-480..6).map { Programme(channel.id, "Programme $it", start + it * GuideTimeline.SLOT, start + (it + 1) * GuideTimeline.SLOT) }
+            var reads = 0
+            val counted = object : AbstractList<Programme>() {
+                override val size get() = schedule.size
+                override fun get(index: Int): Programme { reads++; return schedule[index] }
+            }
+            var guide = Guide(listOf(channel), mapOf(channel.id to counted))
+            val images = LogoLoader()
+            val target = Bitmap.createBitmap(1300, 72, Bitmap.Config.ARGB_8888)
+            try {
+                val canvas = Canvas(target)
+                var window = start
+                val adapter = GuideAdapter(context, images, { null }, { guide }, { emptySet() }, { window }, {}, {}, {}, { _, _ -> }, {}, { _, _, _ -> })
+                adapter.submit(guide.channels)
+                val holder = adapter.createViewHolder(RecyclerView(context), 0)
+                val row = holder.row
+                adapter.onBindViewHolder(holder, 0); row.layout(0, 0, target.width, target.height); row.draw(canvas)
+                assertTrue(row.contentDescription.contains("Programme 0"))
+                val cold = reads; reads = 0
+                repeat(10) { row.draw(canvas) }
+                val warm = reads
+                var replaced = 0
+                repeat(10) {
+                    val before = row.background
+                    adapter.onBindViewHolder(holder, 0)
+                    if (before !== row.background) replaced++
+                }
+                android.util.Log.i("SpareTest", "Guide row: cold=$cold, ten warm draws=$warm, backgrounds replaced=$replaced")
+                assertTrue("cold=$cold, ten warm draws=$warm, backgrounds replaced=$replaced", cold <= schedule.size && warm == 0 && replaced == 0)
+                window += GuideTimeline.SLOT; row.draw(canvas)
+                assertTrue(row.contentDescription.contains("Programme 1"))
+                guide = Guide(listOf(channel), mapOf(channel.id to listOf(Programme(channel.id, "Changed", start, start + GuideTimeline.SLOT * 2))))
+                row.draw(canvas)
+                assertTrue("Updated listings invalidate warm labels", row.contentDescription.contains("Changed"))
+                assertTrue("Missing logos show the remote number", row.contentDescription.startsWith("Channel 1. "))
+                adapter.submit(listOf(channel.copy(id = "other"), channel))
+                adapter.onBindViewHolder(holder, 1); row.draw(canvas)
+                assertTrue("Reordering updates the number", row.contentDescription.startsWith("Channel 2. "))
+            } finally { target.recycle(); images.close() }
+        }
+    }
+
+    @Test fun shortFutureCellsShowDifferentTitlesInsteadOfJustTheSameClock() {
+        instrumentation.runOnMainSync {
+            val channel = Channel("short", "Guide fixture", "News", "")
+            val start = GuideTimeline.live(System.currentTimeMillis()) + 2 * GuideTimeline.SLOT
+            fun guide(name: String) = Guide(listOf(channel), mapOf(channel.id to listOf(Programme(channel.id, name, start, start + GuideTimeline.SLOT))))
+            var snapshot = guide("Sports")
+            val images = LogoLoader()
+            val density = context.resources.displayMetrics.density
+            val width = ((GuideAdapter.CHANNEL_WIDTH_DP + 348) * density).toInt()
+            val bitmap = Bitmap.createBitmap(width, (32 * density).toInt(), Bitmap.Config.ARGB_8888)
+            val saved = GuideClock.use24Hour
+            try {
+                GuideClock.use24Hour = false
+                val adapter = GuideAdapter(context, images, { null }, { snapshot }, { emptySet() }, { start }, {}, {}, {}, { _, _ -> }, {}, { _, _, _ -> })
+                adapter.submit(snapshot.channels)
+                val holder = adapter.createViewHolder(RecyclerView(context), 0)
+                adapter.onBindViewHolder(holder, 0); holder.row.layout(0, 0, width, bitmap.height)
+                fun cell(): IntArray {
+                    bitmap.eraseColor(Color.BLACK); holder.row.draw(Canvas(bitmap))
+                    val w = (58 * density).toInt()
+                    return IntArray(w * bitmap.height).also { bitmap.getPixels(it, 0, w, (GuideAdapter.CHANNEL_WIDTH_DP * density).toInt(), 0, w, bitmap.height) }
+                }
+                val first = cell()
+                snapshot = guide("News")
+                assertFalse("Two different titles produced identical pixels", first.contentEquals(cell()))
+            } finally { GuideClock.use24Hour = saved; bitmap.recycle(); images.close() }
+        }
+    }
+
+    @Test fun theLiveTimeMarkerLeavesTheProgrammeTextBandClear() {
+        instrumentation.runOnMainSync {
+            val start = System.currentTimeMillis() - 90 * 60_000L
+            val channel = Channel("marker", "Guide fixture", "News", "")
+            val guide = Guide(listOf(channel), mapOf(channel.id to listOf(Programme(channel.id, "", start, start + 3 * 3600_000L))))
+            val images = LogoLoader()
+            val density = context.resources.displayMetrics.density
+            val width = ((GuideAdapter.CHANNEL_WIDTH_DP + 540) * density).toInt()
+            val bitmap = Bitmap.createBitmap(width, (32 * density).toInt(), Bitmap.Config.ARGB_8888)
+            try {
+                val adapter = GuideAdapter(context, images, { null }, { guide }, { emptySet() }, { start }, {}, {}, {}, { _, _ -> }, {}, { _, _, _ -> })
+                adapter.submit(guide.channels)
+                val holder = adapter.createViewHolder(RecyclerView(context), 0)
+                adapter.onBindViewHolder(holder, 0); holder.row.layout(0, 0, width, bitmap.height)
+                bitmap.eraseColor(Color.BLACK); holder.row.draw(Canvas(bitmap))
+                val x = ((GuideAdapter.CHANNEL_WIDTH_DP + 270) * density).toInt()
+                fun mark(y: Int) = (x - 4..x + 4).maxOf { Color.red(bitmap.getPixel(it, y)) }
+                assertTrue("Live time should remain visible", mark(2) > 100 && mark(bitmap.height - 3) > 100)
+                assertTrue("Time line crosses the lettering", mark(bitmap.height / 2) < 70)
+            } finally { bitmap.recycle(); images.close() }
+        }
+    }
+
+    @Test fun theGuideTimeRulerReadsOneWindowPerDraw() {
+        instrumentation.runOnMainSync {
+            var reads = 0
+            val start = GuideTimeline.live(System.currentTimeMillis())
+            val ruler = TimeRuler(context) { reads++; start }
+            val target = Bitmap.createBitmap(1300, 48, Bitmap.Config.ARGB_8888)
+            try {
+                ruler.layout(0, 0, target.width, target.height)
+                val canvas = Canvas(target)
+                repeat(10) { ruler.draw(canvas) }
+                assertEquals("Each frame should use one snapshot for all six slots", 10, reads)
+            } finally { target.recycle() }
+        }
+    }
+
     @Test fun guideRepeatsSettleHeaderWithoutDelayingTheFirstPress() {
         FixtureServer().use { server ->
             val source = Source(name = "Guide repeat fixture", kind = "m3u", url = "${server.base}/playlist.m3u", allowHttp = true)

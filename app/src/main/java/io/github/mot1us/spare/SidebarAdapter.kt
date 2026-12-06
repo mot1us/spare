@@ -1,9 +1,6 @@
 package io.github.mot1us.spare
 
 import android.content.Context
-import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
-import android.graphics.drawable.StateListDrawable
 import android.view.KeyEvent
 import android.view.ViewGroup
 import android.widget.TextView
@@ -53,7 +50,7 @@ class SidebarAdapter(private val context: Context, private val select: (GuideSec
         val text = object : TextView(context) {
             override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
                 if (keyCode == KeyEvent.KEYCODE_DPAD_UP || keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
-                    val at = items.indexOfFirst { it.key == tag }
+                    val at = positions[tag as? String] ?: return true
                     val now = android.os.SystemClock.uptimeMillis()
                     if (event.repeatCount == 0) holdStart = now
                     val rows = if (fastScroll() && event.repeatCount > 0) HeldScroll.rows(now - holdStart) else 1
@@ -74,15 +71,17 @@ class SidebarAdapter(private val context: Context, private val select: (GuideSec
         }.apply {
             isFocusable = true; isFocusableInTouchMode = true; isClickable = true; textSize = 12f; gravity = android.view.Gravity.CENTER_VERTICAL
             setPadding((10*d).toInt(), 0, (8*d).toInt(), 0); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
-            setTextColor(android.content.res.ColorStateList(arrayOf(intArrayOf(android.R.attr.state_focused), intArrayOf()), intArrayOf(GuideTheme.focusText, Color.WHITE)))
-            fun shape(color: Int) = GradientDrawable().apply { setColor(color); cornerRadius = 4*d }
-            background = FocusFade().apply { addState(intArrayOf(android.R.attr.state_focused), shape(Color.WHITE)); addState(intArrayOf(android.R.attr.state_selected), shape(0x553F4754)); addState(intArrayOf(), shape(Color.TRANSPARENT)) }
             layoutParams = RecyclerView.LayoutParams(-1, (34*d).toInt()).apply { bottomMargin = (4*d).toInt() }
         }
         return Holder(text)
     }
     override fun onBindViewHolder(holder: Holder, position: Int) {
-        holder.label.background = GuideTheme.background(context.resources.displayMetrics.density)
+        val theme = GuideTheme.signature
+        if (holder.theme != theme) {
+            holder.label.background = GuideTheme.guideRow(context.resources.displayMetrics.density, category = true)
+            holder.label.setTextColor(GuideTheme.ink())
+            holder.theme = theme
+        }
         val item = items[position]
         holder.label.tag = item.key; holder.label.text = item.title; holder.label.contentDescription = item.title
         holder.label.isSelected = item.key == activeKey
@@ -96,5 +95,7 @@ class SidebarAdapter(private val context: Context, private val select: (GuideSec
             holder.label.typeface = AppFont.face(item.key == activeKey || item.header)
         }
     }
-    class Holder(val label: TextView) : RecyclerView.ViewHolder(label)
+    class Holder(val label: TextView) : RecyclerView.ViewHolder(label) {
+        var theme: List<Any>? = null
+    }
 }

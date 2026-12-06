@@ -186,6 +186,10 @@ object GuideTheme {
         setLayerHeight(1, (3 * density).toInt())
         setLayerGravity(1, android.view.Gravity.BOTTOM or android.view.Gravity.FILL_HORIZONTAL); setLayerInset(1, (10 * density).toInt(), 0, (10 * density).toInt(), (3 * density).toInt())
     }
+    /** Keep white text legible on a bright frame, including with the Guide panel fully transparent. */
+    fun guideRow(density: Float, category: Boolean = false) =
+        background(density, idle = 0xAA202832.toInt(), selected = 0xD43F4754.toInt(), marker = category)
+
     /**
      * [marker]: a chosen button shows a short accent line along its bottom edge instead of a tick in its label, so choosing
      * it never changes its width (owner, 2026-11-30).
