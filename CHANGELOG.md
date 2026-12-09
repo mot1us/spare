@@ -1,5 +1,11 @@
 # Spare downloads
 
+## 0.94.1 — 2026-12-09
+
+- Give the highlighted Library poster first priority when artwork is queued. Returning to a catalog preloads the movie you left selected, even if the server moved it.
+- Restore remote focus to that movie when a catalog refresh moves it beyond the visible posters.
+- Start a ready Jellyfin or AIOStreams movie or episode while unrelated catalog reads are still running.
+
 ## 0.94.0 — 2026-12-09
 
 - Recently watched keeps one poster per series. Choose See all for the profile’s movies and individual episodes in viewing order.
