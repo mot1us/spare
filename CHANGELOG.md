@@ -1,5 +1,12 @@
 # Spare downloads
 
+## 0.94.2 — 2026-12-09
+
+- When the player cannot recognize a Jellyfin or AIOStreams file, try the next available copy at the same position. If only one copy remains, give its source a second chance to return video.
+- Identify unrecognized video formats in the playback report and keep the network snapshot when a stall coincides with dropped frames.
+- Keep late reads from a previous live channel out of the new movie’s startup timer so a silent source can recover on schedule.
+- Keep focus on the remembered movie when a refreshed Library row briefly selects its first visible poster.
+
 ## 0.94.1 — 2026-12-09
 
 - Give the highlighted Library poster first priority when artwork is queued. Returning to a catalog preloads the movie you left selected, even if the server moved it.
