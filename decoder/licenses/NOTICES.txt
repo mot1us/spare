@@ -1,0 +1,40 @@
+Spare
+Copyright (c) 2026 mot1us
+MIT License
+https://github.com/mot1us/spare
+
+AndroidX Core, RecyclerView, Leanback Grid, Media3, and supporting AndroidX components
+The Android Open Source Project and AndroidX contributors
+Apache License, Version 2.0
+https://android.googlesource.com/platform/frameworks/support/
+https://github.com/androidx/media
+
+FFmpeg n6.0.1 (DTS and Dolby TrueHD audio decoders only)
+The FFmpeg developers
+GNU Lesser General Public License, version 2.1 or later
+Source: https://github.com/FFmpeg/FFmpeg/tree/n6.0.1
+Built without GPL or non-free parts. Source, build tools and relinking instructions:
+https://github.com/mot1us/spare/tree/main/decoder
+The decoder's Java and JNI code is AndroidX Media3 1.11.1 decoder_ffmpeg (Apache License, Version 2.0).
+
+Kotlin standard library and kotlinx.coroutines
+JetBrains and Kotlin contributors
+Apache License, Version 2.0
+https://github.com/JetBrains/kotlin
+https://github.com/Kotlin/kotlinx.coroutines
+
+Guava, failureaccess, and JSpecify annotations
+Google and project contributors
+Apache License, Version 2.0
+https://github.com/google/guava
+https://github.com/jspecify/jspecify
+
+JetBrains annotations
+JetBrains
+Apache License, Version 2.0
+https://github.com/JetBrains/java-annotations
+
+Complete license texts follow. Exact dependency versions are recorded in app/gradle.lockfile in the public source repository. Test-only dependencies are excluded from production APKs.
+
+Local station reference: FCC Post-Auction Coverage Baseline 2.0, public domain U.S. government data. Historical station/community reference downloaded 2026-10-27. https://opendata.fcc.gov/Wireless/Post-Auction-Coverage-Baseline-2-0/42c8-wnh4
+State names: IPTV-org public factual subdivision metadata (Unlicense). https://github.com/iptv-org/api

@@ -1,0 +1,28 @@
+name: Publish verified Spare downloads
+on:
+  push:
+    branches: ['delivery/v*']
+permissions:
+  contents: write
+concurrency:
+  group: spare-downloads
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository_id == '1489258341' && github.event.deleted == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+      - uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4.0.4
+      - run: sdkmanager 'build-tools;35.0.0'
+      - name: Verify and publish a new release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 publish.py
