@@ -1,5 +1,11 @@
 # Spare downloads
 
+## 0.94.6 — 2026-12-10
+
+- Back from Search restores the previous Guide channel, category and time. Choose Filter Guide to apply a channel-name search explicitly.
+- Label same-name movie results with their release years and identify 24/7 feeds on their posters. Look up missing listings for the first few matching channels while Search is open.
+- Show the Library header and shelf placeholders while a cold Home loads. Darken Guide rows so programme names remain readable over live footage.
+
 ## 0.94.5 — 2026-12-10
 
 - Open a Library movie or episode in the player as soon as Play is pressed. The title stays in place through version lookup and file loading. Back cancels a lookup and restores the selected card.
