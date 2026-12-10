@@ -1,5 +1,11 @@
 # Spare downloads
 
+## 0.94.5 — 2026-12-10
+
+- Open a Library movie or episode in the player as soon as Play is pressed. The title stays in place through version lookup and file loading. Back cancels a lookup and restores the selected card.
+- Show Continue Watching as soon as the server returns it and prepare the first four covers from the TV’s artwork cache.
+- Prepare reusable Library poster views during idle frames to reduce the work when a new shelf scrolls into view.
+
 ## 0.94.4 — 2026-12-10
 
 - Load the focused Library poster while neighboring covers wait for a rapid D-pad scroll to finish. Start fetching a missing catalog as soon as focus rests on its row.
