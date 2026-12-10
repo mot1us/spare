@@ -1,5 +1,11 @@
 # Spare downloads
 
+## 0.94.4 — 2026-12-10
+
+- Load the focused Library poster while neighboring covers wait for a rapid D-pad scroll to finish. Start fetching a missing catalog as soon as focus rests on its row.
+- Recognize HTML pages, JSON documents and common archives returned for server movies and episodes from their opening bytes. Continue to the next available version in the existing order.
+- Include the recognized reply type, when available, and the bytes received for unsupported server results in the playback report.
+
 ## 0.94.3 — 2026-12-10
 
 - Favorite series open at their latest aired episode. Its card and episode details identify a new, unwatched or in-progress release.
