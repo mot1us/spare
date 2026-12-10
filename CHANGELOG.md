@@ -1,5 +1,12 @@
 # Spare downloads
 
+## 0.94.3 — 2026-12-10
+
+- Favorite series open at their latest aired episode. Its card and episode details identify a new, unwatched or in-progress release.
+- Continue watching reflects the position where this TV stopped, including backward seeks and finished titles, while the viewer’s server catches up.
+- Group fast remote taps into one scrolling gesture and reuse measured shelf heights while navigating Library.
+- Compare playback attempts in About Spare using per-play result, link, filename/size and release numbers. Filenames and addresses stay out of the report.
+
 ## 0.94.2 — 2026-12-09
 
 - When the player cannot recognize a Jellyfin or AIOStreams file, try the next available copy at the same position. If only one copy remains, give its source a second chance to return video.
