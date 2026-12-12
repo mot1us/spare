@@ -1,5 +1,9 @@
 # Spare downloads
 
+## 0.94.11 — 2026-12-12
+
+- A channel that fails to play now stays in your guide and Favorites. Before, a missing stream hid the channel for 15 minutes, so a provider outage could make a favorite vanish and keep vanishing. Sports still skips a channel that just failed. The Settings page is now Playback › Recently failed channels.
+
 ## 0.94.10 — 2026-12-12
 
 - When Retry fails again, the cursor stays on the button you've moved to, such as Start over or Versions, instead of jumping back to Retry as you press OK.
