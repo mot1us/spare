@@ -1,5 +1,9 @@
 # Spare downloads
 
+## 0.94.12 — 2026-12-12
+
+- A Library title whose first versions are dead now reaches a working one sooner. The first version still gets one retry; a later version with more copies behind it moves on at once instead of spending another retry and wait on each. The last copy still gets its retry.
+
 ## 0.94.11 — 2026-12-12
 
 - A channel that fails to play now stays in your guide and Favorites. Before, a missing stream hid the channel for 15 minutes, so a provider outage could make a favorite vanish and keep vanishing. Sports still skips a channel that just failed. The Settings page is now Playback › Recently failed channels.
