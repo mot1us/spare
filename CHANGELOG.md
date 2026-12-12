@@ -1,5 +1,9 @@
 # Spare downloads
 
+## 0.94.10 — 2026-12-12
+
+- When Retry fails again, the cursor stays on the button you've moved to, such as Start over or Versions, instead of jumping back to Retry as you press OK.
+
 ## 0.94.6 — 2026-12-10
 
 - Back from Search restores the previous Guide channel, category and time. Choose Filter Guide to apply a channel-name search explicitly.
