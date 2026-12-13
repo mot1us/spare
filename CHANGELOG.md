@@ -1,5 +1,9 @@
 # Spare downloads
 
+## 0.94.15 — 2026-12-13
+
+- A Library version now shows the add-on's own name for it (as other AIOStreams apps do) under the server's name in the version list, and the performance report says which add-on, service and indexer a version that fails to start came from. Plain words only (no emoji, links or symbols), shortened. Nothing about which version plays changes.
+
 ## 0.94.14 — 2026-12-13
 
 - When a Library version answers with a web page instead of video, the performance report now also names the page's own title (for example "Just a moment..."), read for at most a fraction of a second so the next version still starts at once. Only the title's plain words are kept, shortened, never a link, a long token or the rest of the page. Nothing about which version plays changes.
