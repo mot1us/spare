@@ -1,5 +1,9 @@
 # Spare downloads
 
+## 0.94.22 — 2026-12-13
+
+- Multiview: adding a view now restarts the views already playing so every view's decoder starts at the same moment, and the second view no longer waits behind the first. On the onn 4K Pro the TV's video chip starved whichever views were already running when another started: the first view fell to about 10 frames a second with two views, and the second to about 20 with three, whichever channels were shown. Measured on one TV; the cause inside the chip's driver is not proven.
+
 ## 0.94.21 — 2026-12-13
 
 - Multiview: while Multiview is open the first view no longer asks the TV's video chip for 60 frames a second, every view plays at 720p when its channel offers it, and the second view starts a moment after the first. On the onn 4K Pro a 1080p/60 channel such as RedZone as the first view fell to about 11 frames a second and reset its decoder every two seconds as soon as a second stream played. The first view restarts briefly when Multiview opens and closes. (Measured on one TV; the cause was not proven.)
