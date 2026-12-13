@@ -1,5 +1,10 @@
 # Spare downloads
 
+## 0.94.18 — 2026-12-13
+
+- Multiview: the empty pane now says "＋ Add game" and opens Sports, so a second live game is one OK away. It had read "Add channel" since 0.10.1 and opened the channel guide, which is not where a game is. The "Add channel" button in the bottom row still opens the guide.
+- The panel that opens when you press OK on a live channel shows every action on one row: Guide, Start over, Other streams, Previous channel, Catch-up, Multiview, Sports overlay, Favorite and Subtitles (each only when it applies). The "More" button is gone, so Multiview, Catch-up and Previous channel are no longer a second step away.
+
 ## 0.94.17 — 2026-12-13
 
 - When a Library copy fails because its server answered with a web page, a data file or an archive instead of video, the on-screen message now says so in plain words, with the page's title for a web page (a login or access page names itself), instead of only "That version would not play". The same sentence leads the message when the last copy cannot start. It needs no new network request: it reuses what 0.94.14 and 0.94.16 already read from the reply.
