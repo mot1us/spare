@@ -1,5 +1,10 @@
 # Spare downloads
 
+## 0.94.20 — 2026-12-13
+
+- Multiview: OK on a live game card now adds that game straight away while you are adding a view, instead of opening the card's options and searching for a stream by hand. Hold OK on a card still opens its options and "Choose stream".
+- Multiview: Add game now opens the games, not the stream list of the game already playing.
+
 ## 0.94.19 — 2026-12-13
 
 - Multiview: choosing a game after Add game now adds it as another view and the channel already playing stays put. In 0.94.18 (and before) OK on a live game card, "Find streams", a guide event card or the RedZone card played the game full screen and closed Multiview. Only the longer "Choose stream" route added a view.
