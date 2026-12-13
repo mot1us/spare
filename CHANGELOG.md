@@ -1,5 +1,9 @@
 # Spare downloads
 
+## 0.94.17 — 2026-12-13
+
+- When a Library copy fails because its server answered with a web page, a data file or an archive instead of video, the on-screen message now says so in plain words, with the page's title for a web page (a login or access page names itself), instead of only "That version would not play". The same sentence leads the message when the last copy cannot start. It needs no new network request: it reuses what 0.94.14 and 0.94.16 already read from the reply.
+
 ## 0.94.16 — 2026-12-13
 
 - The performance report now names the add-on, service and indexer of every Library version that fails to start, including one picked from the player's version list (it used to show it only for a version started from the Library). When a server answers with something that is not video, the report also gives its status, content type, length and the file's first eight bytes as hex (a file's own signature, nothing from its content). Nothing about which version plays changes.
