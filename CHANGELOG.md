@@ -1,5 +1,9 @@
 # Spare downloads
 
+## 0.94.14 — 2026-12-13
+
+- When a Library version answers with a web page instead of video, the performance report now also names the page's own title (for example "Just a moment..."), read for at most a fraction of a second so the next version still starts at once. Only the title's plain words are kept, shortened, never a link, a long token or the rest of the page. Nothing about which version plays changes.
+
 ## 0.94.13 — 2026-12-13
 
 - A Library version whose link answers with a web page instead of video (or with not found) now stays at the back of the list for six hours, not thirty minutes, so a title with several dead versions starts on a working one the next time. A version that plays still goes first, and a failed one is only moved last, never hidden.
