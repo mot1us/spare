@@ -1,5 +1,10 @@
 # Spare downloads
 
+## 0.94.13 — 2026-12-13
+
+- A Library version whose link answers with a web page instead of video (or with not found) now stays at the back of the list for six hours, not thirty minutes, so a title with several dead versions starts on a working one the next time. A version that plays still goes first, and a failed one is only moved last, never hidden.
+- The performance report now says more about such a reply: the HTTP status, content type, announced length, redirects and the server's software name. It never records an address, a token or any of the page.
+
 ## 0.94.12 — 2026-12-12
 
 - A Library title whose first versions are dead now reaches a working one sooner. The first version still gets one retry; a later version with more copies behind it moves on at once instead of spending another retry and wait on each. The last copy still gets its retry.
