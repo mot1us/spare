@@ -1,5 +1,9 @@
 # Spare downloads
 
+## 0.94.19 — 2026-12-13
+
+- Multiview: choosing a game after Add game now adds it as another view and the channel already playing stays put. In 0.94.18 (and before) OK on a live game card, "Find streams", a guide event card or the RedZone card played the game full screen and closed Multiview. Only the longer "Choose stream" route added a view.
+
 ## 0.94.18 — 2026-12-13
 
 - Multiview: the empty pane now says "＋ Add game" and opens Sports, so a second live game is one OK away. It had read "Add channel" since 0.10.1 and opened the channel guide, which is not where a game is. The "Add channel" button in the bottom row still opens the guide.
