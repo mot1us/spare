@@ -1,5 +1,12 @@
 # Spare downloads
 
+## 0.94.26 — 2026-12-14
+
+- Multiview uses the stream's own H.264 frame markers when present, reducing stutter on high-frame-rate channels. With three or four streams, it prefers 30 fps variants when available.
+- Sports recognizes UFC cards by event number or headliners, checks other catch-up channels after failed requests and offers From start before tuning a confirmed live game. Incomplete archive searches can be retried.
+- Compatible AIOStreams and Jellyfin results stay ahead of IPTV backups, even after a successful playlist play. In Versions, Right jumps to the backups and Left returns to the selected server result. A silent cached destination gets a fresh attempt through the original server link.
+- Custom guide listings take priority over late provider responses while retaining past programmes for catch-up.
+
 ## 0.94.25 — 2026-12-14
 
 - Multiview: removes the 0.94.24 TextureView change, which left an old frame showing around the first view and did not stop the first view's decoder errors on the onn 4K Pro, and the 0.94.23 layer-order change, which did not help either. Every Multiview view draws on its own SurfaceView again, and adding a view does not restart the others. The 720p cap and the dropped 60 fps request stay.
