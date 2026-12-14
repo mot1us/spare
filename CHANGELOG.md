@@ -1,5 +1,9 @@
 # Spare downloads
 
+## 0.94.24 — 2026-12-14
+
+- Multiview: every view, including the first, now draws through a TextureView instead of its own SurfaceView, so the views no longer each take one of the TV's few hardware video planes (OwnTV does the same). The first view's video moves to a texture only while Multiview is open and returns to its normal surface when it closes or while you pick another channel. The layer-order change of 0.94.23 is removed. On the onn 4K Pro one view always ran at about 11 frames a second with two views open; whether planes were the cause is not proven.
+
 ## 0.94.23 — 2026-12-14
 
 - Multiview: the first view's video layer now sits above the others instead of below them, and adding a view no longer restarts the views already playing (the restarts of 0.94.21 and 0.94.22 are gone; the 720p cap and the dropped 60 fps request stay). On the onn 4K Pro the first view was always the one that starved, about 10 frames a second with two views, so this tests whether the bottom video layer is the cause. Measured on one TV; the cause is not proven.
