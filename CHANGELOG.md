@@ -1,5 +1,12 @@
 # Spare downloads
 
+## 0.95.0 — 2026-12-14
+
+- Movies and episodes can use external subtitles from AIOStreams and Jellyfin. Choose whether to remember language choices for a series or try another automatic version when the preferred audio is missing.
+- Search puts recent numbered UFC main cards first. A slow server can correct the initial selection once, until you move the remote.
+- Single-league Sports views include a week of results. Find a matching Library replay from a completed game, distinguish prelims from main cards and keep results hidden. RedZone can retry one eligible feed after a startup timeout.
+- Library prioritizes the row where you stop scrolling. Multiview gives a newly tuned HLS channel up to three seconds to buffer before loading another pane.
+
 ## 0.94.28 — 2026-12-14
 
 - Subtitles stay above the playback controls during movies, episodes and replays. They return to their original position when the controls close, including on a paused picture.
