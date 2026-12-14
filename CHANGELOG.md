@@ -1,5 +1,10 @@
 # Spare downloads
 
+## 0.94.27 — 2026-12-14
+
+- Library movies and episodes prefer English dialogue by default. Set audio and subtitle languages separately in Playback, and choose full, forced, conditional or no subtitles. The player shows the active tracks and lets you change them for one file.
+- AIOStreams and Jellyfin versions show reported audio languages. Autoplay favors a confirmed language match over a known mismatch while keeping unlabelled results in place and IPTV as a backup.
+
 ## 0.94.26 — 2026-12-14
 
 - Multiview uses the stream's own H.264 frame markers when present, reducing stutter on high-frame-rate channels. With three or four streams, it prefers 30 fps variants when available.
