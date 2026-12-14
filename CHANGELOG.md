@@ -1,5 +1,12 @@
 # Spare downloads
 
+## 0.95.4 — 2026-12-14
+
+- Library prioritizes the selected shelf and its saved poster after a quick scroll. Catalog rows are prepared off the main thread.
+- Episode descriptions support remote Info and page scrolling. Episode stills, titles and previews stay readable as artwork arrives.
+- Sports shows team initials for missing crests and names the source during replay checks.
+- The Performance report keeps recent AIOStreams or Jellyfin start times separate from live channel changes.
+
 ## 0.95.3 — 2026-12-14
 
 - Settings groups poster ratings, Library languages, voice search and recent searches in Library & Search. Languages also stay available in Playback.
