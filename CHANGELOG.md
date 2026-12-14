@@ -1,5 +1,12 @@
 # Spare downloads
 
+## 0.95.2 — 2026-12-14
+
+- Sports shows an animated progress ring while it searches for a replay, checks versions and opens a source. Back cancels the lookup. A manual retry keeps replay options on screen.
+- Search, Versions, video startup and slow live channel changes share a smaller progress indicator. Instant navigation still shows loading activity.
+- Repeated OK during replay lookup keeps the event selected. Sports shortens the header to fit, and Guide keeps Back on the channel when the clock catches up with a future slot.
+- Movie details and Sports use title artwork when the source supplies no poster or team logos.
+
 ## 0.95.1 — 2026-12-14
 
 - Sports checks visible final scores for full AIOStreams or Jellyfin replays alongside catch-up. Press OK once to play from the start or hold OK to see sources. Back cancels a pending request.
