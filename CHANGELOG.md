@@ -1,5 +1,9 @@
 # Spare downloads
 
+## 0.94.23 — 2026-12-14
+
+- Multiview: the first view's video layer now sits above the others instead of below them, and adding a view no longer restarts the views already playing (the restarts of 0.94.21 and 0.94.22 are gone; the 720p cap and the dropped 60 fps request stay). On the onn 4K Pro the first view was always the one that starved, about 10 frames a second with two views, so this tests whether the bottom video layer is the cause. Measured on one TV; the cause is not proven.
+
 ## 0.94.22 — 2026-12-13
 
 - Multiview: adding a view now restarts the views already playing so every view's decoder starts at the same moment, and the second view no longer waits behind the first. On the onn 4K Pro the TV's video chip starved whichever views were already running when another started: the first view fell to about 10 frames a second with two views, and the second to about 20 with three, whichever channels were shown. Measured on one TV; the cause inside the chip's driver is not proven.
