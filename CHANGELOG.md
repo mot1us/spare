@@ -1,5 +1,10 @@
 # Spare downloads
 
+## 0.95.3 — 2026-12-14
+
+- Settings groups poster ratings, Library languages, voice search and recent searches in Library & Search. Languages also stay available in Playback.
+- Sports gives the game clock more room and puts play and broadcast details in the selected game’s header. Upcoming start times and fight updates appear once.
+
 ## 0.95.2 — 2026-12-14
 
 - Sports shows an animated progress ring while it searches for a replay, checks versions and opens a source. Back cancels the lookup. A manual retry keeps replay options on screen.
