@@ -1,5 +1,9 @@
 # Spare downloads
 
+## 0.94.28 — 2026-12-14
+
+- Subtitles stay above the playback controls during movies, episodes and replays. They return to their original position when the controls close, including on a paused picture.
+
 ## 0.94.27 — 2026-12-14
 
 - Library movies and episodes prefer English dialogue by default. Set audio and subtitle languages separately in Playback, and choose full, forced, conditional or no subtitles. The player shows the active tracks and lets you change them for one file.
