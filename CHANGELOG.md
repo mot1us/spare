@@ -1,5 +1,9 @@
 # Spare downloads
 
+## 0.95.1 — 2026-12-14
+
+- Sports checks visible final scores for full AIOStreams or Jellyfin replays alongside catch-up. Press OK once to play from the start or hold OK to see sources. Back cancels a pending request.
+
 ## 0.95.0 — 2026-12-14
 
 - Movies and episodes can use external subtitles from AIOStreams and Jellyfin. Choose whether to remember language choices for a series or try another automatic version when the preferred audio is missing.
