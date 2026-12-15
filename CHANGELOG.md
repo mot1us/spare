@@ -1,5 +1,10 @@
 # Spare downloads
 
+## 0.96.5 — 2026-12-15
+
+- Reuse the Library banner during rapid scrolling on supported TVs. Release the temporary layer before the next picture fades in, on a memory warning or after half a second at rest.
+- Run weekly TV checks in a separate queue so they can finish without blocking a signed release.
+
 ## 0.96.4 — 2026-12-15
 
 - Give added Multiview panes a matching lighter playlist feed when available. Show decoded resolution and return to the original on failure or full screen.
