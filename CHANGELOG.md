@@ -1,5 +1,9 @@
 # Spare downloads
 
+## 0.96.6 — 2026-12-15
+
+- Prepare poster sizes while Library is idle and reuse them when covers change offscreen. Create fallback titles only for cards that need them.
+
 ## 0.96.5 — 2026-12-15
 
 - Reuse the Library banner during rapid scrolling on supported TVs. Release the temporary layer before the next picture fades in, on a memory warning or after half a second at rest.
