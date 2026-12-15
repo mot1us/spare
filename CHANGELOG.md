@@ -1,5 +1,13 @@
 # Spare downloads
 
+## 0.96.4 — 2026-12-15
+
+- Give added Multiview panes a matching lighter playlist feed when available. Show decoded resolution and return to the original on failure or full screen.
+- Disable Remove view on empty Multiview slots and return focus to the same slot when moving up from the controls.
+- Reuse recently visited Library rows and update favorite marks without rebinding every visible poster.
+- Apply audio and captions together and defer episode list work during normal startup.
+- Let profiles open before activity details arrive, show the new viewer's first usable rows sooner and discard late results from the previous viewer.
+
 ## 0.96.3 — 2026-12-15
 
 - Hide the separate IPTV Continue watching row on server Home by default. Enable it in Library & Search without losing saved positions.
