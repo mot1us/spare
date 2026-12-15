@@ -1,5 +1,10 @@
 # Spare downloads
 
+## 0.96.11 — 2026-12-15
+
+- Prepare empty Library rows and poster cards between frames before the first scroll. Keep the smaller budget on low-memory TVs.
+- Slide to the second shelf when it’s already on screen. Keep banner artwork steady while the remote moves past a title.
+
 ## 0.96.10 — 2026-12-15
 
 - Keep recent searches and cached Library artwork separate for each server and viewer. Returning to the same profile restores its searches.
