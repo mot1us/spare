@@ -1,5 +1,11 @@
 # Spare downloads
 
+## 0.95.6 — 2026-12-15
+
+- Choose the viewer on Library Home to switch AIOStreams profiles. The full-screen picker shows the current viewer, watch history sharing and which profiles need a PIN or Quick Connect.
+- Library shelves use the same smooth movement in both directions. Going up no longer jumps most of a row before easing into place.
+- OK on live TV opens recent channels when available. Turn off **Recent channels on OK** in Playback for compact controls.
+
 ## 0.95.4 — 2026-12-14
 
 - Library prioritizes the selected shelf and its saved poster after a quick scroll. Catalog rows are prepared off the main thread.
