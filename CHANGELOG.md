@@ -1,5 +1,12 @@
 # Spare downloads
 
+## 0.96.10 — 2026-12-15
+
+- Keep recent searches and cached Library artwork separate for each server and viewer. Returning to the same profile restores its searches.
+- Add an optional profile picker when opening Library from the side menu. Keep the current viewer on Back and skip the prompt when there is no one else to choose.
+- Reduce work when loading and drawing posters. Skip the brief lookup message when a movie is ready to start.
+- On startup, use newer server progress, skip finished titles and keep IPTV backups with the viewer who chose them.
+
 ## 0.96.9 — 2026-12-15
 
 - Use the connected Jellyfin or AIOStreams profile for Home, Browse, search results, favorites and episode lists. Keep the server’s catalog order and respect empty results.
