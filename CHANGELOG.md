@@ -1,5 +1,10 @@
 # Spare downloads
 
+## 0.96.8 — 2026-12-15
+
+- Keep the first arrow and OK in the profile picker while it opens, so a quick selection reaches the intended viewer.
+- Refresh saved server grids in Browse and See all along with Library Home. Show the viewer and catalog count when the server responds.
+
 ## 0.96.7 — 2026-12-15
 
 - Draw delayed poster titles inside the card so a row of slow covers no longer triggers extra Library layouts.
