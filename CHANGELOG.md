@@ -1,5 +1,9 @@
 # Spare downloads
 
+## 0.96.7 — 2026-12-15
+
+- Draw delayed poster titles inside the card so a row of slow covers no longer triggers extra Library layouts.
+
 ## 0.96.6 — 2026-12-15
 
 - Prepare poster sizes while Library is idle and reuse them when covers change offscreen. Create fallback titles only for cards that need them.
