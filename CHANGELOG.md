@@ -1,5 +1,15 @@
 # Spare downloads
 
+## 0.96.1 — 2026-12-15
+
+- Prepare cached Library artwork independently of network downloads and follow the direction of Browse navigation.
+- Prefer compatible versions in the viewer’s audio languages, favor HD over comparable SD copies, and reuse fresh matches when reopening Versions.
+- Identify Sports replay sources, keep results hidden in Versions and check for UFC main cards that begin after prelims.
+- Keep full quality with empty Multiview slots and report each active pane’s playback and buffer readings in About Spare.
+- Match sports and replay prompts to the player. Clear stale loading controls on failure and keep retry actions reachable with large text.
+- Clear the rewind instructions when focus moves to Recent Channels.
+- Size Catch-up programmes between the channel and day columns on first layout so labels and times fit.
+
 ## 0.96.0 — 2026-12-15
 
 - Keep live TV steady during VOD checks. Up and Down tune channels from the recent-channel shortcut. Left from its first tile opens controls.
