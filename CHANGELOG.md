@@ -1,5 +1,9 @@
 # Spare downloads
 
+## 0.96.12 — 2026-12-15
+
+- Reuse prepared Library cards across pauses and prepare the fourth row before scrolling on TVs with enough memory. Keep visible artwork ahead of idle work.
+
 ## 0.96.11 — 2026-12-15
 
 - Prepare empty Library rows and poster cards between frames before the first scroll. Keep the smaller budget on low-memory TVs.
