@@ -1,5 +1,10 @@
 # Spare downloads
 
+## 0.96.9 — 2026-12-15
+
+- Use the connected Jellyfin or AIOStreams profile for Home, Browse, search results, favorites and episode lists. Keep the server’s catalog order and respect empty results.
+- Offer matching IPTV copies as playback backups. Find provider-only titles and saves through Browse. IPTV-only setups keep their full Library.
+
 ## 0.96.8 — 2026-12-15
 
 - Keep the first arrow and OK in the profile picker while it opens, so a quick selection reaches the intended viewer.
