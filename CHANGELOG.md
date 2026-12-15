@@ -1,5 +1,12 @@
 # Spare downloads
 
+## 0.96.2 — 2026-12-15
+
+- Prepare nearby Library rows while idle, trim spare tiles under memory pressure and crossfade artwork without a new layout.
+- Give Play a free lookup when an older request is still running. Reuse series matches and eligible server connections.
+- Check alternative full replays and saved IPTV movies. Keep prelims, highlights and unrelated events out of full-game playback.
+- Match live HLS speed across Multiview panes, preserve audio until a pane starts, and return the Guide to the playing channel.
+
 ## 0.96.1 — 2026-12-15
 
 - Prepare cached Library artwork independently of network downloads and follow the direction of Browse navigation.
