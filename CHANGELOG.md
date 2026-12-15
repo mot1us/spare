@@ -1,5 +1,11 @@
 # Spare downloads
 
+## 0.96.3 — 2026-12-15
+
+- Hide the separate IPTV Continue watching row on server Home by default. Enable it in Library & Search without losing saved positions.
+- Fit adaptive streams to their Multiview panes, preferring 720p or lower. Restore full-screen limits and keep track choices on exit.
+- Prepare saved Library posters earlier and keep the banner steady while moving through rows. Skip extra poster fades during a slide.
+
 ## 0.96.2 — 2026-12-15
 
 - Prepare nearby Library rows while idle, trim spare tiles under memory pressure and crossfade artwork without a new layout.
