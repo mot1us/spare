@@ -1,5 +1,14 @@
 # Spare downloads
 
+## 0.96.0 — 2026-12-15
+
+- Keep live TV steady during VOD checks. Up and Down tune channels from the recent-channel shortcut. Left from its first tile opens controls.
+- Cover profile changes with the selected viewer’s avatar while the new Library loads. Open Home once and keep live playback running.
+- Avoid loading extra pages in Browse when server and playlist results arrive at different times.
+- Keep tournament dates visible alongside live standings on Sports cards.
+- Follow AIOStreams audio and subtitle preferences unless the viewer overrides them. Retry missed playback stops for the same profile without overwriting newer progress.
+- Confirm “Mark watched through” on supported episodes and show Recap and Filler labels. Sports can also find archived programmes in an AIOStreams TV guide.
+
 ## 0.95.6 — 2026-12-15
 
 - Choose the viewer on Library Home to switch AIOStreams profiles. The full-screen picker shows the current viewer, watch history sharing and which profiles need a PIN or Quick Connect.
