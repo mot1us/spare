@@ -1,5 +1,9 @@
 # Spare downloads
 
+## 0.96.15 — 2026-12-16
+
+- Keep the movie or episode title in place from version lookup through the first picture. Show cached Library artwork, a moving indicator and the selected source as it becomes available. The animation fades away as video starts.
+
 ## 0.96.14 — 2026-12-16
 
 - Start loading saved posters before Library Home draws. Reuse the current viewer’s startup requests and show the first available personal row sooner.
