@@ -1,5 +1,10 @@
 # Spare downloads
 
+## 0.96.20 — 2026-12-16
+
+- Sports checks alternate event names, more versions and additional AIOStreams TV listings for the selected game. Replay details distinguish expired recordings, missing matches and unavailable versions.
+- Updated college teams and retained unambiguous older abbreviations. The Guide uses named soccer competitions to distinguish clubs that share a city.
+
 ## 0.96.19 — 2026-12-16
 
 - Sports finds more full replays, including delayed games and later UFC broadcasts. It uses the named competition to distinguish teams, prefers the original and starts repeats at their own airtime.
