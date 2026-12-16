@@ -1,5 +1,10 @@
 # Spare downloads
 
+## 0.96.13 — 2026-12-16
+
+- Prepare upcoming Library posters between remote taps and display finished artwork on the selected row without waiting for scrolling to stop.
+- Keep reading saved covers in Home, Browse and See all while downloads are busy. Home looks three rows ahead on regular TVs and two on low-memory TVs.
+
 ## 0.96.12 — 2026-12-15
 
 - Reuse prepared Library cards across pauses and prepare the fourth row before scrolling on TVs with enough memory. Keep visible artwork ahead of idle work.
