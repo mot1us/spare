@@ -1,5 +1,10 @@
 # Spare downloads
 
+## 0.96.14 — 2026-12-16
+
+- Start loading saved posters before Library Home draws. Reuse the current viewer’s startup requests and show the first available personal row sooner.
+- Prepare more posters when moving sideways. Keep the banner steady between taps and reuse the wide Continue watching and Next up rows on the way back.
+
 ## 0.96.13 — 2026-12-16
 
 - Prepare upcoming Library posters between remote taps and display finished artwork on the selected row without waiting for scrolling to stop.
