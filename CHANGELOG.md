@@ -1,5 +1,9 @@
 # Spare downloads
 
+## 0.96.18 — 2026-12-16
+
+- Match AIOStreams Home when changing profiles. Catalogs that require a genre are available under Browse → Collection and stay out of automatic Home rows and rankings. Regular catalogs keep their server order.
+
 ## 0.96.17 — 2026-12-16
 
 - Choose whether live TV plays while browsing Library on this TV. Turning it off stops the stream and reconnects to the same channel at the live point when you return. Existing playback and opacity preferences stay in place by default.
