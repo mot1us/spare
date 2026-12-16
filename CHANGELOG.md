@@ -1,5 +1,10 @@
 # Spare downloads
 
+## 0.96.19 — 2026-12-16
+
+- Sports finds more full replays, including delayed games and later UFC broadcasts. It uses the named competition to distinguish teams, prefers the original and starts repeats at their own airtime.
+- Replay checks respect provider archive restrictions and explain timeouts, refusals, incomplete searches and expired recordings. About Spare includes the latest check counts.
+
 ## 0.96.18 — 2026-12-16
 
 - Match AIOStreams Home when changing profiles. Catalogs that require a genre are available under Browse → Collection and stay out of automatic Home rows and rankings. Regular catalogs keep their server order.
