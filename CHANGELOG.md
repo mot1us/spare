@@ -1,5 +1,9 @@
 # Spare downloads
 
+## 0.96.17 — 2026-12-16
+
+- Choose whether live TV plays while browsing Library on this TV. Turning it off stops the stream and reconnects to the same channel at the live point when you return. Existing playback and opacity preferences stay in place by default.
+
 ## 0.96.16 — 2026-12-16
 
 - Match remote hints to the active Live TV, Sports and Search controls. Give Multiview a clear exit and make the remote Play key restart a finished replay like the on-screen button.
