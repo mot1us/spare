@@ -1,5 +1,13 @@
 # Spare downloads
 
+## 0.96.16 — 2026-12-16
+
+- Match remote hints to the active Live TV, Sports and Search controls. Give Multiview a clear exit and make the remote Play key restart a finished replay like the on-screen button.
+- Keep poster and episode focus visible on bright artwork. Explain delayed Search results, separate local IPTV favorites from Browse filters and return to the same collection and source.
+- Keep episode airtimes together in Calendar. Show the inherited subtitle rule and explain when track choices apply to the series.
+- Honor Instant navigation in the side menu, scale Guide times and categories, and bring the playlist editor in line with Settings.
+- Retire unused catalog imports, navigation references and obsolete settings code. Keep existing saved preferences and playlist updates.
+
 ## 0.96.15 — 2026-12-16
 
 - Keep the movie or episode title in place from version lookup through the first picture. Show cached Library artwork, a moving indicator and the selected source as it becomes available. The animation fades away as video starts.
