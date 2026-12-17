@@ -1,5 +1,12 @@
 # Spare downloads
 
+## 0.96.26 — 2026-12-17
+
+- Coordinate loading cues across TV screens and prepare the next Library covers in the direction of travel.
+- Separate video startup timings in the performance report and exclude Settings frames from the Library and Guide counts.
+- Offer other versions during slow starts, show available subtitle and episode specs, and retry unresponsive saved destinations sooner.
+- Show confirmed replay alternatives, reopen the source list from a failed replay, and resolve duplicate college team IDs against the scheduled matchup.
+
 ## 0.96.25 — 2026-12-17
 
 - Show the selected stream’s available specs on Play and Resume. Keep playlist alternatives in Versions and clear Favorites messages when opening a different title.
