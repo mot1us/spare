@@ -1,5 +1,10 @@
 # Spare downloads
 
+## 0.96.21 — 2026-12-17
+
+- Added Start in Library under Settings → Library & Search. Each TV can open quietly and offer its profile picker before playback.
+- Spare sends the final playback position when leaving for Home or standby. Older catalog replies no longer erase a Resume position, and missing AIOStreams episode positions get a brief check against the active profile.
+
 ## 0.96.20 — 2026-12-16
 
 - Sports checks alternate event names, more versions and additional AIOStreams TV listings for the selected game. Replay details distinguish expired recordings, missing matches and unavailable versions.
