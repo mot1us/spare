@@ -1,5 +1,11 @@
 # Spare downloads
 
+## 0.96.22 — 2026-12-17
+
+- AIOStreams playback checks the active profile for a newer position, including rewinds on another TV. Settings → Servers → Profile data shows sharing, activity totals, catalogs and preferences when available.
+- Library prepares nearby artwork as the download queue clears. The performance report separates loaded and failed posters and explains the sources checked for a selected Sports replay.
+- Retry can renew an expired server link for the same version at the saved position.
+
 ## 0.96.21 — 2026-12-17
 
 - Added Start in Library under Settings → Library & Search. Each TV can open quietly and offer its profile picker before playback.
