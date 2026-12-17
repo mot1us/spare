@@ -1,5 +1,11 @@
 # Spare downloads
 
+## 0.96.25 — 2026-12-17
+
+- Show the selected stream’s available specs on Play and Resume. Keep playlist alternatives in Versions and clear Favorites messages when opening a different title.
+- Return to All leagues from a filtered Sports view and follow live and replay lookups with the same loading design as Library.
+- Make Guide sidebar visibility explicit in Settings and switch Christmas focus to cranberry red with white type.
+
 ## 0.96.24 — 2026-12-17
 
 - Hold OK on AIOStreams Continue watching cards to resume, restart, manage favorites or clear one saved position across devices. Compatible servers also offer Drop show on episode cards in Continue watching and Next up.
