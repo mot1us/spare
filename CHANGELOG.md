@@ -1,5 +1,10 @@
 # Spare downloads
 
+## 0.96.24 — 2026-12-17
+
+- Hold OK on AIOStreams Continue watching cards to resume, restart, manage favorites or clear one saved position across devices. Compatible servers also offer Drop show on episode cards in Continue watching and Next up.
+- Library honors progress cleared on another TV and ignores stale replies after a history change.
+
 ## 0.96.23 — 2026-12-17
 
 - Library uses the same Android navigation tone in all four directions and respects the TV and app sound settings.
