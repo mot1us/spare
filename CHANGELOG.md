@@ -1,5 +1,10 @@
 # Spare downloads
 
+## 0.96.23 — 2026-12-17
+
+- Library uses the same Android navigation tone in all four directions and respects the TV and app sound settings.
+- AIOStreams catalogs keep the server’s genre ID across pages. If the server rejects a full first page, Spare can request a smaller preview of the same catalog. Failed rows show a short reason beside the retry action.
+
 ## 0.96.22 — 2026-12-17
 
 - AIOStreams playback checks the active profile for a newer position, including rewinds on another TV. Settings → Servers → Profile data shows sharing, activity totals, catalogs and preferences when available.
