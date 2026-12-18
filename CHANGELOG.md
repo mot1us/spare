@@ -1,5 +1,11 @@
 # Spare downloads
 
+## 0.96.27 — 2026-12-18
+
+- Move Upcoming above Favorites for AIOStreams profiles. Read every reported page and keep dated movies and episodes awaiting titles.
+- Show the latest unstarted episode per show from the last seven days in New episodes. Keep Continue watching and Next up separate.
+- Use the profile’s AIOStreams calendar for the selected month. Return to the selected movie or episode after viewing its details.
+
 ## 0.96.26 — 2026-12-17
 
 - Coordinate loading cues across TV screens and prepare the next Library covers in the direction of travel.
