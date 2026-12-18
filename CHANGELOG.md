@@ -1,5 +1,11 @@
 # Spare downloads
 
+## 0.96.28 — 2026-12-18
+
+- Open a dedicated list from See all on AIOStreams Upcoming and New episodes. Back restores the selected episode and its Home row.
+- Show unstarted episodes from Favorite Series over the last 30 days. Keep one cover per series on Home and every qualifying release in See all.
+- Refresh the visible Library once its window regains focus after resuming.
+
 ## 0.96.27 — 2026-12-18
 
 - Move Upcoming above Favorites for AIOStreams profiles. Read every reported page and keep dated movies and episodes awaiting titles.
