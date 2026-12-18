@@ -1,5 +1,11 @@
 # Spare downloads
 
+## 0.96.29 — 2026-12-18
+
+- Keep New episodes and See all in sync with progress and favorites. Preserve the nearest episode when a card leaves the list.
+- Show episode numbers, dates and counts on posters. Add last successful reads and row counts to AIOStreams Profile data.
+- Sort release dates off the UI thread and skip redundant artwork work during Home refreshes.
+
 ## 0.96.28 — 2026-12-18
 
 - Open a dedicated list from See all on AIOStreams Upcoming and New episodes. Back restores the selected episode and its Home row.
