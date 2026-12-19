@@ -1,5 +1,16 @@
 # Spare downloads
 
+## 1.0.0 — 2026-12-19
+
+- Bring followed teams and saved games together in My games. Add early reminders, Calendar shortcuts, optional replay notices and alert settings.
+- Browse provider recordings in Replay TV and set reminders for future Guide programmes. Add optional live channel recovery and color key shortcuts.
+- Customize Library rows per viewer, page through Continue Watching and Next Up, manage server playlists and enable favorite episode alerts.
+- Add Kids mode for a single server profile, random episode playback, optional recap and filler skipping, server intro and credit prompts, and Stop after this episode.
+- Save Multiview groups on this TV and show tips during persistent stutter. Add a Quick check summary without account details.
+- Fix a duration placeholder error that could break M3U catch-up links on Android.
+- Clarify whether OK will open a show or movie in the Library calendar.
+- Restore focus to the saved series when returning from Search while a profile’s Home rows are loading.
+
 ## 0.96.30 — 2026-12-19
 
 - Return to Sports cards with Down from game options. After setting a reminder, Down selects the next scheduled game in the list.
