@@ -1,5 +1,11 @@
 # Spare downloads
 
+## 0.96.30 — 2026-12-19
+
+- Return to Sports cards with Down from game options. After setting a reminder, Down selects the next scheduled game in the list.
+- Keep Cancel focused while a reminder looks for a live channel, with one progress screen.
+- Make Close reachable above the dates and to the right of a calendar game. The Sports bar can also close Calendar without losing the league or returning to stale game options.
+
 ## 0.96.29 — 2026-12-18
 
 - Keep New episodes and See all in sync with progress and favorites. Preserve the nearest episode when a card leaves the list.
