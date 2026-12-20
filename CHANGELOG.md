@@ -1,5 +1,13 @@
 # Spare downloads
 
+## 1.1.0 — 2026-12-20
+
+- Switch to seven holiday looks automatically by local date, preview them in Settings and restore the usual theme afterward.
+- Browse full replays in a spoiler-free Replay Center in Sports.
+- Check catch-up availability by playlist and see why a replay might be missing.
+- Keep Library navigation responsive when new rows arrive or scrolling reverses.
+- Recover from a stalled automatic server selection before the first picture while keeping the resume position.
+
 ## 1.0.0 — 2026-12-19
 
 - Bring followed teams and saved games together in My games. Add early reminders, Calendar shortcuts, optional replay notices and alert settings.
