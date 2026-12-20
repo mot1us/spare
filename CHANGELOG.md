@@ -1,5 +1,10 @@
 # Spare downloads
 
+## 1.5.1 — 2026-12-20
+
+- Choose weather for a town outside the TV market from Local channels or Guide settings. Search offline and return to the channel region in one click.
+- Show the reporting station, approximate distance and reading age in Local weather.
+
 ## 1.5.0 — 2026-12-20
 
 - Show nearby weather, date and time in Guide and Library when a Local channels region is saved.
