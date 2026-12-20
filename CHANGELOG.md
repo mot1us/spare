@@ -1,5 +1,11 @@
 # Spare downloads
 
+## 1.2.0 — 2026-12-20
+
+- Add Plex, Emby and Silo alongside Jellyfin and AIOStreams, with QR setup and up to eight saved connections.
+- Keep a primary Library, switch servers from Home and choose the order of backups in Settings.
+- Recover automatic movie and episode playback on a verified matching copy while keeping progress with the original viewer.
+
 ## 1.1.0 — 2026-12-20
 
 - Switch to seven holiday looks automatically by local date, preview them in Settings and restore the usual theme afterward.
