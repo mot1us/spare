@@ -1,5 +1,10 @@
 # Spare downloads
 
+## 1.5.0 — 2026-12-20
+
+- Show nearby weather, date and time in Guide and Library when a Local channels region is saved.
+- Choose Fahrenheit, Celsius, date and time only, or Off in Settings → Guide → Local weather.
+
 ## 1.4.0 — 2026-12-20
 
 - Show Plex video recommendations, collections and Recently Added for each movie and TV section. Keep each row’s own order in See all.
