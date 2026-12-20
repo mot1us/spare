@@ -1,5 +1,11 @@
 # Spare downloads
 
+## 1.3.0 — 2026-12-20
+
+- Search linked Libraries together, group matching copies and choose a server without changing the primary.
+- Keep the dropdown arrow visible on the Library switcher when a server has a long name.
+- Keep search permissions, favorites and viewing progress separate for each viewer. Kids mode searches only the locked Library.
+
 ## 1.2.0 — 2026-12-20
 
 - Add Plex, Emby and Silo alongside Jellyfin and AIOStreams, with QR setup and up to eight saved connections.
