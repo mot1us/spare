@@ -1,5 +1,11 @@
 # Spare downloads
 
+## 1.4.0 — 2026-12-20
+
+- Show Plex video recommendations, collections and Recently Added for each movie and TV section. Keep each row’s own order in See all.
+- Return to the Servers list with the new connection selected. Add a visible way back from server details.
+- Set up Jellyfin or AIOStreams by phone or remote and approve with Quick Connect.
+
 ## 1.3.0 — 2026-12-20
 
 - Search linked Libraries together, group matching copies and choose a server without changing the primary.
