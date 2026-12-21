@@ -1,5 +1,9 @@
 # Spare downloads
 
+## 1.6.2 — 2026-12-21
+
+- Keep focus on Browse when Library has no titles. Left opens the sidebar and Right returns to Browse with either dock setting.
+
 ## 1.6.1 — 2026-12-21
 
 - Replace the Christmas fox with a still illustration of Charlie Brown, Snoopy and their little tree in the side menu. The header and theme preview now show the tree with its single red ornament.
