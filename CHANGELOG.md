@@ -1,5 +1,9 @@
 # Spare downloads
 
+## 1.6.1 — 2026-12-21
+
+- Replace the Christmas fox with a still illustration of Charlie Brown, Snoopy and their little tree in the side menu. The header and theme preview now show the tree with its single red ornament.
+
 ## 1.6.0 — 2026-12-21
 
 - Search by city or ZIP code as you type in Local & weather. See nearby TV cities with distances and playlist channel counts, then choose which ones to include in Guide → Local.
