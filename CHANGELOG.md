@@ -1,5 +1,14 @@
 # Spare downloads
 
+## 1.10.0 — 2026-12-21
+
+- Choose subtitles over the video from the playback controls or the CC key. See which channel, replay, movie, episode or series the choice affects.
+- Filter Library versions by 4K, 1080p, HDR, English audio and subtitle availability while keeping the original file order. Pair DD and DD+ with the advertised tracks.
+- Open Now Playing to inspect the selected file, picture, bitrate and active tracks. Show the reason and destination when automatic recovery changes copies.
+- Check for movie progress from another TV before playback and protect newer positions from late Library responses.
+- Drop unneeded queued artwork when cards move, reuse shared requests and start the next visible posters sooner.
+- Identify the service and HTTP status when Emby or Silo sign-in is rate limited or unavailable.
+
 ## 1.9.1 — 2026-12-21
 
 - Show the AIOStreams formatter’s name and description for the highlighted file in Library and during playback. Hold OK for a larger, scrollable view.
