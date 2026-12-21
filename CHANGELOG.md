@@ -1,5 +1,11 @@
 # Spare downloads
 
+## 1.6.0 — 2026-12-21
+
+- Search by city or ZIP code as you type in Local & weather. See nearby TV cities with distances and playlist channel counts, then choose which ones to include in Guide → Local.
+- Switch weather on or off without changing channels. Keep existing TV areas and the option to add distant stations manually.
+- Match complete city names and states so stations from South Bend, Indiana no longer appear in Bend, Oregon. Refresh previously saved matches automatically.
+
 ## 1.5.3 — 2026-12-21
 
 - Keep late starts above final scores in league and team views for 30 minutes after the listed start. Keep the scheduled card when a TV clock is slightly behind the live feed.
