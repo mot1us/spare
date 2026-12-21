@@ -1,5 +1,10 @@
 # Spare downloads
 
+## 1.5.2 — 2026-12-21
+
+- Open leagues directly beside Top games. Give each league’s live game or next start within an hour a spot near the front on busy days.
+- Keep scheduled games visible when only older results or a followed team's schedule load. Recheck quiet scoreboards when opening a league.
+
 ## 1.5.1 — 2026-12-20
 
 - Choose weather for a town outside the TV market from Local channels or Guide settings. Search offline and return to the channel region in one click.
