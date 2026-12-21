@@ -1,5 +1,10 @@
 # Spare downloads
 
+## 1.5.3 — 2026-12-21
+
+- Keep late starts above final scores in league and team views for 30 minutes after the listed start. Keep the scheduled card when a TV clock is slightly behind the live feed.
+- Keep focus on the selected game when it goes live and RedZone moves to the front.
+
 ## 1.5.2 — 2026-12-21
 
 - Open leagues directly beside Top games. Give each league’s live game or next start within an hour a spot near the front on busy days.
