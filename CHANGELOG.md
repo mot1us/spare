@@ -1,5 +1,11 @@
 # Spare downloads
 
+## 1.9.0 — 2026-12-21
+
+- Find missing episodes of saved and in-progress shows while browsing Home. New episodes, Next up and Continue watching can show the matching Library and open the episode directly.
+- Keep linked progress with its owning viewer, reuse recent episode lists and drop stale results after a profile change.
+- Show playable sources in Versions with available picture and audio details. During playback, move left or right between sources and press OK to switch at the current position.
+
 ## 1.8.0 — 2026-12-21
 
 - Fill gaps in a show's seasons with episodes from matching linked Libraries, then IPTV. Each episode keeps its own source and watch history.
