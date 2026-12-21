@@ -1,5 +1,13 @@
 # Spare downloads
 
+## 1.7.1 — 2026-12-21
+
+- Use the D-pad to move between recent channels, Rewind and live controls without tuning away. Channel buttons and full-screen Up and Down still change channels.
+- Open a movie or series directly from Search. Check for an exact match in the preferred Library when a mixed search misses it.
+- Match the AIOStreams app’s search request and use premiere dates when a release year is missing.
+- Group versions by source, keeping the selected Library first and IPTV backups last. Each tab updates independently and holds its place as results arrive.
+- Use the matched series to find the same season and episode on linked servers. Hold OK on an episode to compare versions.
+
 ## 1.7.0 — 2026-12-21
 
 - Add configured Stremio links in Settings → Library & Search → Add-ons. Choose Home rows, search catalogs, details and playback sources for each viewer.
