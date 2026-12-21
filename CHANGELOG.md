@@ -1,5 +1,11 @@
 # Spare downloads
 
+## 1.9.1 — 2026-12-21
+
+- Show the AIOStreams formatter’s name and description for the highlighted file in Library and during playback. Hold OK for a larger, scrollable view.
+- Move between sources with Left and Right in All. Spare remembers the highlighted file in each source and identifies custom Plex server names.
+- Keep the preferred marker on the correct file when technical labels match. Wrap long audio labels and let viewers inspect even one formatted result.
+
 ## 1.9.0 — 2026-12-21
 
 - Find missing episodes of saved and in-progress shows while browsing Home. New episodes, Next up and Continue watching can show the matching Library and open the episode directly.
