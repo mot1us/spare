@@ -1,5 +1,11 @@
 # Spare downloads
 
+## 1.8.0 — 2026-12-21
+
+- Fill gaps in a show's seasons with episodes from matching linked Libraries, then IPTV. Each episode keeps its own source and watch history.
+- Label episodes from other sources and keep the selected card in place as more episodes arrive. Return to the same show after watching.
+- Count distinct sources on Search cards, use consistent names in Versions and keep the selected file as results arrive.
+
 ## 1.7.1 — 2026-12-21
 
 - Use the D-pad to move between recent channels, Rewind and live controls without tuning away. Channel buttons and full-screen Up and Down still change channels.
