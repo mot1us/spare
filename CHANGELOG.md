@@ -1,5 +1,11 @@
 # Spare downloads
 
+## 1.6.3 — 2026-12-21
+
+- Add server and playlist shortcuts to an empty Library. Returning from Settings restores the selected shortcut.
+- Keep available rows during an outage, offer the viewer’s first enabled backup, and report primary recovery without switching servers.
+- Prevent late Library loads from pulling focus away from the toolbar or side menu.
+
 ## 1.6.2 — 2026-12-21
 
 - Keep focus on Browse when Library has no titles. Left opens the sidebar and Right returns to Browse with either dock setting.
