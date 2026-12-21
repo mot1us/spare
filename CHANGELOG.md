@@ -1,5 +1,12 @@
 # Spare downloads
 
+## 1.7.0 — 2026-12-21
+
+- Add configured Stremio links in Settings → Library & Search → Add-ons. Choose Home rows, search catalogs, details and playback sources for each viewer.
+- Browse movies, genres, series and episodes in Library → Add-ons. Choose a direct HTTPS version and keep add-on favorites and resume points on this TV.
+- Keep existing servers, searches, viewing reports and backup order separate from add-ons.
+- Update Choose Library as slower servers answer, check the Plex title index when suggestions miss, and include other searchable Libraries ahead of IPTV in Versions.
+
 ## 1.6.3 — 2026-12-21
 
 - Add server and playlist shortcuts to an empty Library. Returning from Settings restores the selected shortcut.
