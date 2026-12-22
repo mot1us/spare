@@ -1,5 +1,11 @@
 # Spare downloads
 
+## 1.10.1 — 2026-12-22
+
+- Open Emby Collections as folders, keep the selected poster on Back and show recently added movies and shows for each eligible Emby library.
+- Show the destination server during a Library switch and reveal Home when its first row is ready.
+- Make Settings respond to direction changes faster and avoid rebuilding the full theme editor while scrolling past it.
+
 ## 1.10.0 — 2026-12-21
 
 - Choose subtitles over the video from the playback controls or the CC key. See which channel, replay, movie, episode or series the choice affects.
