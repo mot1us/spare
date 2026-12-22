@@ -1,5 +1,11 @@
 # Spare downloads
 
+## 1.12.1 — 2026-12-22
+
+- Stack overlapping caption lines while keeping separately positioned speakers in place.
+- Keep subtitles clear of the Guide grid, preview label and pinned sports scores.
+- Keep Guide titles and times in separate cells when a channel sends overlapping listings.
+
 ## 1.12.0 — 2026-12-22
 
 - Choose and arrange Home catalogs from linked servers per TV and profile. Optionally combine Continue watching, Next up and New episodes, including recently added Plex and Emby episodes.
