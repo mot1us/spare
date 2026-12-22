@@ -1,5 +1,10 @@
 # Spare downloads
 
+## 1.12.2 — 2026-12-22
+
+- Tap to skip 5 seconds in catch-up, or hold to scan faster. Change the interval in Settings → Playback.
+- Keep the selected second when reopening a minute-based archive and preserve pause during a skip.
+
 ## 1.12.1 — 2026-12-22
 
 - Stack overlapping caption lines while keeping separately positioned speakers in place.
