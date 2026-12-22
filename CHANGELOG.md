@@ -1,5 +1,11 @@
 # Spare downloads
 
+## 1.11.1 — 2026-12-22
+
+- Keep the selected movie or series in view while an actor’s posters load. Pace held arrows and respond immediately to direction changes.
+- Keep Library artwork visible when holding OK to add or remove a favorite.
+- Open Settings → Library & Search from the Library gear. Manage Home rows, server playlists and AIOStreams episode alerts there. Switches keep their position, and Back returns to the gear.
+
 ## 1.11.0 — 2026-12-22
 
 - Open cast profiles from movies, series and Search. Browse the active Library’s biographies and credits, then return to the same person with Back.
