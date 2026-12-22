@@ -1,5 +1,13 @@
 # Spare downloads
 
+## 1.11.0 — 2026-12-22
+
+- Open cast profiles from movies, series and Search. Browse the active Library’s biographies and credits, then return to the same person with Back.
+- Choose saved media servers in Browse and keep the preferred Library on Home. Group matching editions across linked sources.
+- Use the hold-Left channel and programme layout in Guide Catch-up. Replay TV lists favorite channels first.
+- Smooth out remote scrolling in Versions, menus and programme lists. Align late and recycled poster rows with the left edge.
+- Give held favorites immediate feedback on the card and a soft confirmation chime. Move optional IMDb and Rotten Tomatoes badges to the upper right and read named Plex scores.
+
 ## 1.10.1 — 2026-12-22
 
 - Open Emby Collections as folders, keep the selected poster on Back and show recently added movies and shows for each eligible Emby library.
