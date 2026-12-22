@@ -1,5 +1,12 @@
 # Spare downloads
 
+## 1.12.0 — 2026-12-22
+
+- Choose and arrange Home catalogs from linked servers per TV and profile. Optionally combine Continue watching, Next up and New episodes, including recently added Plex and Emby episodes.
+- Check new AIOStreams episodes for files while Home is idle. Offer a Guide reminder or live channel on an exact episode match, with a files-only option.
+- Offer matching versions from linked servers when the preferred episode has no file. Return from Versions without fetching the whole series again.
+- Browse more actor credits across Libraries, show both supplied ratings on posters, and set resolution, HDR and audio preferences for autoplay.
+
 ## 1.11.1 — 2026-12-22
 
 - Keep the selected movie or series in view while an actor’s posters load. Pace held arrows and respond immediately to direction changes.
