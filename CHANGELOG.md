@@ -1,5 +1,13 @@
 # Spare downloads
 
+## 1.14.0 — 2026-12-23
+
+- Set a preferred linked Library per series and keep progress with the Home profile. Try other files on that server before returning to Home.
+- Move and hide rows directly on Library Home. Match daily episodes across numbering schemes when the air date is unambiguous.
+- Optionally skip server-marked episode intros once. Rewinding lets you watch the intro.
+- Open the highlighted season when a linked Library responds late. Prevent a crash when leaving a screen while Android frees poster views.
+- Check Library connections and recent Home syncs with a shareable, redacted QR report. Reuse followed-show data and separate saved poster timings from downloads. Identify recent buffering and frame drops per Multiview pane.
+
 ## 1.13.0 — 2026-12-23
 
 - Choose linked sources separately for Continue watching, Next up and New episodes. Include shows followed in the main Library when filtering linked releases.
