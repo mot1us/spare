@@ -1,5 +1,11 @@
 # Spare downloads
 
+## 1.13.0 — 2026-12-23
+
+- Choose linked sources separately for Continue watching, Next up and New episodes. Include shows followed in the main Library when filtering linked releases.
+- Keep good Home rows during temporary failures, resume idle availability checks and show file status alongside episode and Guide information.
+- Let saved Library posters load in parallel on TVs with enough memory. Defer off-screen texture uploads while scrolling.
+
 ## 1.12.2 — 2026-12-22
 
 - Tap to skip 5 seconds in catch-up, or hold to scan faster. Change the interval in Settings → Playback.
