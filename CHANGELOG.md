@@ -1,5 +1,9 @@
 # Spare downloads
 
+## 1.14.1 — 2026-12-24
+
+- Put **Allow HTTP links** directly on each playlist’s settings page and point blocked streams there. New playlists default to on. Saved playlists keep their existing choice.
+
 ## 1.14.0 — 2026-12-23
 
 - Set a preferred linked Library per series and keep progress with the Home profile. Try other files on that server before returning to Home.
