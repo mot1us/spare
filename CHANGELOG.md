@@ -1,5 +1,11 @@
 # Spare downloads
 
+## 1.15.0 — 2026-12-26
+
+- Add optional commercial audio controls for marked live TV breaks. Reduce volume to 20% or mute, with a remote action to restore sound early. Default is off.
+- Update the sports replay test to exercise manual seeking with the current player controls.
+- Show whether Spare has seen break markers on the current channel under Playback settings and diagnostics.
+
 ## 1.14.1 — 2026-12-24
 
 - Put **Allow HTTP links** directly on each playlist’s settings page and point blocked streams there. New playlists default to on. Saved playlists keep their existing choice.
