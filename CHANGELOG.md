@@ -1,5 +1,10 @@
 # Spare downloads
 
+## 1.15.1 — 2026-12-28
+
+- Retry interrupted Xtream and M3U channel downloads once without compression. Honor a configured Xtream backup when the primary server times out.
+- Distinguish an interrupted connection from a partial download. Show Retry and Edit playlist when the first import fails and clear the loading message.
+
 ## 1.15.0 — 2026-12-26
 
 - Add optional commercial audio controls for marked live TV breaks. Reduce volume to 20% or mute, with a remote action to restore sound early. Default is off.
