@@ -1,5 +1,10 @@
 # Spare downloads
 
+## 1.15.2 — 2026-12-29
+
+- Start connecting to alternate server addresses sooner during HTTPS Xtream setup. Keep the channel list and categories on the same working connection when possible.
+- Show channel download progress and distinguish connection, HTTPS setup and response failures.
+
 ## 1.15.1 — 2026-12-28
 
 - Retry interrupted Xtream and M3U channel downloads once without compression. Honor a configured Xtream backup when the primary server times out.
