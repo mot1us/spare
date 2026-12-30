@@ -1,5 +1,12 @@
 # Spare downloads
 
+## 1.15.5 — 2026-12-30
+
+- Show each source’s files as soon as they arrive. A slow server no longer holds back a playlist copy or a linked Library, on the details page and in the player.
+- Mark partial and unavailable sources in Versions. Retry checks only those sources and keeps the files already listed.
+- Stop treating a failed add-on or server check as proof that a title has no file. A server that answers with no file does not offer Retry.
+- Recheck a partial list after 20 seconds. Drop a source from the open list when it is removed from Search.
+
 ## 1.15.4 — 2026-12-30
 
 - Show reported audio and subtitle languages beside Play and in Versions. Hold OK to compare file details even without an add-on formatter.
