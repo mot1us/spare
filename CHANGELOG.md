@@ -1,5 +1,13 @@
 # Spare downloads
 
+## 1.15.7 — 2026-12-30
+
+- Offer or auto play the next episode only after finding a file for it on a linked server or playlist.
+- Show Skip intro at the lower left and Skip credits at the lower right for up to 10 seconds. OK skips; Back keeps watching.
+- Say when a provider accepts connections but never answers. Spare sends the server a small request that doesn’t name a channel.
+- Use Spare’s own look for messages, pop-ups, text fields and loading marks that still used Android’s. Saved multiview layouts open in the side panel, and long pages in Settings stay dark under the cursor.
+- Stop checking for cancelled downloads when nothing is downloading, let idle worker threads close, and remove unused code.
+
 ## 1.15.6 — 2026-12-30
 
 - Say when a playlist’s provider isn’t responding instead of suggesting another channel or stream format. Spare checks the server with a plain connection that doesn’t use a stream.
