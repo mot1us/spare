@@ -1,5 +1,10 @@
 # Spare downloads
 
+## 1.15.3 — 2026-12-30
+
+- Choose audio in a side panel over the video. Back returns to the Audio button and More audio settings opens the full preferences.
+- Support the Audio Track key on TV remotes. Keep the current file, series preferences and playback position when switching tracks.
+
 ## 1.15.2 — 2026-12-29
 
 - Start connecting to alternate server addresses sooner during HTTPS Xtream setup. Keep the channel list and categories on the same working connection when possible.
