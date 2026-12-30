@@ -1,5 +1,11 @@
 # Spare downloads
 
+## 1.15.4 — 2026-12-30
+
+- Show reported audio and subtitle languages beside Play and in Versions. Hold OK to compare file details even without an add-on formatter.
+- Keep the current title’s audio and subtitle choices when switching copies, including while paused.
+- Add optional automatic credits skipping and read paired Emby chapter markers. Keep scenes after the marked credits.
+
 ## 1.15.3 — 2026-12-30
 
 - Choose audio in a side panel over the video. Back returns to the Audio button and More audio settings opens the full preferences.
