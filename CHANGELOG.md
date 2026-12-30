@@ -1,5 +1,11 @@
 # Spare downloads
 
+## 1.15.6 — 2026-12-30
+
+- Say when a playlist’s provider isn’t responding instead of suggesting another channel or stream format. Spare checks the server with a plain connection that doesn’t use a stream.
+- Stop waiting for a second stream format, or jumping to the last channel on the same server, when that server can’t be reached.
+- Play a failed live channel again when the internet returns or a VPN connects or disconnects.
+
 ## 1.15.5 — 2026-12-30
 
 - Show each source’s files as soon as they arrive. A slow server no longer holds back a playlist copy or a linked Library, on the details page and in the player.
