@@ -1,5 +1,15 @@
 # Spare downloads
 
+## 1.15.10 — 2026-12-31
+
+- Open the guide on the channel that failed when you choose Guide on its error message, instead of where the guide was last left.
+- Add a Pick teams button to an empty My games page.
+- Call the first Sports tab Latest when one league is chosen, because it also lists the past week. Give Sports one background to the screen’s edges, space the selected tab’s dot from its name and shorten the calendar’s hints.
+- Keep more of the top of wide Library artwork, so fewer heads are cut off.
+- Show only whole file details beside Play in Library. Details that don’t fit move to the two-line text after the buttons.
+- Use the name games bar everywhere for what was also called the sports overlay, and call a server’s playlists Library playlists in Settings.
+- Set What’s new and About Spare as short lines under headings.
+
 ## 1.15.9 — 2026-12-31
 
 - Name the channel that failed, clear the last channel’s picture behind the message, and let Up, Down, Channel +/− and number keys move on from it. Playback errors no longer point to playlist settings.
