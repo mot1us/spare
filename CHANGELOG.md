@@ -1,5 +1,11 @@
 # Spare downloads
 
+## 1.15.8 — 2026-12-31
+
+- Rename Theme → Type → Guide text size to Guide & Library text, because it also changes text in Library.
+- Suggest turning off a VPN’s ad blocker, such as NetShield, when a provider isn’t responding. It can block a provider while everything else works.
+- Stop labelling playable episodes “File available” in Library. Cards and the episode page only say when there’s no file yet, and the New episode tag shows again.
+
 ## 1.15.7 — 2026-12-30
 
 - Offer or auto play the next episode only after finding a file for it on a linked server or playlist.
