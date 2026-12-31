@@ -1,5 +1,16 @@
 # Spare downloads
 
+## 1.15.9 — 2026-12-31
+
+- Name the channel that failed, clear the last channel’s picture behind the message, and let Up, Down, Channel +/− and number keys move on from it. Playback errors no longer point to playlist settings.
+- Hide a pinned games bar while no other game is live. It returns when one starts, and holding Down still opens it.
+- Return to a movie’s own page after watching, then to wherever that page was opened from.
+- Skip 10 seconds with Left and Right in movies and shows while the controls are hidden. Hold to move faster; OK plays or pauses.
+- Add a title to Continue watching after about a minute of a long title, and finish it once only the credits are left. Leave out titles saved at their very end.
+- Outline dark team logos that blended into their card or the games bar.
+- Draw the guide’s current-time line behind programme titles, and leave out unknown quality instead of describing it as unverified.
+- Name the show beside an episode’s title in the player, keep No replay on a finished game while Spare checks again, use a star for favorites everywhere and match Library and Autoplay names.
+
 ## 1.15.8 — 2026-12-31
 
 - Rename Theme → Type → Guide text size to Guide & Library text, because it also changes text in Library.
