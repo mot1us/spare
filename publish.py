@@ -23,12 +23,18 @@ def main():
     tag = ref.split("/")[1]
     version = tag[1:]
     require(re.fullmatch(r"[a-f0-9]{40}", sha), "Unexpected commit")
-    run("git", "fetch", "--no-tags", "--depth=2", "origin", sha)
-    require(run("git", "rev-parse", sha + "^1") == run("git", "rev-parse", "HEAD"),
-            "Delivery must be based on current downloads main")
+    head = run("git", "rev-parse", "HEAD")
+    run("git", "fetch", "--no-tags", "--depth=2", "origin", sha, head)
+    base = run("git", "rev-parse", sha + "^1")
+    if base != head:
+        # An earlier attempt at this release may have updated main before the release itself failed.
+        require(run("git", "rev-list", "--parents", "-n1", head).split()[1:] == [base]
+                and run("git", "log", "-1", "--format=%s", head) == f"Spare {version} signed downloads"
+                and run("git", "diff", "--name-only", base, head).split() == ["CHANGELOG.md", "version.properties"],
+                "Delivery must be based on current downloads main")
     files = ("spare.apk", "update.json", "SHA256SUMS", "release-notes.md", "channel")
     expected = {"delivery/" + name for name in files}
-    changed = set(run("git", "diff", "--name-only", "HEAD", sha).splitlines())
+    changed = set(run("git", "diff", "--name-only", base, sha).splitlines())
     require(changed == expected, "Unexpected delivery files")
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
