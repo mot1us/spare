@@ -1,5 +1,15 @@
 # Spare downloads
 
+## 1.15.11 — 2027-01-01
+
+- Keep the same live controls on screen when you rewind a live channel, instead of switching to the movie controls. The timeline shows the time you are watching and how far behind live it is.
+- Add Go live and Pause beside Guide while you are behind live. Left and Right skip, and Up and Down still change channel.
+- Start a rewind on the minute shown. Most providers can only start on a whole minute, and Spare used to download up to a minute of video first to reach an exact second.
+- Keep the last picture on screen while the earlier part opens, instead of a black screen.
+- Use the same live controls for From start on a Sports game. Back still returns to the game cards.
+- Run from one part of the provider's archive into the next without a stop when you rewind only a few minutes.
+- Open the guide on the channel you are watching while it is rewound, and move through the guide with Back instead of jumping to live.
+
 ## 1.15.10 — 2026-12-31
 
 - Open the guide on the channel that failed when you choose Guide on its error message, instead of where the guide was last left.
